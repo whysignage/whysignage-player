@@ -64,7 +64,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
   final PdfViewerController _pdfController = PdfViewerController();
   Timer? _tickTimer;
   Timer? _pdfPageTimer;
-  final int _activeIndex = 0;
+  StreamSubscription<bool>? _videoCompletedSub;
+  int _localLoopIndex = 0;
+  DateTime? _localItemStartedAt;
   File? _verifiedFile;
   String? _tamperNotice;
   String? _loadedKey;
@@ -86,6 +88,19 @@ class _ZonePlayerState extends State<ZonePlayer> {
         _videoPlayer = Player();
         _standbyPlayer = Player();
         _videoController = VideoController(_videoPlayer!);
+        _videoCompletedSub = _videoPlayer!.stream.completed.listen((done) {
+          if (!done || !mounted) return;
+          final pl = widget.playlist;
+          if (pl == null || pl.syncEnabled || pl.items.isEmpty) return;
+          if (pl.items.length > 1) {
+            _localLoopIndex++;
+            _localItemStartedAt = null;
+            unawaited(_syncSchedule());
+          } else if (_activeType == 'video' || _activeType == 'audio') {
+            unawaited(_videoPlayer?.seek(Duration.zero));
+            unawaited(_videoPlayer?.play());
+          }
+        });
       } catch (_) {
         _videoPlayer = null;
         _standbyPlayer = null;
@@ -97,6 +112,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
     _pdfPageTimer = Timer.periodic(const Duration(seconds: 5), (_) => _advancePdfIfIdle());
   }
 
+  String _playlistSignature(PlaylistSpec? pl) {
+    if (pl == null) return '';
+    final itemsSig = pl.items
+        .map((it) => '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.durationMs}:${it.order}:${it.transition}')
+        .join(',');
+    return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|$itemsSig';
+  }
+
   @override
   void didUpdateWidget(covariant ZonePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -105,9 +128,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
         oldWidget.masterVolume != widget.masterVolume) {
       _applyAudio();
     }
-    if (oldWidget.playlist?.id != widget.playlist?.id ||
+    if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
         oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
       _loadedKey = null;
+      _localLoopIndex = 0;
+      _localItemStartedAt = null;
       _syncSchedule();
     }
   }
@@ -115,6 +140,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   @override
   void dispose() {
     _flushActivePop();
+    _videoCompletedSub?.cancel();
     _tickTimer?.cancel();
     _pdfPageTimer?.cancel();
     _standbyPlayer?.dispose();
@@ -188,9 +214,30 @@ class _ZonePlayerState extends State<ZonePlayer> {
       url = ov.url;
     } else {
       final pl = widget.playlist!;
-      var item = decision.playlistItem ?? pl.items[_activeIndex % pl.items.length];
+      final activeItems = pl.items
+          .where((it) => PlaybackPriorityEngine.isPlaylistItemActive(now, it))
+          .toList()
+        ..sort((a, b) => a.order.compareTo(b.order));
+      if (activeItems.isEmpty) return;
+
+      PlaylistItemSpec item;
+      if (pl.syncEnabled) {
+        item = decision.playlistItem ?? activeItems.first;
+      } else {
+        _localLoopIndex = _localLoopIndex % activeItems.length;
+        _localItemStartedAt ??= now;
+        item = activeItems[_localLoopIndex];
+        final durMs = item.durationMs > 0 ? item.durationMs : 10000;
+        if (activeItems.length > 1 &&
+            now.difference(_localItemStartedAt!).inMilliseconds >= durMs) {
+          _localLoopIndex = (_localLoopIndex + 1) % activeItems.length;
+          _localItemStartedAt = now;
+          item = activeItems[_localLoopIndex];
+        }
+      }
+
       if (item.mediaId != null && _quarantinedMediaIds.contains(item.mediaId)) {
-        final replacement = pl.items.cast<PlaylistItemSpec?>().firstWhere(
+        final replacement = activeItems.cast<PlaylistItemSpec?>().firstWhere(
               (cand) =>
                   cand != null &&
                   (cand.mediaId == null || !_quarantinedMediaIds.contains(cand.mediaId)),
@@ -200,7 +247,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           item = replacement;
         }
       }
-      itemKey = 'pl:${pl.id}:${item.id}';
+      itemKey = 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;

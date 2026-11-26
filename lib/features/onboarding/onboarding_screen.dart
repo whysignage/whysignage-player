@@ -33,6 +33,7 @@ class OnboardingScreen extends StatefulWidget {
   final bool busy;
   final PairingSubmitCallback onPairSubmit;
   final VoidCallback onPollNow;
+  final VoidCallback? onCancelPairing;
   final VoidCallback onOpenLinuxPoc;
   final String localeCode;
 
@@ -44,6 +45,7 @@ class OnboardingScreen extends StatefulWidget {
     this.busy = false,
     required this.onPairSubmit,
     required this.onPollNow,
+    this.onCancelPairing,
     required this.onOpenLinuxPoc,
     this.localeCode = 'it',
   });
@@ -90,11 +92,26 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final _enrollTokenCtrl = TextEditingController();
   final _qrImportCtrl = TextEditingController();
   bool _showAdvanced = false;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _serverIdCtrl.text = widget.identity.serverId ?? '';
+    _serverUrlCtrl.text = widget.identity.serverUrl ?? '';
+    if ((widget.identity.relayUrl ?? '').isNotEmpty) {
+      _relayUrlCtrl.text = widget.identity.relayUrl!;
+    }
+    if (_serverUrlCtrl.text.trim().isNotEmpty) {
+      _showAdvanced = true;
+    }
+  }
 
   void _applyOnboardingLink(String raw) {
     final parsed = OnboardingScreen.parseOnboardingUri(raw);
     if (parsed == null) return;
     setState(() {
+      _validationError = null;
       if (parsed.serverId.isNotEmpty) _serverIdCtrl.text = parsed.serverId;
       if (parsed.enrollmentToken.isNotEmpty) {
         _enrollTokenCtrl.text = parsed.enrollmentToken;
@@ -108,6 +125,62 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         _showAdvanced = true;
       }
     });
+  }
+
+  bool _isValidHttpUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
+  void _submitPairing() {
+    final qrRaw = _qrImportCtrl.text.trim();
+    if (qrRaw.isNotEmpty) {
+      final parsed = OnboardingScreen.parseOnboardingUri(qrRaw);
+      if (parsed == null) {
+        setState(() {
+          _validationError =
+              'Link QR Onboarding non valido (atteso whysignage://pair?server_id=...).';
+        });
+        return;
+      }
+      _applyOnboardingLink(qrRaw);
+    }
+
+    final serverId = _serverIdCtrl.text.trim();
+    final serverUrl = _serverUrlCtrl.text.trim();
+    final relayUrl = _relayUrlCtrl.text.trim();
+
+    if (serverId.isEmpty) {
+      setState(() {
+        _validationError =
+            'Inserisci il Server ID (obbligatorio quando non usi un QR code, es. srv-xxxx-xxxx-xxxx).';
+      });
+      return;
+    }
+    if (serverUrl.isNotEmpty && !_isValidHttpUrl(serverUrl)) {
+      setState(() {
+        _validationError =
+            'URL Diretto Server non valido: usa il formato http://... o https://...';
+      });
+      return;
+    }
+    if (serverUrl.isEmpty && !_isValidHttpUrl(relayUrl)) {
+      setState(() {
+        _validationError =
+            'Inserisci un URL Diretto Server oppure un URL Nodo Relay valido.';
+      });
+      return;
+    }
+
+    setState(() => _validationError = null);
+    widget.onPairSubmit(
+      serverId: serverId,
+      serverUrl: serverUrl,
+      relayUrl: relayUrl,
+      enrollmentToken: _enrollTokenCtrl.text.trim(),
+    );
   }
 
   @override
@@ -243,11 +316,30 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               'Server ID: ${widget.identity.serverId ?? '-'}',
                               style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                             ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Se lo schermo non compare nella Dashboard, verifica che la finestra di abbinamento (Dispositivi → Apri 15 min) sia aperta e premi Annulla / Riprova.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                            ),
                             const SizedBox(height: 16),
-                            FilledButton.icon(
-                              onPressed: widget.onPollNow,
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('Verifica Stato Approvazione'),
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: widget.onPollNow,
+                                  icon: const Icon(Icons.refresh),
+                                  label: const Text('Verifica Stato Approvazione'),
+                                ),
+                                if (widget.onCancelPairing != null)
+                                  OutlinedButton.icon(
+                                    onPressed: widget.onCancelPairing,
+                                    icon: const Icon(Icons.undo, size: 18),
+                                    label: const Text('Annulla / Riprova abbinamento'),
+                                  ),
+                              ],
                             ),
                           ],
                         ),
@@ -257,7 +349,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         controller: _serverIdCtrl,
                         style: const TextStyle(color: Colors.white),
                         decoration: const InputDecoration(
-                          labelText: 'Server ID (es. srv-k7x9-m2p4-9a8b)',
+                          labelText: 'Server ID * (obbligatorio senza QR, es. srv-k7x9-m2p4-9a8b)',
                           labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                           filled: true,
                           fillColor: Color(0xFF020617),
@@ -330,25 +422,32 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         ),
                         const SizedBox(height: 12),
                       ],
-                      if (widget.errorMessage != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          widget.errorMessage!,
-                          style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12),
+                      if ((_validationError ?? widget.errorMessage) != null) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF450A0A),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFEF4444)),
+                          ),
+                          child: Text(
+                            _validationError ?? widget.errorMessage!,
+                            style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12),
+                          ),
                         ),
                       ],
                       const SizedBox(height: 16),
                       FilledButton.icon(
-                        onPressed: widget.busy
-                            ? null
-                            : () => widget.onPairSubmit(
-                                  serverId: _serverIdCtrl.text,
-                                  serverUrl: _serverUrlCtrl.text,
-                                  relayUrl: _relayUrlCtrl.text,
-                                  enrollmentToken: _enrollTokenCtrl.text,
-                                ),
+                        onPressed: widget.busy ? null : _submitPairing,
                         icon: const Icon(Icons.link),
                         label: Text(widget.busy ? '...' : l10n.tr('connect')),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Prima di abbinare, apri la finestra nella Dashboard (Dispositivi → Apri 15 min).',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
                       ),
                     ],
                   ],

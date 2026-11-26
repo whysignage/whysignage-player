@@ -23,6 +23,7 @@ class MultizoneStage extends StatelessWidget {
   final GlobalKey? screenshotBoundaryKey;
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
+  final bool displayStandby;
 
   const MultizoneStage({
     super.key,
@@ -37,6 +38,7 @@ class MultizoneStage extends StatelessWidget {
     this.screenshotBoundaryKey,
     this.onDeeplink,
     this.onTamperDetected,
+    this.displayStandby = false,
   });
 
   @override
@@ -44,6 +46,41 @@ class MultizoneStage extends StatelessWidget {
     final man = manifest;
     final localeCode = interactiveController?.activeLocale ?? man?.locale ?? 'it';
     final l10n = AppLocalizations(localeCode);
+    if (displayStandby) {
+      Widget standby = Directionality(
+        textDirection: l10n.textDirection,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(
+            children: [
+              Positioned(
+                right: 16,
+                bottom: 16,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    'STANDBY • Schermo OFF',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.35),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (screenshotBoundaryKey != null) {
+        standby = RepaintBoundary(key: screenshotBoundaryKey, child: standby);
+      }
+      return standby;
+    }
     TemplateSpec? activeTemplate;
     if (man != null) {
       final overrideId = interactiveController?.activeTemplateOverrideId;

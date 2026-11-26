@@ -141,6 +141,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   int _activePreviewIntervalSec = 300;
   String? _activeStreamId;
   int _liveFrameSeq = 0;
+  bool _displayStandby = false;
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -493,10 +494,19 @@ class _WhySignageAppState extends State<WhySignageApp> {
         } else if (cmd == 'screenshot' || cmd == 'screenshot_request') {
           unawaited(captureAndUploadScreenshot());
         } else if (cmd == 'display_on' || cmd == 'display_off') {
+          final isOff = cmd == 'display_off';
           unawaited(_supervisor.setDisplayPower(
-            cmd == 'display_on',
+            !isOff,
             input: payload['input'] as String?,
           ));
+          if (mounted) {
+            setState(() => _displayStandby = isOff);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                unawaited(captureAndUploadScreenshot());
+              }
+            });
+          }
         } else if (cmd == 'check_ota' || cmd == 'ota_update') {
           unawaited(_checkAndApplyOta());
         } else if (cmd == 'reset_session') {
@@ -601,9 +611,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
     final conn = ServerConnector(identity: id);
     try {
+      final ver = Platform.version.toLowerCase();
+      final arch = (ver.contains('arm64') || ver.contains('aarch64')) ? 'arm64' : 'amd64';
       final env = await conn.fetchLatestOtaEnvelope(
         osType: Platform.operatingSystem,
-        arch: 'amd64',
+        arch: arch,
       );
       if (env == null) return;
       final manRaw = base64Decode(env['manifest_bytes_b64'] as String? ?? '');
@@ -643,6 +655,28 @@ class _WhySignageAppState extends State<WhySignageApp> {
       // Retry on next manifest sync if offline
     } finally {
       await conn.close();
+    }
+  }
+
+  void _handleCancelPairing() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    final current = _identity;
+    if (current != null) {
+      final reset = current.copyWith(pairingState: PairingState.unpaired);
+      unawaited(_pairingService.saveIdentity(reset));
+      setState(() {
+        _identity = reset;
+        _confirmationCode = null;
+        _errorMsg = null;
+        _busy = false;
+      });
+    } else {
+      setState(() {
+        _confirmationCode = null;
+        _errorMsg = null;
+        _busy = false;
+      });
     }
   }
 
@@ -737,6 +771,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             gate: _gate,
             clock: _clock,
             enableMediaKit: widget.enableMediaKit,
+            displayStandby: _displayStandby,
             onTamperDetected: _handleTamperDetected,
           ),
         );
@@ -772,6 +807,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 interactiveController: ctrl,
                 popRecorder: _popRecorder,
                 screenshotBoundaryKey: _screenshotKey,
+                displayStandby: _displayStandby,
                 onTamperDetected: _handleTamperDetected,
               ),
             );
@@ -806,6 +842,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       busy: _busy,
       onPairSubmit: _handlePairSubmit,
       onPollNow: _pollNow,
+      onCancelPairing: _handleCancelPairing,
       onOpenLinuxPoc: () => setState(() => _showPoc = true),
     );
   }
