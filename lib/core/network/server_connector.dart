@@ -171,6 +171,17 @@ class ServerConnector {
     );
   }
 
+  Future<void> uploadEdgeAiEvents(List<Map<String, dynamic>> events) async {
+    if (events.isEmpty || identity.deviceId == null) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/edge-ai/events',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(events)),
+      signAsDevice: true,
+    );
+  }
+
   Future<void> reportTamperAlert(TamperEvent event) async {
     if (identity.deviceId == null) return;
     final payload = utf8.encode(jsonEncode({
