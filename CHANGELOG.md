@@ -1,5 +1,12 @@
 # Changelog — WhySignage Player
 
+## v1.1.0 (2026-11-26)
+- Client WebSocket persistente `/api/v1/ws/device` (`DeviceWsClient`) con autenticazione Ed25519, heartbeat e reconnect backoff per push immediato di `manifest_update`, `screenshot_request`, `command` e `device_revoked`.
+- Dual-player video pre-buffering (clip `k+1`) e micro-correzione dinamica velocità playback (`0.995x–1.005x`) su drift > 40 ms in `ZonePlayer`.
+- Avanzamento automatico temporizzato delle pagine PDF (`PdfViewerController`) in modalità non interattiva.
+- Reset automatico cache/localStorage WebView al timeout di inattività (`sessionResetVersion`).
+- Supporto rotazione schermo (`rotationDegrees` `0/90/180/270°`) in `WhySignageApp`.
+
 ## v1.0.0 (2026-11-26)
 ### Release Stabile v1.0.0 (Fasi 1–4)
 - **Fase 1:** Onboarding Zero-Trust con Ed25519 + X25519 + codice SAS, Tunnel Relay E2E, cache offline CAS + Pre-Playback Integrity Gate, sync deterministico SNTP/Epoch (Req. 15), multizona Linux/macOS/Windows/Android/iOS.

@@ -10,6 +10,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../core/analytics/pop_recorder.dart';
 import '../../core/cache/offline_cache.dart';
 import '../../core/models/manifest.dart';
+import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
 import 'interactive_controller.dart';
@@ -54,12 +55,16 @@ class ZonePlayer extends StatefulWidget {
 
 class _ZonePlayerState extends State<ZonePlayer> {
   Player? _videoPlayer;
+  Player? _standbyPlayer;
   VideoController? _videoController;
+  final PdfViewerController _pdfController = PdfViewerController();
   Timer? _tickTimer;
+  Timer? _pdfPageTimer;
   final int _activeIndex = 0;
   File? _verifiedFile;
   String? _tamperNotice;
   String? _loadedKey;
+  String? _prebufferedKey;
   String _activeType = 'image';
   String? _activeUrl;
   bool _activeInteractive = false;
@@ -73,14 +78,17 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (widget.enableMediaKit) {
       try {
         _videoPlayer = Player();
+        _standbyPlayer = Player();
         _videoController = VideoController(_videoPlayer!);
       } catch (_) {
         _videoPlayer = null;
+        _standbyPlayer = null;
         _videoController = null;
       }
     }
     _syncSchedule();
     _tickTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _syncSchedule());
+    _pdfPageTimer = Timer.periodic(const Duration(seconds: 5), (_) => _advancePdfIfIdle());
   }
 
   @override
@@ -101,8 +109,19 @@ class _ZonePlayerState extends State<ZonePlayer> {
   void dispose() {
     _flushActivePop();
     _tickTimer?.cancel();
+    _pdfPageTimer?.cancel();
+    _standbyPlayer?.dispose();
     _videoPlayer?.dispose();
     super.dispose();
+  }
+
+  void _advancePdfIfIdle() {
+    if (_activeType != 'pdf' || _activeInteractive || !_pdfController.isReady) return;
+    final total = _pdfController.pageCount;
+    if (total <= 1) return;
+    final current = _pdfController.pageNumber ?? 1;
+    final next = current >= total ? 1 : current + 1;
+    unawaited(_pdfController.goToPage(pageNumber: next));
   }
 
   void _applyAudio() {
@@ -168,7 +187,50 @@ class _ZonePlayerState extends State<ZonePlayer> {
       interactive = item.interactiveOverride ?? widget.zone.interactive;
     }
 
-    if (_loadedKey == itemKey) return;
+    if (_loadedKey == itemKey) {
+      // Ongoing deterministic video drift speed correction & K+1 pre-buffering
+      final pl = widget.playlist;
+      if (pl != null &&
+          pl.syncEnabled &&
+          (_activeType == 'video' || _activeType == 'stream') &&
+          _videoPlayer != null) {
+        final actualMs = _videoPlayer!.state.position.inMilliseconds;
+        final drift = (seekMs - actualMs).abs();
+        if (drift > 1500) {
+          await _videoPlayer!.seek(Duration(milliseconds: seekMs));
+          await _videoPlayer!.setRate(1.0);
+        } else {
+          final rate = DeterministicSyncEngine.computePlaybackRate(
+            actualOffsetMs: actualMs,
+            expectedOffsetMs: seekMs,
+          );
+          await _videoPlayer!.setRate(rate);
+        }
+
+        if (_standbyPlayer != null && pl.items.length > 1) {
+          final syncItems =
+              pl.items.map((e) => SyncItem(id: e.id, durationMs: e.durationMs)).toList();
+          final syncState = DeterministicSyncEngine.computePlaybackState(
+            nowUtcMs: now.millisecondsSinceEpoch,
+            epochAnchorMs: pl.epochAnchorMs,
+            items: syncItems,
+          );
+          if (syncState.shouldPrebuffer) {
+            final nextItem = pl.items[syncState.nextItemIndex];
+            final nextKey = 'pl:${pl.id}:${nextItem.id}';
+            if (_prebufferedKey != nextKey && (nextItem.type == 'video' || nextItem.type == 'stream')) {
+              _prebufferedKey = nextKey;
+              final nextAsset = nextItem.mediaId != null ? widget.assetsById[nextItem.mediaId!] : null;
+              final nextTarget = nextAsset?.downloadPath ?? nextItem.url;
+              if (nextTarget != null && nextTarget.isNotEmpty) {
+                unawaited(_standbyPlayer!.open(Media(nextTarget), play: false));
+              }
+            }
+          }
+        }
+      }
+      return;
+    }
     _flushActivePop();
     _loadedKey = itemKey;
     _itemStartedAt = DateTime.now().toUtc();
@@ -262,7 +324,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
         break;
       case 'pdf':
         content = _verifiedFile != null
-            ? PdfViewer.file(_verifiedFile!.path)
+            ? PdfViewer.file(_verifiedFile!.path, controller: _pdfController)
             : _ZonePlaceholder(title: widget.zone.name, subtitle: 'PDF in attesa di download');
         break;
       case 'web':
@@ -270,6 +332,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           url: _activeUrl ?? 'about:blank',
           interactive: _activeInteractive,
           allowedActions: widget.zone.allowedActions,
+          sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
           onDeeplink: (uri) {
             widget.interactiveController?.handleDeeplink(
               uri,

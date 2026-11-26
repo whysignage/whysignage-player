@@ -11,6 +11,7 @@ import 'core/crypto/signage_crypto.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
 import 'core/models/device_identity.dart';
 import 'core/models/manifest.dart';
+import 'core/network/device_ws_client.dart';
 import 'core/network/pairing_service.dart';
 import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
@@ -82,6 +83,7 @@ class WhySignageApp extends StatefulWidget {
   final VideowallLayout? videowallLayout;
   final int videowallRow;
   final int videowallCol;
+  final int rotationDegrees;
 
   const WhySignageApp({
     super.key,
@@ -90,6 +92,7 @@ class WhySignageApp extends StatefulWidget {
     this.videowallLayout,
     this.videowallRow = 0,
     this.videowallCol = 0,
+    this.rotationDegrees = 0,
   });
 
   @override
@@ -121,6 +124,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   StreamSubscription<AnonymousEdgeEvent>? _edgeSub;
   WayfinderBuilding? _activeWayfinderBuilding;
   String? _loadedBuildingId;
+  DeviceWsClient? _wsClient;
   Timer? _pollTimer;
   Timer? _analyticsTimer;
 
@@ -141,6 +145,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
   void dispose() {
     _pollTimer?.cancel();
     _analyticsTimer?.cancel();
+    if (_wsClient != null) {
+      unawaited(_wsClient!.dispose());
+    }
     _edgeSub?.cancel();
     unawaited(_edgeRegistry.dispose());
     _hidFocusNode.dispose();
@@ -230,6 +237,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
     if (id.pairingState == PairingState.approved) {
       unawaited(_syncManifestAndAssets());
+      _startDeviceWs(id);
       _analyticsTimer =
           Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
     } else if (id.pairingState == PairingState.pendingApproval) {
@@ -285,10 +293,77 @@ class _WhySignageAppState extends State<WhySignageApp> {
       setState(() => _identity = updated);
       if (updated.pairingState == PairingState.approved) {
         _pollTimer?.cancel();
+        _startDeviceWs(updated);
+        _analyticsTimer ??=
+            Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
         await _syncManifestAndAssets();
       }
     } catch (_) {
       // Keep polling silently
+    }
+  }
+
+  void _startDeviceWs(DeviceIdentity id) {
+    if (_wsClient != null) {
+      unawaited(_wsClient!.dispose());
+    }
+    final client = DeviceWsClient(
+      identity: id,
+      onMessage: _handleWsMessage,
+    );
+    _wsClient = client;
+    unawaited(client.connect());
+  }
+
+  void _handleWsMessage(String type, Map<String, dynamic> payload) {
+    switch (type) {
+      case 'manifest_update':
+        unawaited(_syncManifestAndAssets());
+        break;
+      case 'screenshot_request':
+        unawaited(captureAndUploadScreenshot());
+        break;
+      case 'command':
+        final cmd = (payload['command'] ?? payload['action']) as String?;
+        if (cmd == 'refresh_manifest' || cmd == 'sync') {
+          unawaited(_syncManifestAndAssets());
+        } else if (cmd == 'screenshot') {
+          unawaited(captureAndUploadScreenshot());
+        } else if (cmd == 'reset_session') {
+          final ctrl = _interactiveCtrl;
+          if (ctrl != null) unawaited(ctrl.resetSession());
+        } else if (cmd == 'navigate') {
+          final rawUrl = (payload['url'] ?? payload['deeplink']) as String?;
+          if (rawUrl != null && rawUrl.isNotEmpty) {
+            final uri = Uri.tryParse(rawUrl);
+            if (uri != null && uri.scheme == 'whysignage') {
+              _interactiveCtrl?.handleDeeplink(
+                uri,
+                sourceZoneId: 'ws_remote',
+                allowedActions: const ['*'],
+              );
+            }
+          }
+        }
+        break;
+      case 'device_revoked':
+        if (_wsClient != null) {
+          unawaited(_wsClient!.dispose());
+          _wsClient = null;
+        }
+        _analyticsTimer?.cancel();
+        _analyticsTimer = null;
+        final current = _identity;
+        if (current != null && mounted) {
+          final revoked = current.copyWith(pairingState: PairingState.revoked);
+          unawaited(_pairingService.saveIdentity(revoked));
+          setState(() {
+            _identity = revoked;
+            _manifest = null;
+            _envelope = null;
+          });
+        }
+        break;
     }
   }
 
@@ -363,11 +438,20 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Widget _wrapVideowallIfConfigured(Widget stage) {
+    Widget current = stage;
     final vw = widget.videowallLayout;
-    if (vw == null) return stage;
-    final viewport =
-        TileViewport.compute(vw, widget.videowallRow, widget.videowallCol);
-    return VideowallTileView(viewport: viewport, child: stage);
+    if (vw != null) {
+      final viewport =
+          TileViewport.compute(vw, widget.videowallRow, widget.videowallCol);
+      current = VideowallTileView(viewport: viewport, child: current);
+    }
+    if (widget.rotationDegrees % 360 != 0) {
+      current = RotatedBox(
+        quarterTurns: (widget.rotationDegrees ~/ 90) % 4,
+        child: current,
+      );
+    }
+    return current;
   }
 
   Widget _buildHome() {

@@ -13,6 +13,7 @@ class SignageWebView extends StatefulWidget {
   final bool interactive;
   final List<String> allowedActions;
   final DeeplinkHandler? onDeeplink;
+  final int sessionResetVersion;
 
   const SignageWebView({
     super.key,
@@ -20,6 +21,7 @@ class SignageWebView extends StatefulWidget {
     this.interactive = false,
     this.allowedActions = const [],
     this.onDeeplink,
+    this.sessionResetVersion = 0,
   });
 
   /// Evaluates whether a whysignage:// URI is permitted by the zone's allowlist.
@@ -66,6 +68,21 @@ class _SignageWebViewState extends State<SignageWebView> {
       } catch (_) {
         // Fallback cleanly in widget test environments without platform WebView impl.
         _controller = null;
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SignageWebView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
+      ctrl.clearCache();
+      ctrl.clearLocalStorage();
+      final parsed = Uri.tryParse(widget.url);
+      if (parsed != null) {
+        ctrl.loadRequest(parsed);
       }
     }
   }

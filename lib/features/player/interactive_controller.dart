@@ -19,6 +19,7 @@ class InteractiveController extends ChangeNotifier {
   final Map<String, int> _zoneVolumeOverrides = {};
   String? _activeTemplateOverrideId;
   String? _activeWayfinderBuildingId;
+  int _sessionResetVersion = 0;
   String _activeLocale;
   Timer? _inactivityTimer;
   DateTime? _sessionStartedAt;
@@ -34,6 +35,7 @@ class InteractiveController extends ChangeNotifier {
   String get activeLocale => _activeLocale;
   String? get activeTemplateOverrideId => _activeTemplateOverrideId;
   String? get activeWayfinderBuildingId => _activeWayfinderBuildingId;
+  int get sessionResetVersion => _sessionResetVersion;
 
   void closeWayfinder() {
     _activeWayfinderBuildingId = null;
@@ -170,6 +172,7 @@ class InteractiveController extends ChangeNotifier {
     _activeTemplateOverrideId = null;
     _activeWayfinderBuildingId = null;
     _activeLocale = defaultLocale;
+    _sessionResetVersion++;
 
     if (recorder != null) {
       await recorder!.recordInteraction(
