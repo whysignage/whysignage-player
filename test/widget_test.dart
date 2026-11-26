@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whysignage_player/core/models/device_identity.dart';
 import 'package:whysignage_player/core/models/manifest.dart';

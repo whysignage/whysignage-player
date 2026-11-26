@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../analytics/pop_recorder.dart';
 import '../cache/offline_cache.dart';
 import '../crypto/signage_crypto.dart';
 import '../models/device_identity.dart';
@@ -147,6 +148,52 @@ class ServerConnector {
       body: payload,
       signAsDevice: true,
     );
+  }
+
+  Future<void> uploadProofOfPlay(List<ProofOfPlayEntry> records) async {
+    if (records.isEmpty || identity.deviceId == null) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/proof-of-play',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(records.map((e) => e.toJson()).toList())),
+      signAsDevice: true,
+    );
+  }
+
+  Future<void> uploadInteractions(List<TouchInteractionEntry> records) async {
+    if (records.isEmpty || identity.deviceId == null) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/interactions',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(records.map((e) => e.toJson()).toList())),
+      signAsDevice: true,
+    );
+  }
+
+  Future<void> uploadScreenshot(String imageB64) async {
+    if (identity.deviceId == null || imageB64.isEmpty) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/screenshot',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode({'image_b64': imageB64})),
+      signAsDevice: true,
+    );
+  }
+
+  Future<Map<String, dynamic>?> fetchLatestOta({
+    required String osType,
+    required String arch,
+  }) async {
+    final resp = await send(
+      method: 'GET',
+      path: '/api/v1/device/ota/latest?os=$osType&arch=$arch',
+      signAsDevice: true,
+    );
+    if (resp.statusCode != 200) return null;
+    return jsonDecode(resp.body) as Map<String, dynamic>;
   }
 
   Future<void> close() async {

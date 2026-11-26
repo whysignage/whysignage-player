@@ -1,0 +1,8 @@
+{
+  "package_name": "com.whysignage.player",
+  "default_language": "it-IT",
+  "title": "WhySignage Player",
+  "short_description": "Open-Source Multi-Zone Digital Signage Player",
+  "category": "BUSINESS",
+  "tracks": ["internal", "production"]
+}

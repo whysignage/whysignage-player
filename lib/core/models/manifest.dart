@@ -24,15 +24,83 @@ class SignedManifestEnvelope {
       };
 }
 
+class ZoneOverrideSpec {
+  final String id;
+  final String name;
+  final String zoneId;
+  final String? mediaId;
+  final String type;
+  final String? url;
+  final String startTimeUtc;
+  final String endTimeUtc;
+  final String recurrenceRule;
+  final String dailyStartHhmm;
+  final String dailyEndHhmm;
+  final int priority;
+  final bool enabled;
+
+  const ZoneOverrideSpec({
+    required this.id,
+    this.name = '',
+    required this.zoneId,
+    this.mediaId,
+    required this.type,
+    this.url,
+    this.startTimeUtc = '',
+    this.endTimeUtc = '',
+    this.recurrenceRule = '',
+    this.dailyStartHhmm = '',
+    this.dailyEndHhmm = '',
+    this.priority = 3,
+    this.enabled = true,
+  });
+
+  factory ZoneOverrideSpec.fromJson(Map<String, dynamic> json) {
+    return ZoneOverrideSpec(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      zoneId: json['zone_id'] as String? ?? '',
+      mediaId: json['media_id'] as String?,
+      type: json['type'] as String? ?? 'image',
+      url: json['url'] as String?,
+      startTimeUtc: json['start_time_utc'] as String? ?? '',
+      endTimeUtc: json['end_time_utc'] as String? ?? '',
+      recurrenceRule: json['recurrence_rule'] as String? ?? '',
+      dailyStartHhmm: json['daily_start_hhmm'] as String? ?? '',
+      dailyEndHhmm: json['daily_end_hhmm'] as String? ?? '',
+      priority: (json['priority'] as num?)?.toInt() ?? 3,
+      enabled: json['enabled'] as bool? ?? true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        if (name.isNotEmpty) 'name': name,
+        'zone_id': zoneId,
+        if (mediaId != null) 'media_id': mediaId,
+        'type': type,
+        if (url != null) 'url': url,
+        if (startTimeUtc.isNotEmpty) 'start_time_utc': startTimeUtc,
+        if (endTimeUtc.isNotEmpty) 'end_time_utc': endTimeUtc,
+        if (recurrenceRule.isNotEmpty) 'recurrence_rule': recurrenceRule,
+        if (dailyStartHhmm.isNotEmpty) 'daily_start_hhmm': dailyStartHhmm,
+        if (dailyEndHhmm.isNotEmpty) 'daily_end_hhmm': dailyEndHhmm,
+        'priority': priority,
+        'enabled': enabled,
+      };
+}
+
 class Manifest {
   final int version;
   final String manifestId;
   final String workspaceId;
   final String deviceId;
   final String issuedAtUtc;
+  final String locale;
   final TemplateSpec template;
   final List<PlaylistSpec> playlists;
   final List<AssetSpec> assets;
+  final List<ZoneOverrideSpec> zoneOverrides;
   final FallbackSpec? fallback;
   final List<String> allowedActions;
 
@@ -42,9 +110,11 @@ class Manifest {
     required this.workspaceId,
     required this.deviceId,
     required this.issuedAtUtc,
+    this.locale = 'it',
     required this.template,
     required this.playlists,
     required this.assets,
+    this.zoneOverrides = const [],
     this.fallback,
     this.allowedActions = const [],
   });
@@ -56,6 +126,7 @@ class Manifest {
       workspaceId: json['workspace_id'] as String? ?? '',
       deviceId: json['device_id'] as String? ?? '',
       issuedAtUtc: json['issued_at_utc'] as String? ?? '',
+      locale: json['locale'] as String? ?? 'it',
       template: TemplateSpec.fromJson(
         (json['template'] as Map<String, dynamic>?) ?? const {},
       ),
@@ -64,6 +135,9 @@ class Manifest {
           .toList(),
       assets: ((json['assets'] as List<dynamic>?) ?? const [])
           .map((e) => AssetSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      zoneOverrides: ((json['zone_overrides'] as List<dynamic>?) ?? const [])
+          .map((e) => ZoneOverrideSpec.fromJson(e as Map<String, dynamic>))
           .toList(),
       fallback: json['fallback'] != null
           ? FallbackSpec.fromJson(json['fallback'] as Map<String, dynamic>)
@@ -80,9 +154,12 @@ class Manifest {
         'workspace_id': workspaceId,
         'device_id': deviceId,
         'issued_at_utc': issuedAtUtc,
+        'locale': locale,
         'template': template.toJson(),
         'playlists': playlists.map((p) => p.toJson()).toList(),
         'assets': assets.map((a) => a.toJson()).toList(),
+        if (zoneOverrides.isNotEmpty)
+          'zone_overrides': zoneOverrides.map((z) => z.toJson()).toList(),
         if (fallback != null) 'fallback': fallback!.toJson(),
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
       };
@@ -155,6 +232,10 @@ class ZoneSpec {
   final String playlistId;
   final String? background;
   final List<String> allowedActions;
+  final String? ownerRoleId;
+  final String? approvalPolicy;
+  final int inactivityTimeoutSec;
+  final String? returnTemplateId;
 
   const ZoneSpec({
     required this.id,
@@ -171,6 +252,10 @@ class ZoneSpec {
     required this.playlistId,
     this.background,
     this.allowedActions = const [],
+    this.ownerRoleId,
+    this.approvalPolicy,
+    this.inactivityTimeoutSec = 0,
+    this.returnTemplateId,
   });
 
   factory ZoneSpec.fromJson(Map<String, dynamic> json) {
@@ -191,6 +276,10 @@ class ZoneSpec {
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+      ownerRoleId: json['owner_role_id'] as String?,
+      approvalPolicy: json['approval_policy'] as String?,
+      inactivityTimeoutSec: (json['inactivity_timeout_sec'] as num?)?.toInt() ?? 0,
+      returnTemplateId: json['return_template_id'] as String?,
     );
   }
 
@@ -209,6 +298,10 @@ class ZoneSpec {
         'playlist_id': playlistId,
         if (background != null) 'background': background,
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
+        if (ownerRoleId != null) 'owner_role_id': ownerRoleId,
+        if (approvalPolicy != null) 'approval_policy': approvalPolicy,
+        if (inactivityTimeoutSec > 0) 'inactivity_timeout_sec': inactivityTimeoutSec,
+        if (returnTemplateId != null) 'return_template_id': returnTemplateId,
       };
 }
 

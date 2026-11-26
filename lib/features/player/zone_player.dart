@@ -1,40 +1,50 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../../core/analytics/pop_recorder.dart';
 import '../../core/cache/offline_cache.dart';
 import '../../core/models/manifest.dart';
-import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
+import '../../core/sync/playback_priority.dart';
+import 'interactive_controller.dart';
 import 'signage_webview.dart';
 
-/// Plays a single Zone's playlist with Pre-Playback Integrity Gate, independent audio, and NTP/Epoch deterministic sync.
+/// Plays a single Zone with Priority 1..5 resolution, Pre-Playback Integrity Gate, independent audio, and PoP logging.
 class ZonePlayer extends StatefulWidget {
   final ZoneSpec zone;
   final PlaylistSpec? playlist;
+  final List<ZoneOverrideSpec> zoneOverrides;
   final Map<String, AssetSpec> assetsById;
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
   final PrePlaybackGate? gate;
   final NtpClock clock;
   final bool enableMediaKit;
+  final InteractiveController? interactiveController;
+  final PopRecorder? popRecorder;
+  final String deviceId;
   final DeeplinkHandler? onDeeplink;
 
   const ZonePlayer({
     super.key,
     required this.zone,
     required this.playlist,
+    this.zoneOverrides = const [],
     required this.assetsById,
     required this.signedEnvelope,
     required this.pinnedServerPubKey,
     required this.gate,
     required this.clock,
     this.enableMediaKit = true,
+    this.interactiveController,
+    this.popRecorder,
+    this.deviceId = '',
     this.onDeeplink,
   });
 
@@ -46,10 +56,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
   Player? _videoPlayer;
   VideoController? _videoController;
   Timer? _tickTimer;
-  int _activeIndex = 0;
+  final int _activeIndex = 0;
   File? _verifiedFile;
   String? _tamperNotice;
-  String? _loadedItemId;
+  String? _loadedKey;
+  String _activeType = 'image';
+  String? _activeUrl;
+  bool _activeInteractive = false;
+  DateTime? _itemStartedAt;
+  String? _activeMediaId;
+  String _activeFilename = '';
 
   @override
   void initState() {
@@ -74,85 +90,132 @@ class _ZonePlayerState extends State<ZonePlayer> {
         oldWidget.zone.volume != widget.zone.volume) {
       _applyAudio();
     }
-    if (oldWidget.playlist?.id != widget.playlist?.id) {
-      _loadedItemId = null;
+    if (oldWidget.playlist?.id != widget.playlist?.id ||
+        oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
+      _loadedKey = null;
       _syncSchedule();
     }
   }
 
   @override
   void dispose() {
+    _flushActivePop();
     _tickTimer?.cancel();
     _videoPlayer?.dispose();
     super.dispose();
   }
 
   void _applyAudio() {
-    final vol = widget.zone.audioEnabled ? widget.zone.volume.toDouble().clamp(0.0, 100.0) : 0.0;
+    final mutedOverride = widget.interactiveController?.muteOverrideFor(widget.zone.id);
+    final volOverride = widget.interactiveController?.volumeOverrideFor(widget.zone.id);
+    final enabled = mutedOverride != null ? !mutedOverride : widget.zone.audioEnabled;
+    final rawVol = volOverride ?? widget.zone.volume;
+    final vol = enabled ? rawVol.toDouble().clamp(0.0, 100.0) : 0.0;
     _videoPlayer?.setVolume(vol);
   }
 
+  void _flushActivePop() {
+    if (widget.popRecorder == null || _itemStartedAt == null || _activeMediaId == null) {
+      return;
+    }
+    final ended = DateTime.now().toUtc();
+    final playedMs = ended.difference(_itemStartedAt!).inMilliseconds;
+    if (playedMs < 200) return;
+    widget.popRecorder!.recordProofOfPlay(
+      ProofOfPlayEntry(
+        deviceId: widget.deviceId,
+        zoneId: widget.zone.id,
+        mediaId: _activeMediaId!,
+        filename: _activeFilename,
+        startedAtUtc: _itemStartedAt!.toIso8601String(),
+        endedAtUtc: ended.toIso8601String(),
+        playedMs: playedMs,
+      ),
+    );
+  }
+
   Future<void> _syncSchedule() async {
-    final pl = widget.playlist;
-    if (pl == null || pl.items.isEmpty) return;
+    final now = DateTime.fromMillisecondsSinceEpoch(widget.clock.nowUtcMs(), isUtc: true);
+    final decision = PlaybackPriorityEngine.resolveZonePlayback(
+      nowUtc: now,
+      zoneId: widget.zone.id,
+      overrides: widget.zoneOverrides,
+      basePlaylist: widget.playlist,
+    );
 
-    var nextIdx = _activeIndex % pl.items.length;
-    var seekMs = 0;
+    if (decision.priority == PlaybackPriorityEngine.priorityFallback) return;
 
-    if (pl.syncEnabled) {
-      final syncItems = pl.items
-          .map((e) => SyncItem(id: e.id, durationMs: e.durationMs > 0 ? e.durationMs : 10000))
-          .toList();
-      final state = DeterministicSyncEngine.computePlaybackState(
-        nowUtcMs: widget.clock.nowUtcMs(),
-        epochAnchorMs: pl.epochAnchorMs,
-        items: syncItems,
-      );
-      nextIdx = state.itemIndex;
-      seekMs = state.seekOffsetMs;
+    String itemKey;
+    String? mediaId;
+    String type;
+    String? url;
+    bool interactive = widget.zone.interactive;
+    var seekMs = decision.seekOffsetMs;
+
+    if (decision.override != null) {
+      final ov = decision.override!;
+      itemKey = 'ov:${ov.id}';
+      mediaId = ov.mediaId;
+      type = ov.type;
+      url = ov.url;
+    } else {
+      final pl = widget.playlist!;
+      final item = decision.playlistItem ?? pl.items[_activeIndex % pl.items.length];
+      itemKey = 'pl:${pl.id}:${item.id}';
+      mediaId = item.mediaId;
+      type = item.type;
+      url = item.url;
+      interactive = item.interactiveOverride ?? widget.zone.interactive;
     }
 
-    final item = pl.items[nextIdx];
-    if (_loadedItemId == item.id) return;
-    _loadedItemId = item.id;
+    if (_loadedKey == itemKey) return;
+    _flushActivePop();
+    _loadedKey = itemKey;
+    _itemStartedAt = DateTime.now().toUtc();
+    _activeMediaId = mediaId;
+    _activeFilename = '';
 
     File? resolvedFile;
     String? tamperErr;
 
-    if (item.mediaId != null && item.mediaId!.isNotEmpty) {
-      final asset = widget.assetsById[item.mediaId!];
-      if (asset != null &&
-          widget.gate != null &&
-          widget.signedEnvelope != null &&
-          widget.pinnedServerPubKey != null) {
-        try {
-          resolvedFile = await widget.gate!.verifyAndPrepare(
-            envelope: widget.signedEnvelope!,
-            pinnedServerPubKey: widget.pinnedServerPubKey!,
-            asset: asset,
-          );
-        } on TamperDetectedException catch (e) {
-          tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
-          resolvedFile = null;
-        } catch (_) {
-          resolvedFile = null;
+    if (mediaId != null && mediaId.isNotEmpty) {
+      final asset = widget.assetsById[mediaId];
+      if (asset != null) {
+        _activeFilename = asset.filename;
+        if (widget.gate != null &&
+            widget.signedEnvelope != null &&
+            widget.pinnedServerPubKey != null) {
+          try {
+            resolvedFile = await widget.gate!.verifyAndPrepare(
+              envelope: widget.signedEnvelope!,
+              pinnedServerPubKey: widget.pinnedServerPubKey!,
+              asset: asset,
+            );
+          } on TamperDetectedException catch (e) {
+            tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
+            resolvedFile = null;
+          } catch (_) {
+            resolvedFile = null;
+          }
         }
       }
     }
 
     if (!mounted) return;
     setState(() {
-      _activeIndex = nextIdx;
       _verifiedFile = resolvedFile;
       _tamperNotice = tamperErr;
+      _activeType = type;
+      _activeUrl = url;
+      _activeInteractive = interactive;
     });
 
-    if ((item.type == 'video' || item.type == 'stream') && _videoPlayer != null) {
-      final mediaTarget = resolvedFile?.path ?? item.url;
+    if ((type == 'video' || type == 'stream') && _videoPlayer != null) {
+      final mediaTarget = resolvedFile?.path ?? url;
       if (mediaTarget != null && mediaTarget.isNotEmpty) {
         await _videoPlayer!.open(Media(mediaTarget), play: true);
         _applyAudio();
-        if (pl.syncEnabled && seekMs > 250) {
+        if (seekMs > 250) {
           await _videoPlayer!.seek(Duration(milliseconds: seekMs));
         }
       }
@@ -162,15 +225,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
   @override
   Widget build(BuildContext context) {
     final pl = widget.playlist;
-    if (pl == null || pl.items.isEmpty) {
+    final hasOverrides = widget.zoneOverrides.isNotEmpty;
+    if ((pl == null || pl.items.isEmpty) && !hasOverrides && _loadedKey == null) {
       return _ZonePlaceholder(
         title: widget.zone.name,
         subtitle: widget.zone.audioEnabled ? 'Audio ${widget.zone.volume}%' : 'Muto',
       );
     }
-
-    final item = pl.items[_activeIndex % pl.items.length];
-    final isInteractive = item.interactiveOverride ?? widget.zone.interactive;
 
     if (_tamperNotice != null) {
       return _ZonePlaceholder(
@@ -181,12 +242,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     Widget content;
-    switch (item.type) {
+    switch (_activeType) {
       case 'video':
       case 'stream':
         content = _videoController != null
             ? Video(controller: _videoController!, controls: NoVideoControls)
-            : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${item.id}');
+            : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${_loadedKey ?? ''}');
         break;
       case 'image':
         if (_verifiedFile != null) {
@@ -206,19 +267,31 @@ class _ZonePlayerState extends State<ZonePlayer> {
         break;
       case 'web':
         content = SignageWebView(
-          url: item.url ?? 'about:blank',
-          interactive: isInteractive,
+          url: _activeUrl ?? 'about:blank',
+          interactive: _activeInteractive,
           allowedActions: widget.zone.allowedActions,
-          onDeeplink: widget.onDeeplink,
+          onDeeplink: (uri) {
+            widget.interactiveController?.handleDeeplink(
+              uri,
+              sourceZoneId: widget.zone.id,
+              allowedActions: widget.zone.allowedActions,
+            );
+            widget.onDeeplink?.call(uri);
+          },
         );
         break;
       default:
-        content = _ZonePlaceholder(title: widget.zone.name, subtitle: item.type);
+        content = _ZonePlaceholder(title: widget.zone.name, subtitle: _activeType);
     }
 
-    return IgnorePointer(
-      ignoring: !isInteractive,
-      child: ClipRect(child: content),
+    return Listener(
+      onPointerDown: _activeInteractive
+          ? (_) => widget.interactiveController?.touchActivity(zoneId: widget.zone.id)
+          : null,
+      child: IgnorePointer(
+        ignoring: !_activeInteractive,
+        child: ClipRect(child: content),
+      ),
     );
   }
 }

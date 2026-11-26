@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'core/analytics/pop_recorder.dart';
 import 'core/cache/offline_cache.dart';
 import 'core/crypto/signage_crypto.dart';
 import 'core/models/device_identity.dart';
@@ -13,7 +14,9 @@ import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/player/interactive_controller.dart';
 import 'features/player/multizone_stage.dart';
+import 'features/player/screenshot_capturer.dart';
 import 'features/poc_linux/linux_multizone_poc.dart';
 
 class WhySignageApp extends StatefulWidget {
@@ -34,6 +37,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final PairingService _pairingService = PairingService();
   final NtpClock _clock = NtpClock();
   final SupervisorBridge _supervisor = SupervisorBridge();
+  final GlobalKey _screenshotKey = GlobalKey();
 
   DeviceIdentity? _identity;
   String? _confirmationCode;
@@ -45,7 +49,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Manifest? _manifest;
   PrePlaybackGate? _gate;
   OfflineCache? _cache;
+  PopRecorder? _popRecorder;
+  InteractiveController? _interactiveCtrl;
   Timer? _pollTimer;
+  Timer? _analyticsTimer;
 
   @override
   void initState() {
@@ -57,6 +64,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _analyticsTimer?.cancel();
+    _interactiveCtrl?.dispose();
     super.dispose();
   }
 
@@ -66,7 +75,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final cache = OfflineCache(appSupport);
     await cache.init();
 
-    // Probe optional desktop supervisor daemon; fall back seamlessly to built-in SNTP.
+    final recorder = PopRecorder(appSupport);
+    await recorder.load();
+
     final supSync = await _supervisor.fetchSyncStatus();
     if (supSync != null) {
       _clock.applyExternalOffset(supSync.ntpOffsetMs);
@@ -88,17 +99,57 @@ class _WhySignageAppState extends State<WhySignageApp> {
       },
     );
 
+    final interactive = InteractiveController(
+      defaultLocale: 'it',
+      inactivityTimeoutSec: 60,
+      recorder: recorder,
+      deviceId: id.deviceId ?? '',
+    );
+
     if (!mounted) return;
     setState(() {
       _identity = id;
       _cache = cache;
       _gate = gate;
+      _popRecorder = recorder;
+      _interactiveCtrl = interactive;
     });
 
     if (id.pairingState == PairingState.approved) {
       unawaited(_syncManifestAndAssets());
+      _analyticsTimer = Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
+    }
+  }
+
+  Future<void> _flushAnalytics() async {
+    final id = _identity;
+    final rec = _popRecorder;
+    if (id == null || rec == null || id.pairingState != PairingState.approved) return;
+    final conn = ServerConnector(identity: id);
+    try {
+      await rec.flush(
+        sendPop: conn.uploadProofOfPlay,
+        sendTouch: conn.uploadInteractions,
+      );
+    } catch (_) {
+      // Keep queued offline
+    } finally {
+      await conn.close();
+    }
+  }
+
+  Future<void> captureAndUploadScreenshot() async {
+    final id = _identity;
+    if (id == null || id.pairingState != PairingState.approved) return;
+    final b64 = await ScreenshotCapturer.captureBase64(_screenshotKey);
+    if (b64 == null) return;
+    final conn = ServerConnector(identity: id);
+    try {
+      await conn.uploadScreenshot(b64);
+    } finally {
+      await conn.close();
     }
   }
 
@@ -118,7 +169,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         await _syncManifestAndAssets();
       }
     } catch (_) {
-      // Keep polling silently while offline/pending
+      // Keep polling silently
     }
   }
 
@@ -141,7 +192,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _manifest = verified;
       });
     } catch (_) {
-      // Offline-First: keep previously verified manifest if network is down.
+      // Offline-First: retain last verified manifest
     } finally {
       await conn.close();
     }
@@ -209,13 +260,30 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
 
     if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
-      return MultizoneStage(
-        manifest: _manifest,
-        signedEnvelope: _envelope,
-        pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
-        gate: _gate,
-        clock: _clock,
-        enableMediaKit: widget.enableMediaKit,
+      final ctrl = _interactiveCtrl;
+      if (ctrl == null) {
+        return MultizoneStage(
+          manifest: _manifest,
+          signedEnvelope: _envelope,
+          pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+          gate: _gate,
+          clock: _clock,
+          enableMediaKit: widget.enableMediaKit,
+        );
+      }
+      return ListenableBuilder(
+        listenable: ctrl,
+        builder: (context, _) => MultizoneStage(
+          manifest: _manifest,
+          signedEnvelope: _envelope,
+          pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+          gate: _gate,
+          clock: _clock,
+          enableMediaKit: widget.enableMediaKit,
+          interactiveController: ctrl,
+          popRecorder: _popRecorder,
+          screenshotBoundaryKey: _screenshotKey,
+        ),
       );
     }
 

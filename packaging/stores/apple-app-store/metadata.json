@@ -1,0 +1,8 @@
+{
+  "bundle_id": "com.whysignage.player",
+  "platforms": ["ios", "macos"],
+  "app_name": "WhySignage Player",
+  "subtitle": "Open-Source Multi-Zone Digital Signage",
+  "primary_category": "BUSINESS",
+  "url_schemes": ["whysignage"]
+}

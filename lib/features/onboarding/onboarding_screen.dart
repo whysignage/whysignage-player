@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/app_localizations.dart';
 import '../../core/models/device_identity.dart';
 
 typedef PairingSubmitCallback = Future<void> Function({
@@ -17,6 +18,7 @@ class OnboardingScreen extends StatefulWidget {
   final PairingSubmitCallback onPairSubmit;
   final VoidCallback onPollNow;
   final VoidCallback onOpenLinuxPoc;
+  final String localeCode;
 
   const OnboardingScreen({
     super.key,
@@ -27,6 +29,7 @@ class OnboardingScreen extends StatefulWidget {
     required this.onPairSubmit,
     required this.onPollNow,
     required this.onOpenLinuxPoc,
+    this.localeCode = 'it',
   });
 
   @override
@@ -51,10 +54,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations(widget.localeCode);
     final isPending = widget.identity.pairingState == PairingState.pendingApproval;
     final isRevoked = widget.identity.pairingState == PairingState.revoked;
 
-    return Scaffold(
+    return Directionality(
+      textDirection: l10n.textDirection,
+      child: Scaffold(
       backgroundColor: const Color(0xFF020617),
       body: SafeArea(
         child: Center(
@@ -257,7 +263,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                   enrollmentToken: _enrollTokenCtrl.text,
                                 ),
                         icon: const Icon(Icons.link),
-                        label: Text(widget.busy ? 'Connessione...' : 'Connetti e Genera Codice'),
+                        label: Text(widget.busy ? '...' : l10n.tr('connect')),
                       ),
                     ],
                   ],
@@ -266,6 +272,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

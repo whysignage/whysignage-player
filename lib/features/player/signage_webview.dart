@@ -1,7 +1,9 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+
+import 'interactive_controller.dart';
 
 typedef DeeplinkHandler = void Function(Uri uri);
 
@@ -22,9 +24,7 @@ class SignageWebView extends StatefulWidget {
 
   /// Evaluates whether a whysignage:// URI is permitted by the zone's allowlist.
   static bool isActionAllowed(Uri uri, List<String> allowedActions) {
-    if (uri.scheme != 'whysignage') return false;
-    final actionKey = '${uri.host}.${uri.pathSegments.join('.')}';
-    return allowedActions.contains('*') || allowedActions.contains(actionKey);
+    return InteractiveController.isActionAllowed(uri, allowedActions);
   }
 
   @override

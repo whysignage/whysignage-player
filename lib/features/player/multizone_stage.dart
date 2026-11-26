@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../core/analytics/pop_recorder.dart';
 import '../../core/cache/offline_cache.dart';
+import '../../core/i18n/app_localizations.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/ntp_clock.dart';
+import 'interactive_controller.dart';
 import 'signage_webview.dart';
 import 'zone_player.dart';
 
@@ -14,6 +17,9 @@ class MultizoneStage extends StatelessWidget {
   final PrePlaybackGate? gate;
   final NtpClock clock;
   final bool enableMediaKit;
+  final InteractiveController? interactiveController;
+  final PopRecorder? popRecorder;
+  final GlobalKey? screenshotBoundaryKey;
   final DeeplinkHandler? onDeeplink;
 
   const MultizoneStage({
@@ -24,35 +30,44 @@ class MultizoneStage extends StatelessWidget {
     this.gate,
     required this.clock,
     this.enableMediaKit = true,
+    this.interactiveController,
+    this.popRecorder,
+    this.screenshotBoundaryKey,
     this.onDeeplink,
   });
 
   @override
   Widget build(BuildContext context) {
     final man = manifest;
+    final localeCode = interactiveController?.activeLocale ?? man?.locale ?? 'it';
+    final l10n = AppLocalizations(localeCode);
+
     if (man == null || man.template.zones.isEmpty) {
-      return Scaffold(
-        backgroundColor: const Color(0xFF020617),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.tv, size: 64, color: Color(0xFF6366F1)),
-              const SizedBox(height: 16),
-              Text(
-                man?.fallback?.label ?? 'WhySignage',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
+      return Directionality(
+        textDirection: l10n.textDirection,
+        child: Scaffold(
+          backgroundColor: const Color(0xFF020617),
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.tv, size: 64, color: Color(0xFF6366F1)),
+                const SizedBox(height: 16),
+                Text(
+                  man?.fallback?.label ?? 'WhySignage',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'In attesa di contenuti pubblicati • Modalità Offline-First attiva',
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  l10n.tr('waiting_content'),
+                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -63,50 +78,64 @@ class MultizoneStage extends StatelessWidget {
     final sortedZones = [...man.template.zones]
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final stageW = constraints.maxWidth;
-          final stageH = constraints.maxHeight;
+    Widget stage = Directionality(
+      textDirection: l10n.textDirection,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final stageW = constraints.maxWidth;
+            final stageH = constraints.maxHeight;
 
-          return Stack(
-            children: sortedZones.map((z) {
-              // Support normalized (0..1) and pixel-exact coordinates seamlessly.
-              final isNormalized = z.w <= 1.0 && z.h <= 1.0 && z.x <= 1.0 && z.y <= 1.0;
-              final left = isNormalized ? z.x * stageW : (z.x / man.template.width) * stageW;
-              final top = isNormalized ? z.y * stageH : (z.y / man.template.height) * stageH;
-              final width = isNormalized ? z.w * stageW : (z.w / man.template.width) * stageW;
-              final height = isNormalized ? z.h * stageH : (z.h / man.template.height) * stageH;
+            return Stack(
+              children: sortedZones.map((z) {
+                final isNormalized = z.w <= 1.0 && z.h <= 1.0 && z.x <= 1.0 && z.y <= 1.0;
+                final left = isNormalized ? z.x * stageW : (z.x / man.template.width) * stageW;
+                final top = isNormalized ? z.y * stageH : (z.y / man.template.height) * stageH;
+                final width = isNormalized ? z.w * stageW : (z.w / man.template.width) * stageW;
+                final height = isNormalized ? z.h * stageH : (z.h / man.template.height) * stageH;
 
-              Widget child = ZonePlayer(
-                key: ValueKey('zone-${z.id}'),
-                zone: z,
-                playlist: playlistsById[z.playlistId],
-                assetsById: assetsById,
-                signedEnvelope: signedEnvelope,
-                pinnedServerPubKey: pinnedServerPubKey,
-                gate: gate,
-                clock: clock,
-                enableMediaKit: enableMediaKit,
-                onDeeplink: onDeeplink,
-              );
+                final activePlaylistId =
+                    interactiveController?.playlistOverrideFor(z.id) ?? z.playlistId;
 
-              if (z.rotation != 0) {
-                child = Transform.rotate(angle: z.rotation, child: child);
-              }
+                Widget child = ZonePlayer(
+                  key: ValueKey('zone-${z.id}'),
+                  zone: z,
+                  playlist: playlistsById[activePlaylistId],
+                  zoneOverrides: man.zoneOverrides,
+                  assetsById: assetsById,
+                  signedEnvelope: signedEnvelope,
+                  pinnedServerPubKey: pinnedServerPubKey,
+                  gate: gate,
+                  clock: clock,
+                  enableMediaKit: enableMediaKit,
+                  interactiveController: interactiveController,
+                  popRecorder: popRecorder,
+                  deviceId: man.deviceId,
+                  onDeeplink: onDeeplink,
+                );
 
-              return Positioned(
-                left: left,
-                top: top,
-                width: width,
-                height: height,
-                child: child,
-              );
-            }).toList(),
-          );
-        },
+                if (z.rotation != 0) {
+                  child = Transform.rotate(angle: z.rotation, child: child);
+                }
+
+                return Positioned(
+                  left: left,
+                  top: top,
+                  width: width,
+                  height: height,
+                  child: child,
+                );
+              }).toList(),
+            );
+          },
+        ),
       ),
     );
+
+    if (screenshotBoundaryKey != null) {
+      stage = RepaintBoundary(key: screenshotBoundaryKey, child: stage);
+    }
+    return stage;
   }
 }
