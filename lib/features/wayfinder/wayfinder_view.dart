@@ -1,0 +1,327 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/wayfinder/astar_router.dart';
+import '../../core/wayfinder/wayfinder_models.dart';
+import 'qr_matrix_widget.dart';
+
+/// Interactive multi-floor Wayfinder kiosk panel with accessible PMR filter and QR PWA handoff.
+class WayfinderView extends StatefulWidget {
+  final WayfinderBuilding building;
+  final String kioskNodeId;
+  final String pwaBaseUrl;
+  final String locale;
+  final VoidCallback? onClose;
+
+  const WayfinderView({
+    super.key,
+    required this.building,
+    required this.kioskNodeId,
+    this.pwaBaseUrl = 'https://signage.local',
+    this.locale = 'it',
+    this.onClose,
+  });
+
+  @override
+  State<WayfinderView> createState() => _WayfinderViewState();
+}
+
+class _WayfinderViewState extends State<WayfinderView> {
+  late String _activeFloorId;
+  String? _selectedPoiId;
+  bool _accessibleOnly = false;
+  String _searchQuery = '';
+  WayfinderRouteResult? _route;
+  String? _routeError;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeFloorId = widget.building.floors.isNotEmpty
+        ? widget.building.floors.first.id
+        : '';
+    if (widget.building.pois.isNotEmpty) {
+      _selectPoi(widget.building.pois.first);
+    }
+  }
+
+  void _selectPoi(WayfinderPoi poi) {
+    setState(() {
+      _selectedPoiId = poi.id;
+      _activeFloorId = poi.floorId;
+      _recompute();
+    });
+  }
+
+  void _recompute() {
+    if (_selectedPoiId == null) return;
+    try {
+      _route = WayfinderRouter.findRoute(
+        widget.building,
+        fromNodeId: widget.kioskNodeId,
+        toPoiId: _selectedPoiId,
+        accessibleOnly: _accessibleOnly,
+        locale: widget.locale,
+      );
+      _routeError = null;
+    } catch (e) {
+      _route = null;
+      _routeError = e.toString();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final floors = widget.building.floors;
+    final activeFloor = floors.firstWhere(
+      (f) => f.id == _activeFloorId,
+      orElse: () => floors.first,
+    );
+    final filteredPois = widget.building.pois.where((p) {
+      if (_searchQuery.trim().isEmpty) return true;
+      return p
+          .localizedName(widget.locale)
+          .toLowerCase()
+          .contains(_searchQuery.trim().toLowerCase());
+    }).toList();
+
+    final handoffUri =
+        '${widget.pwaBaseUrl}/wayfinder/pwa/${widget.building.id}?from=${widget.kioskNodeId}&to=${_route?.toNodeId ?? ''}&accessible=$_accessibleOnly';
+
+    return Material(
+      color: const Color(0xFF0F172A),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.explore, color: Color(0xFF38BDF8)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.building.name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                FilterChip(
+                  selected: _accessibleOnly,
+                  label: const Text('Percorso Accessibile PMR'),
+                  onSelected: (v) {
+                    setState(() {
+                      _accessibleOnly = v;
+                      _recompute();
+                    });
+                  },
+                ),
+                if (widget.onClose != null) ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close, color: Colors.white),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 260,
+                    child: Column(
+                      children: [
+                        TextField(
+                          style: const TextStyle(color: Colors.white),
+                          decoration: const InputDecoration(
+                            hintText: 'Cerca destinazione...',
+                            hintStyle: TextStyle(color: Colors.white54),
+                            prefixIcon: Icon(Icons.search, color: Colors.white54),
+                          ),
+                          onChanged: (q) => setState(() => _searchQuery = q),
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: ListView.builder(
+                            itemCount: filteredPois.length,
+                            itemBuilder: (_, idx) {
+                              final p = filteredPois[idx];
+                              final selected = p.id == _selectedPoiId;
+                              return ListTile(
+                                selected: selected,
+                                tileColor: selected
+                                    ? const Color(0xFF1E3A8A)
+                                    : const Color(0xFF1E293B),
+                                title: Text(
+                                  p.localizedName(widget.locale),
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                                subtitle: Text(
+                                  p.category,
+                                  style: const TextStyle(color: Colors.white60),
+                                ),
+                                onTap: () => _selectPoi(p),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          children: floors
+                              .map(
+                                (f) => ChoiceChip(
+                                  label: Text(f.label),
+                                  selected: f.id == activeFloor.id,
+                                  onSelected: (_) =>
+                                      setState(() => _activeFloorId = f.id),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF020617),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFF334155)),
+                            ),
+                            child: CustomPaint(
+                              painter: _FloorGraphPainter(
+                                building: widget.building,
+                                floor: activeFloor,
+                                routeNodeIds: _route?.nodeIds ?? const [],
+                              ),
+                              child: const SizedBox.expand(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  SizedBox(
+                    width: 260,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_routeError != null)
+                          Text(
+                            _routeError!,
+                            style: const TextStyle(color: Colors.redAccent),
+                          ),
+                        if (_route != null) ...[
+                          Text(
+                            '${_route!.totalDistanceM}m (~${_route!.estimatedWalkSec}s)',
+                            style: const TextStyle(
+                              color: Color(0xFF38BDF8),
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Expanded(
+                            child: ListView(
+                              children: _route!.steps
+                                  .map(
+                                    (s) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: Text(
+                                        '• ${s.instruction}',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          ),
+                        ] else
+                          const Spacer(),
+                        const Divider(color: Colors.white24),
+                        const Text(
+                          'Porta il percorso su Smartphone:',
+                          style: TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                        const SizedBox(height: 8),
+                        Center(child: QrMatrixWidget(data: handoffUri, size: 124)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FloorGraphPainter extends CustomPainter {
+  final WayfinderBuilding building;
+  final WayfinderFloor floor;
+  final List<String> routeNodeIds;
+
+  _FloorGraphPainter({
+    required this.building,
+    required this.floor,
+    required this.routeNodeIds,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / floor.widthM;
+    final sy = size.height / floor.heightM;
+    final nodes = {for (final n in building.nodes) n.id: n};
+    final routeSet = routeNodeIds.toSet();
+
+    final edgePaint = Paint()
+      ..color = const Color(0xFF475569)
+      ..strokeWidth = 2;
+    final routePaint = Paint()
+      ..color = const Color(0xFF38BDF8)
+      ..strokeWidth = 4;
+
+    for (final e in building.edges) {
+      final u = nodes[e.fromNodeId];
+      final v = nodes[e.toNodeId];
+      if (u == null || v == null) continue;
+      if (u.floorId != floor.id || v.floorId != floor.id) continue;
+      final onRoute = routeSet.contains(u.id) && routeSet.contains(v.id);
+      canvas.drawLine(
+        Offset(u.x * sx, u.y * sy),
+        Offset(v.x * sx, v.y * sy),
+        onRoute ? routePaint : edgePaint,
+      );
+    }
+
+    for (final n in building.nodes.where((n) => n.floorId == floor.id)) {
+      final p = Paint()
+        ..color = n.kind == 'kiosk'
+            ? const Color(0xFF22C55E)
+            : n.kind == 'elevator'
+                ? const Color(0xFFA855F7)
+                : const Color(0xFF38BDF8);
+      canvas.drawCircle(Offset(n.x * sx, n.y * sy), 6, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FloorGraphPainter oldDelegate) =>
+      oldDelegate.floor.id != floor.id ||
+      oldDelegate.routeNodeIds != routeNodeIds;
+}

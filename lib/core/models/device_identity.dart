@@ -13,6 +13,7 @@ class DeviceIdentity {
   final String? serverId;
   final String? serverUrl;
   final String? relayUrl;
+  final String? edgeCacheUrl;
   final String? deviceId;
   final String? pinnedServerPubEd25519B64;
   final String? sas;
@@ -26,6 +27,7 @@ class DeviceIdentity {
     this.serverId,
     this.serverUrl,
     this.relayUrl,
+    this.edgeCacheUrl,
     this.deviceId,
     this.pinnedServerPubEd25519B64,
     this.sas,
@@ -36,6 +38,7 @@ class DeviceIdentity {
     String? serverId,
     String? serverUrl,
     String? relayUrl,
+    String? edgeCacheUrl,
     String? deviceId,
     String? pinnedServerPubEd25519B64,
     String? sas,
@@ -49,6 +52,7 @@ class DeviceIdentity {
       serverId: serverId ?? this.serverId,
       serverUrl: serverUrl ?? this.serverUrl,
       relayUrl: relayUrl ?? this.relayUrl,
+      edgeCacheUrl: edgeCacheUrl ?? this.edgeCacheUrl,
       deviceId: deviceId ?? this.deviceId,
       pinnedServerPubEd25519B64:
           pinnedServerPubEd25519B64 ?? this.pinnedServerPubEd25519B64,
@@ -71,6 +75,7 @@ class DeviceIdentity {
       serverId: json['server_id'] as String?,
       serverUrl: json['server_url'] as String?,
       relayUrl: json['relay_url'] as String?,
+      edgeCacheUrl: json['edge_cache_url'] as String?,
       deviceId: json['device_id'] as String?,
       pinnedServerPubEd25519B64: json['pinned_server_pub_ed25519_b64'] as String?,
       sas: json['sas'] as String?,
@@ -86,6 +91,7 @@ class DeviceIdentity {
         if (serverId != null) 'server_id': serverId,
         if (serverUrl != null) 'server_url': serverUrl,
         if (relayUrl != null) 'relay_url': relayUrl,
+        if (edgeCacheUrl != null) 'edge_cache_url': edgeCacheUrl,
         if (deviceId != null) 'device_id': deviceId,
         if (pinnedServerPubEd25519B64 != null)
           'pinned_server_pub_ed25519_b64': pinnedServerPubEd25519B64,

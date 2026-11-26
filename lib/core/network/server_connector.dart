@@ -121,6 +121,34 @@ class ServerConnector {
 
   Future<void> downloadAssetToCache(AssetSpec asset, OfflineCache cache) async {
     if (await cache.hasVerifiedBlob(asset.sha256Hash)) return;
+
+    final edgeUrl = identity.edgeCacheUrl;
+    if (edgeUrl != null && edgeUrl.isNotEmpty) {
+      try {
+        final edgeUri = Uri.parse(edgeUrl).replace(path: asset.downloadPath);
+        final headers = <String, String>{};
+        if (identity.deviceId != null) {
+          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+          final sig = await SignageCrypto.signDeviceRequest(
+            ed25519SeedB64: identity.ed25519SeedB64,
+            method: 'GET',
+            path: asset.downloadPath,
+            timestampSec: ts,
+          );
+          headers['X-Device-ID'] = identity.deviceId!;
+          headers['X-Device-Timestamp'] = ts.toString();
+          headers['X-Device-Signature'] = sig;
+        }
+        final edgeResp = await _httpClient.get(edgeUri, headers: headers);
+        if (edgeResp.statusCode == 200) {
+          await cache.storeVerifiedBytes(asset.sha256Hash, edgeResp.bodyBytes);
+          return;
+        }
+      } catch (_) {
+        // Transparent fallback to primary Server/Relay transport
+      }
+    }
+
     final resp = await send(
       method: 'GET',
       path: asset.downloadPath,
@@ -130,6 +158,17 @@ class ServerConnector {
       throw StateError('Blob download failed (${resp.statusCode})');
     }
     await cache.storeVerifiedBytes(asset.sha256Hash, resp.bodyBytes);
+  }
+
+  Future<void> reportHidTrigger(String code, {String kind = 'hid'}) async {
+    if (identity.deviceId == null || code.trim().isEmpty) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/triggers/hid',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode({'code': code.trim(), 'kind': kind})),
+      signAsDevice: true,
+    );
   }
 
   Future<void> reportTamperAlert(TamperEvent event) async {

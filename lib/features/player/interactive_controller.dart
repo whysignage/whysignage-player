@@ -18,6 +18,7 @@ class InteractiveController extends ChangeNotifier {
   final Map<String, bool> _zoneMuteOverrides = {};
   final Map<String, int> _zoneVolumeOverrides = {};
   String? _activeTemplateOverrideId;
+  String? _activeWayfinderBuildingId;
   String _activeLocale;
   Timer? _inactivityTimer;
   DateTime? _sessionStartedAt;
@@ -32,6 +33,12 @@ class InteractiveController extends ChangeNotifier {
 
   String get activeLocale => _activeLocale;
   String? get activeTemplateOverrideId => _activeTemplateOverrideId;
+  String? get activeWayfinderBuildingId => _activeWayfinderBuildingId;
+
+  void closeWayfinder() {
+    _activeWayfinderBuildingId = null;
+    notifyListeners();
+  }
 
   String? playlistOverrideFor(String zoneId) => _zonePlaylistOverrides[zoneId];
   bool? muteOverrideFor(String zoneId) => _zoneMuteOverrides[zoneId];
@@ -123,6 +130,12 @@ class InteractiveController extends ChangeNotifier {
         final lang = uri.queryParameters['lang'] ?? defaultLocale;
         _activeLocale = lang;
         break;
+      case 'wayfinder.open':
+        final bldgId = uri.queryParameters['building'] ??
+            uri.queryParameters['id'] ??
+            'default';
+        _activeWayfinderBuildingId = bldgId;
+        break;
     }
 
     touchActivity(
@@ -155,6 +168,7 @@ class InteractiveController extends ChangeNotifier {
     _zoneMuteOverrides.clear();
     _zoneVolumeOverrides.clear();
     _activeTemplateOverrideId = null;
+    _activeWayfinderBuildingId = null;
     _activeLocale = defaultLocale;
 
     if (recorder != null) {
