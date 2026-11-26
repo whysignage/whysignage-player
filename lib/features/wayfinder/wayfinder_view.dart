@@ -11,6 +11,7 @@ class WayfinderView extends StatefulWidget {
   final String pwaBaseUrl;
   final String locale;
   final VoidCallback? onClose;
+  final ValueChanged<String>? onLocaleChanged;
 
   const WayfinderView({
     super.key,
@@ -19,6 +20,7 @@ class WayfinderView extends StatefulWidget {
     this.pwaBaseUrl = 'https://signage.local',
     this.locale = 'it',
     this.onClose,
+    this.onLocaleChanged,
   });
 
   @override
@@ -26,7 +28,26 @@ class WayfinderView extends StatefulWidget {
 }
 
 class _WayfinderViewState extends State<WayfinderView> {
+  static const Map<String, Map<String, String>> _labels = {
+    'it': {
+      'accessible': 'Percorso Accessibile PMR',
+      'search': 'Cerca destinazione...',
+      'handoff': 'Porta il percorso su Smartphone:',
+    },
+    'en': {
+      'accessible': 'Accessible Route (PMR)',
+      'search': 'Search destination...',
+      'handoff': 'Open route on Smartphone:',
+    },
+    'ar': {
+      'accessible': 'مسار ميسر لذوي الهمم',
+      'search': 'ابحث عن وجهة...',
+      'handoff': 'افتح المسار على الهاتف:',
+    },
+  };
+
   late String _activeFloorId;
+  late String _activeLocale;
   String? _selectedPoiId;
   bool _accessibleOnly = false;
   String _searchQuery = '';
@@ -36,11 +57,25 @@ class _WayfinderViewState extends State<WayfinderView> {
   @override
   void initState() {
     super.initState();
+    _activeLocale = _labels.containsKey(widget.locale) ? widget.locale : 'it';
     _activeFloorId = widget.building.floors.isNotEmpty
         ? widget.building.floors.first.id
         : '';
     if (widget.building.pois.isNotEmpty) {
       _selectPoi(widget.building.pois.first);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant WayfinderView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.locale != widget.locale &&
+        _labels.containsKey(widget.locale) &&
+        _activeLocale != widget.locale) {
+      setState(() {
+        _activeLocale = widget.locale;
+        _recompute();
+      });
     }
   }
 
@@ -60,7 +95,7 @@ class _WayfinderViewState extends State<WayfinderView> {
         fromNodeId: widget.kioskNodeId,
         toPoiId: _selectedPoiId,
         accessibleOnly: _accessibleOnly,
-        locale: widget.locale,
+        locale: _activeLocale,
       );
       _routeError = null;
     } catch (e) {
@@ -79,99 +114,118 @@ class _WayfinderViewState extends State<WayfinderView> {
     final filteredPois = widget.building.pois.where((p) {
       if (_searchQuery.trim().isEmpty) return true;
       return p
-          .localizedName(widget.locale)
+          .localizedName(_activeLocale)
           .toLowerCase()
           .contains(_searchQuery.trim().toLowerCase());
     }).toList();
+    final ui = _labels[_activeLocale] ?? _labels['it']!;
 
     final handoffUri =
-        '${widget.pwaBaseUrl}/wayfinder/pwa/${widget.building.id}?from=${widget.kioskNodeId}&to=${_route?.toNodeId ?? ''}&accessible=$_accessibleOnly';
+        '${widget.pwaBaseUrl}/wayfinder/pwa/${widget.building.id}?from=${widget.kioskNodeId}&to=${_route?.toNodeId ?? ''}&accessible=$_accessibleOnly&locale=$_activeLocale';
 
-    return Material(
-      color: const Color(0xFF0F172A),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.explore, color: Color(0xFF38BDF8)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    widget.building.name,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                FilterChip(
-                  selected: _accessibleOnly,
-                  label: const Text('Percorso Accessibile PMR'),
-                  onSelected: (v) {
-                    setState(() {
-                      _accessibleOnly = v;
-                      _recompute();
-                    });
-                  },
-                ),
-                if (widget.onClose != null) ...[
-                  const SizedBox(width: 8),
-                  IconButton(
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: Row(
+    return Directionality(
+      textDirection:
+          _activeLocale == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+      child: Material(
+        color: const Color(0xFF0F172A),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
-                  SizedBox(
-                    width: 260,
-                    child: Column(
-                      children: [
-                        TextField(
-                          style: const TextStyle(color: Colors.white),
-                          decoration: const InputDecoration(
-                            hintText: 'Cerca destinazione...',
-                            hintStyle: TextStyle(color: Colors.white54),
-                            prefixIcon: Icon(Icons.search, color: Colors.white54),
-                          ),
-                          onChanged: (q) => setState(() => _searchQuery = q),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: ListView.builder(
-                            itemCount: filteredPois.length,
-                            itemBuilder: (_, idx) {
-                              final p = filteredPois[idx];
-                              final selected = p.id == _selectedPoiId;
-                              return ListTile(
-                                selected: selected,
-                                tileColor: selected
-                                    ? const Color(0xFF1E3A8A)
-                                    : const Color(0xFF1E293B),
-                                title: Text(
-                                  p.localizedName(widget.locale),
-                                  style: const TextStyle(color: Colors.white),
-                                ),
-                                subtitle: Text(
-                                  p.category,
-                                  style: const TextStyle(color: Colors.white60),
-                                ),
-                                onTap: () => _selectPoi(p),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
+                  const Icon(Icons.explore, color: Color(0xFF38BDF8)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.building.name,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
+                  for (final code in const ['it', 'en', 'ar']) ...[
+                    ChoiceChip(
+                      label: Text(code.toUpperCase()),
+                      selected: _activeLocale == code,
+                      onSelected: (_) {
+                        setState(() {
+                          _activeLocale = code;
+                          _recompute();
+                        });
+                        widget.onLocaleChanged?.call(code);
+                      },
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  const SizedBox(width: 4),
+                  FilterChip(
+                    selected: _accessibleOnly,
+                    label: Text(ui['accessible']!),
+                    onSelected: (v) {
+                      setState(() {
+                        _accessibleOnly = v;
+                        _recompute();
+                      });
+                    },
+                  ),
+                  if (widget.onClose != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close, color: Colors.white),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 260,
+                      child: Column(
+                        children: [
+                          TextField(
+                            style: const TextStyle(color: Colors.white),
+                            decoration: InputDecoration(
+                              hintText: ui['search'],
+                              hintStyle: const TextStyle(color: Colors.white54),
+                              prefixIcon: const Icon(Icons.search, color: Colors.white54),
+                            ),
+                            onChanged: (q) => setState(() => _searchQuery = q),
+                          ),
+                          const SizedBox(height: 8),
+                          Expanded(
+                            child: ListView.builder(
+                              itemCount: filteredPois.length,
+                              itemBuilder: (_, idx) {
+                                final p = filteredPois[idx];
+                                final selected = p.id == _selectedPoiId;
+                                return ListTile(
+                                  selected: selected,
+                                  tileColor: selected
+                                      ? const Color(0xFF1E3A8A)
+                                      : const Color(0xFF1E293B),
+                                  title: Text(
+                                    p.localizedName(_activeLocale),
+                                    style: const TextStyle(color: Colors.white),
+                                  ),
+                                  subtitle: Text(
+                                    p.category,
+                                    style: const TextStyle(color: Colors.white60),
+                                  ),
+                                  onTap: () => _selectPoi(p),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(width: 16),
                   Expanded(
                     child: Column(
@@ -252,9 +306,9 @@ class _WayfinderViewState extends State<WayfinderView> {
                         ] else
                           const Spacer(),
                         const Divider(color: Colors.white24),
-                        const Text(
-                          'Porta il percorso su Smartphone:',
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
+                        Text(
+                          ui['handoff']!,
+                          style: const TextStyle(color: Colors.white70, fontSize: 12),
                         ),
                         const SizedBox(height: 8),
                         Center(child: QrMatrixWidget(data: handoffUri, size: 124)),
@@ -267,6 +321,7 @@ class _WayfinderViewState extends State<WayfinderView> {
           ],
         ),
       ),
+    ),
     );
   }
 }

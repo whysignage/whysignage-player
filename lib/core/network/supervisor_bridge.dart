@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+import '../models/manifest.dart';
+
 class SupervisorSyncStatus {
   final int utcNowMs;
   final int ntpOffsetMs;
@@ -107,6 +109,57 @@ class SupervisorBridge {
             baseUri.replace(path: '/local/v1/ntp-server'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'ntp_server': ntpServer.trim()}),
+          )
+          .timeout(const Duration(seconds: 2));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> setDisplayPower(bool displayOn, {String? input}) async {
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/api/power/state'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'display_on': displayOn,
+              if (input != null && input.isNotEmpty) 'input': input,
+            }),
+          )
+          .timeout(const Duration(seconds: 2));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> updatePowerSchedule(PowerScheduleSpec schedule) async {
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .put(
+            baseUri.replace(path: '/api/power/schedule'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(schedule.toJson()),
+          )
+          .timeout(const Duration(seconds: 2));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> updateDownloadPolicy(BandwidthPolicySpec policy) async {
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .put(
+            baseUri.replace(path: '/api/cache/policy'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(policy.toJson()),
           )
           .timeout(const Duration(seconds: 2));
       return resp.statusCode == 200;

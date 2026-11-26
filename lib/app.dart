@@ -279,7 +279,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec':
             supTel != null ? supTel.uptimeSec : (uptimeSec < 0 ? 0 : uptimeSec),
-        'app_version': '1.4.0',
+        'app_version': '1.5.0',
         'template_id': _manifest?.template.id ?? '',
       });
       _lastNetLatencyMs = sw.elapsedMilliseconds;
@@ -464,6 +464,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
           unawaited(_syncManifestAndAssets());
         } else if (cmd == 'screenshot' || cmd == 'screenshot_request') {
           unawaited(captureAndUploadScreenshot());
+        } else if (cmd == 'display_on' || cmd == 'display_off') {
+          unawaited(_supervisor.setDisplayPower(
+            cmd == 'display_on',
+            input: payload['input'] as String?,
+          ));
         } else if (cmd == 'reset_session') {
           final ctrl = _interactiveCtrl;
           if (ctrl != null) unawaited(ctrl.resetSession());
@@ -534,8 +539,37 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _lastNtpServer = ntpSrv;
         unawaited(_supervisor.setNtpServer(ntpSrv));
       }
+      if (verified.bandwidthPolicy != null) {
+        unawaited(_supervisor.updateDownloadPolicy(verified.bandwidthPolicy!));
+      }
+      if (verified.powerSchedule != null) {
+        unawaited(_supervisor.updatePowerSchedule(verified.powerSchedule!));
+      }
     } catch (_) {
       // Offline-First: retain last verified manifest
+    } finally {
+      await conn.close();
+    }
+  }
+
+  Future<void> _handleTamperDetected(TamperEvent event, AssetSpec asset) async {
+    final id = _identity;
+    final cache = _cache;
+    if (id == null) return;
+    _wsClient?.sendJson('tamper_alert', {
+      'asset_id': event.assetId,
+      'expected_sha256': event.expectedSha256,
+      'actual_sha256': event.actualSha256,
+      'quarantined_at': event.quarantinedPath,
+    });
+    final conn = ServerConnector(identity: id);
+    try {
+      await conn.reportTamperAlert(event);
+      if (cache != null) {
+        await conn.downloadAssetToCache(asset, cache);
+      }
+    } catch (_) {
+      // Retry on next manifest sync if offline
     } finally {
       await conn.close();
     }
@@ -632,6 +666,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             gate: _gate,
             clock: _clock,
             enableMediaKit: widget.enableMediaKit,
+            onTamperDetected: _handleTamperDetected,
           ),
         );
       }
@@ -666,6 +701,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 interactiveController: ctrl,
                 popRecorder: _popRecorder,
                 screenshotBoundaryKey: _screenshotKey,
+                onTamperDetected: _handleTamperDetected,
               ),
             );
             if (wfId == null) return stage;
@@ -681,6 +717,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                     kioskNodeId: kioskNodeId,
                     pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                     locale: ctrl.activeLocale,
+                    onLocaleChanged: ctrl.setLocale,
                     onClose: ctrl.closeWayfinder,
                   ),
                 ),

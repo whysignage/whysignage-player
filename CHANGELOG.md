@@ -1,5 +1,12 @@
 # Changelog — WhySignage Player
 
+## v1.5.0 (2026-11-26)
+- **Politiche Bandwidth & Power Schedule Automatici (`Manifest`, `SupervisorBridge`, `app.dart`):** Ricezione `bandwidth_policy` e `power_schedule` dal manifest firmato con sincronizzazione automatica verso il Supervisor (`PUT /api/cache/policy`, `PUT /api/power/schedule`) e supporto comandi WS `display_on` / `display_off` (`POST /api/power/state`).
+- **Auto-Quarantena, Alert Tamper & Auto-Guarigione (`ZonePlayer`, `app.dart`):** Su `TamperDetectedException`, invio alert critico via WS + HTTP (`/api/v1/device/tamper-alert`), ri-download pulito in background e skip immediato al contenuto valido successivo in playlist.
+- **Template Override Deeplink Live (`MultizoneStage`):** Supporto completo per `whysignage://template/load` con ripristino automatico al timeout di inattività.
+- **Wayfinder UI Multilingua & RTL (`WayfinderView`):** Selettore lingua interattivo `IT` / `EN` / `AR` con switch `TextDirection.rtl`, traduzioni POI dinamiche e propagazione `&locale=` nel QR code handoff.
+- **Packaging Windows `.msi`:** Aggiunto installer WiX v4 ([whysignage-player.wxs](packaging/windows/whysignage-player.wxs), [build-msi.ps1](packaging/windows/build-msi.ps1)).
+
 ## v1.4.0 (2026-11-26)
 - **Template-Switching Dayparting:** Supporto per `Manifest.extraTemplates` e `Manifest.templateSchedules` con risoluzione deterministica in `PlaybackPriorityEngine.resolveActiveTemplate` e applicazione live in `MultizoneStage`.
 - **Audio-Only Zone & Transizioni Visive:** Riproduzione tracce `audio` dedicate in `ZonePlayer`, risoluzione bundle HTML5 offline `.ZIP` (`/api/v1/device/html5/{id}/index.html`) e transizioni `AnimatedSwitcher` (`fade`, `slide`, `none`) su `PlaylistItemSpec.transition`.

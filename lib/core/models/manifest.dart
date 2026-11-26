@@ -185,6 +185,77 @@ class TemplateScheduleSpec {
       };
 }
 
+class BandwidthPolicySpec {
+  final String windowStartHhmm;
+  final String windowEndHhmm;
+  final int maxBytesPerSec;
+  final bool bypassForEmergency;
+  final bool pauseOutsideWindow;
+
+  const BandwidthPolicySpec({
+    this.windowStartHhmm = '',
+    this.windowEndHhmm = '',
+    this.maxBytesPerSec = 0,
+    this.bypassForEmergency = true,
+    this.pauseOutsideWindow = false,
+  });
+
+  factory BandwidthPolicySpec.fromJson(Map<String, dynamic> json) {
+    return BandwidthPolicySpec(
+      windowStartHhmm: json['window_start_hhmm'] as String? ?? '',
+      windowEndHhmm: json['window_end_hhmm'] as String? ?? '',
+      maxBytesPerSec: (json['max_bytes_per_sec'] as num?)?.toInt() ?? 0,
+      bypassForEmergency: json['bypass_for_emergency'] as bool? ?? true,
+      pauseOutsideWindow: json['pause_outside_window'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (windowStartHhmm.isNotEmpty) 'window_start_hhmm': windowStartHhmm,
+        if (windowEndHhmm.isNotEmpty) 'window_end_hhmm': windowEndHhmm,
+        'max_bytes_per_sec': maxBytesPerSec,
+        'bypass_for_emergency': bypassForEmergency,
+        'pause_outside_window': pauseOutsideWindow,
+      };
+}
+
+class PowerScheduleSpec {
+  final bool enabled;
+  final String wakeHhmm;
+  final String sleepHhmm;
+  final List<int> daysOfWeek;
+  final String defaultInput;
+
+  const PowerScheduleSpec({
+    this.enabled = false,
+    this.wakeHhmm = '',
+    this.sleepHhmm = '',
+    this.daysOfWeek = const [],
+    this.defaultInput = '',
+  });
+
+  factory PowerScheduleSpec.fromJson(Map<String, dynamic> json) {
+    final rawDays = (json['days_of_week'] as List<dynamic>?) ??
+        (json['days'] as List<dynamic>?) ??
+        const [];
+    return PowerScheduleSpec(
+      enabled: json['enabled'] as bool? ?? false,
+      wakeHhmm: (json['wake_hhmm'] ?? json['on_hhmm'] ?? '') as String,
+      sleepHhmm: (json['sleep_hhmm'] ?? json['off_hhmm'] ?? '') as String,
+      daysOfWeek: rawDays.map((e) => (e as num).toInt()).toList(),
+      defaultInput: json['default_input'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        if (wakeHhmm.isNotEmpty) 'wake_hhmm': wakeHhmm,
+        if (sleepHhmm.isNotEmpty) 'sleep_hhmm': sleepHhmm,
+        if (daysOfWeek.isNotEmpty) 'days_of_week': daysOfWeek,
+        if (defaultInput.isNotEmpty) 'default_input': defaultInput,
+      };
+}
+
 class Manifest {
   final int version;
   final String manifestId;
@@ -199,6 +270,8 @@ class Manifest {
   final List<AssetSpec> assets;
   final List<ZoneOverrideSpec> zoneOverrides;
   final DeviceConfigSpec? deviceConfig;
+  final BandwidthPolicySpec? bandwidthPolicy;
+  final PowerScheduleSpec? powerSchedule;
   final FallbackSpec? fallback;
   final List<String> allowedActions;
 
@@ -216,6 +289,8 @@ class Manifest {
     required this.assets,
     this.zoneOverrides = const [],
     this.deviceConfig,
+    this.bandwidthPolicy,
+    this.powerSchedule,
     this.fallback,
     this.allowedActions = const [],
   });
@@ -253,6 +328,16 @@ class Manifest {
               json['device_config'] as Map<String, dynamic>,
             )
           : null,
+      bandwidthPolicy: json['bandwidth_policy'] != null
+          ? BandwidthPolicySpec.fromJson(
+              json['bandwidth_policy'] as Map<String, dynamic>,
+            )
+          : null,
+      powerSchedule: json['power_schedule'] != null
+          ? PowerScheduleSpec.fromJson(
+              json['power_schedule'] as Map<String, dynamic>,
+            )
+          : null,
       fallback: json['fallback'] != null
           ? FallbackSpec.fromJson(json['fallback'] as Map<String, dynamic>)
           : null,
@@ -280,6 +365,9 @@ class Manifest {
         if (zoneOverrides.isNotEmpty)
           'zone_overrides': zoneOverrides.map((z) => z.toJson()).toList(),
         if (deviceConfig != null) 'device_config': deviceConfig!.toJson(),
+        if (bandwidthPolicy != null)
+          'bandwidth_policy': bandwidthPolicy!.toJson(),
+        if (powerSchedule != null) 'power_schedule': powerSchedule!.toJson(),
         if (fallback != null) 'fallback': fallback!.toJson(),
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
       };

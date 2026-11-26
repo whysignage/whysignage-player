@@ -22,6 +22,7 @@ class MultizoneStage extends StatelessWidget {
   final PopRecorder? popRecorder;
   final GlobalKey? screenshotBoundaryKey;
   final DeeplinkHandler? onDeeplink;
+  final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
 
   const MultizoneStage({
     super.key,
@@ -35,6 +36,7 @@ class MultizoneStage extends StatelessWidget {
     this.popRecorder,
     this.screenshotBoundaryKey,
     this.onDeeplink,
+    this.onTamperDetected,
   });
 
   @override
@@ -42,12 +44,22 @@ class MultizoneStage extends StatelessWidget {
     final man = manifest;
     final localeCode = interactiveController?.activeLocale ?? man?.locale ?? 'it';
     final l10n = AppLocalizations(localeCode);
-    final activeTemplate = man == null
-        ? null
-        : PlaybackPriorityEngine.resolveActiveTemplate(
-            nowUtc: DateTime.fromMillisecondsSinceEpoch(clock.nowUtcMs(), isUtc: true),
-            manifest: man,
-          );
+    TemplateSpec? activeTemplate;
+    if (man != null) {
+      final overrideId = interactiveController?.activeTemplateOverrideId;
+      if (overrideId != null && overrideId.isNotEmpty) {
+        for (final t in [man.template, ...man.extraTemplates]) {
+          if (t.id == overrideId) {
+            activeTemplate = t;
+            break;
+          }
+        }
+      }
+      activeTemplate ??= PlaybackPriorityEngine.resolveActiveTemplate(
+        nowUtc: DateTime.fromMillisecondsSinceEpoch(clock.nowUtcMs(), isUtc: true),
+        manifest: man,
+      );
+    }
 
     if (man == null || activeTemplate == null || activeTemplate.zones.isEmpty) {
       return Directionality(
@@ -80,9 +92,10 @@ class MultizoneStage extends StatelessWidget {
       );
     }
 
+    final resolvedTemplate = activeTemplate;
     final playlistsById = {for (final p in man.playlists) p.id: p};
     final assetsById = {for (final a in man.assets) a.id: a};
-    final sortedZones = [...activeTemplate.zones]
+    final sortedZones = [...resolvedTemplate.zones]
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
     Widget stage = Directionality(
@@ -97,10 +110,10 @@ class MultizoneStage extends StatelessWidget {
             return Stack(
               children: sortedZones.map((z) {
                 final isNormalized = z.w <= 1.0 && z.h <= 1.0 && z.x <= 1.0 && z.y <= 1.0;
-                final left = isNormalized ? z.x * stageW : (z.x / activeTemplate.width) * stageW;
-                final top = isNormalized ? z.y * stageH : (z.y / activeTemplate.height) * stageH;
-                final width = isNormalized ? z.w * stageW : (z.w / activeTemplate.width) * stageW;
-                final height = isNormalized ? z.h * stageH : (z.h / activeTemplate.height) * stageH;
+                final left = isNormalized ? z.x * stageW : (z.x / resolvedTemplate.width) * stageW;
+                final top = isNormalized ? z.y * stageH : (z.y / resolvedTemplate.height) * stageH;
+                final width = isNormalized ? z.w * stageW : (z.w / resolvedTemplate.width) * stageW;
+                final height = isNormalized ? z.h * stageH : (z.h / resolvedTemplate.height) * stageH;
 
                 final activePlaylistId =
                     interactiveController?.playlistOverrideFor(z.id) ?? z.playlistId;
@@ -121,6 +134,7 @@ class MultizoneStage extends StatelessWidget {
                   deviceId: man.deviceId,
                   masterVolume: man.deviceConfig?.masterVolume ?? 100,
                   onDeeplink: onDeeplink,
+                  onTamperDetected: onTamperDetected,
                 );
 
                 if (z.rotation != 0) {

@@ -32,6 +32,7 @@ class ZonePlayer extends StatefulWidget {
   final String deviceId;
   final int masterVolume;
   final DeeplinkHandler? onDeeplink;
+  final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
 
   const ZonePlayer({
     super.key,
@@ -49,6 +50,7 @@ class ZonePlayer extends StatefulWidget {
     this.deviceId = '',
     this.masterVolume = 100,
     this.onDeeplink,
+    this.onTamperDetected,
   });
 
   @override
@@ -74,6 +76,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   DateTime? _itemStartedAt;
   String? _activeMediaId;
   String _activeFilename = '';
+  final Set<String> _quarantinedMediaIds = {};
 
   @override
   void initState() {
@@ -185,7 +188,18 @@ class _ZonePlayerState extends State<ZonePlayer> {
       url = ov.url;
     } else {
       final pl = widget.playlist!;
-      final item = decision.playlistItem ?? pl.items[_activeIndex % pl.items.length];
+      var item = decision.playlistItem ?? pl.items[_activeIndex % pl.items.length];
+      if (item.mediaId != null && _quarantinedMediaIds.contains(item.mediaId)) {
+        final replacement = pl.items.cast<PlaylistItemSpec?>().firstWhere(
+              (cand) =>
+                  cand != null &&
+                  (cand.mediaId == null || !_quarantinedMediaIds.contains(cand.mediaId)),
+              orElse: () => null,
+            );
+        if (replacement != null) {
+          item = replacement;
+        }
+      }
       itemKey = 'pl:${pl.id}:${item.id}';
       mediaId = item.mediaId;
       type = item.type;
@@ -272,6 +286,18 @@ class _ZonePlayerState extends State<ZonePlayer> {
               asset: asset,
             );
           } on TamperDetectedException catch (e) {
+            _quarantinedMediaIds.add(asset.id);
+            widget.onTamperDetected?.call(e.event, asset);
+            final hasAlternative = widget.playlist != null &&
+                widget.playlist!.items.any((it) =>
+                    it.mediaId == null || !_quarantinedMediaIds.contains(it.mediaId));
+            if (hasAlternative) {
+              _loadedKey = null;
+              if (mounted) {
+                unawaited(_syncSchedule());
+              }
+              return;
+            }
             tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
             resolvedFile = null;
           } catch (_) {
