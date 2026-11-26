@@ -1,7 +1,23 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
 import '../../core/models/device_identity.dart';
+
+class OnboardingQrPayload {
+  final String serverId;
+  final String serverUrl;
+  final String relayUrl;
+  final String enrollmentToken;
+
+  const OnboardingQrPayload({
+    this.serverId = '',
+    this.serverUrl = '',
+    this.relayUrl = '',
+    this.enrollmentToken = '',
+  });
+}
 
 typedef PairingSubmitCallback = Future<void> Function({
   required String serverId,
@@ -32,6 +48,37 @@ class OnboardingScreen extends StatefulWidget {
     this.localeCode = 'it',
   });
 
+  static OnboardingQrPayload? parseOnboardingUri(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('{')) {
+      try {
+        final map = jsonDecode(trimmed) as Map<String, dynamic>;
+        return OnboardingQrPayload(
+          serverId: (map['server_id'] ?? '') as String,
+          serverUrl: (map['server_url'] ?? '') as String,
+          relayUrl: (map['relay_url'] ?? '') as String,
+          enrollmentToken: (map['token'] ?? map['enrollment_token'] ?? '') as String,
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        uri.scheme != 'whysignage' ||
+        (uri.host != 'pair' && uri.host != 'enroll')) {
+      return null;
+    }
+    final q = uri.queryParameters;
+    return OnboardingQrPayload(
+      serverId: q['server_id'] ?? '',
+      serverUrl: q['server_url'] ?? '',
+      relayUrl: q['relay_url'] ?? '',
+      enrollmentToken: q['token'] ?? q['enrollment_token'] ?? '',
+    );
+  }
+
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
 }
@@ -41,7 +88,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final _serverUrlCtrl = TextEditingController();
   final _relayUrlCtrl = TextEditingController(text: 'https://relay.whysignage.com');
   final _enrollTokenCtrl = TextEditingController();
+  final _qrImportCtrl = TextEditingController();
   bool _showAdvanced = false;
+
+  void _applyOnboardingLink(String raw) {
+    final parsed = OnboardingScreen.parseOnboardingUri(raw);
+    if (parsed == null) return;
+    setState(() {
+      if (parsed.serverId.isNotEmpty) _serverIdCtrl.text = parsed.serverId;
+      if (parsed.enrollmentToken.isNotEmpty) {
+        _enrollTokenCtrl.text = parsed.enrollmentToken;
+      }
+      if (parsed.serverUrl.isNotEmpty) {
+        _serverUrlCtrl.text = parsed.serverUrl;
+        _showAdvanced = true;
+      }
+      if (parsed.relayUrl.isNotEmpty) {
+        _relayUrlCtrl.text = parsed.relayUrl;
+        _showAdvanced = true;
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -49,6 +116,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _serverUrlCtrl.dispose();
     _relayUrlCtrl.dispose();
     _enrollTokenCtrl.dispose();
+    _qrImportCtrl.dispose();
     super.dispose();
   }
 
@@ -206,6 +274,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           filled: true,
                           fillColor: Color(0xFF020617),
                           border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _qrImportCtrl,
+                        style: const TextStyle(color: Colors.white),
+                        onSubmitted: _applyOnboardingLink,
+                        decoration: InputDecoration(
+                          labelText: 'Link QR Onboarding (whysignage://pair?...)',
+                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                          filled: true,
+                          fillColor: const Color(0xFF020617),
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            icon: const Icon(Icons.qr_code_2),
+                            onPressed: () => _applyOnboardingLink(_qrImportCtrl.text),
+                          ),
                         ),
                       ),
                       Align(

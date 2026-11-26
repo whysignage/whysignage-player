@@ -5,6 +5,7 @@ import '../../core/cache/offline_cache.dart';
 import '../../core/i18n/app_localizations.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/ntp_clock.dart';
+import '../../core/sync/playback_priority.dart';
 import 'interactive_controller.dart';
 import 'signage_webview.dart';
 import 'zone_player.dart';
@@ -41,8 +42,14 @@ class MultizoneStage extends StatelessWidget {
     final man = manifest;
     final localeCode = interactiveController?.activeLocale ?? man?.locale ?? 'it';
     final l10n = AppLocalizations(localeCode);
+    final activeTemplate = man == null
+        ? null
+        : PlaybackPriorityEngine.resolveActiveTemplate(
+            nowUtc: DateTime.fromMillisecondsSinceEpoch(clock.nowUtcMs(), isUtc: true),
+            manifest: man,
+          );
 
-    if (man == null || man.template.zones.isEmpty) {
+    if (man == null || activeTemplate == null || activeTemplate.zones.isEmpty) {
       return Directionality(
         textDirection: l10n.textDirection,
         child: Scaffold(
@@ -75,7 +82,7 @@ class MultizoneStage extends StatelessWidget {
 
     final playlistsById = {for (final p in man.playlists) p.id: p};
     final assetsById = {for (final a in man.assets) a.id: a};
-    final sortedZones = [...man.template.zones]
+    final sortedZones = [...activeTemplate.zones]
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
     Widget stage = Directionality(
@@ -90,10 +97,10 @@ class MultizoneStage extends StatelessWidget {
             return Stack(
               children: sortedZones.map((z) {
                 final isNormalized = z.w <= 1.0 && z.h <= 1.0 && z.x <= 1.0 && z.y <= 1.0;
-                final left = isNormalized ? z.x * stageW : (z.x / man.template.width) * stageW;
-                final top = isNormalized ? z.y * stageH : (z.y / man.template.height) * stageH;
-                final width = isNormalized ? z.w * stageW : (z.w / man.template.width) * stageW;
-                final height = isNormalized ? z.h * stageH : (z.h / man.template.height) * stageH;
+                final left = isNormalized ? z.x * stageW : (z.x / activeTemplate.width) * stageW;
+                final top = isNormalized ? z.y * stageH : (z.y / activeTemplate.height) * stageH;
+                final width = isNormalized ? z.w * stageW : (z.w / activeTemplate.width) * stageW;
+                final height = isNormalized ? z.h * stageH : (z.h / activeTemplate.height) * stageH;
 
                 final activePlaylistId =
                     interactiveController?.playlistOverrideFor(z.id) ?? z.playlistId;

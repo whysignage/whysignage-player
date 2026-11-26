@@ -128,6 +128,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Timer? _pollTimer;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
+  String _lastNtpServer = '';
+  int _lastNetLatencyMs = 0;
   Timer? _previewTimer;
   Timer? _liveStreamTimer;
   Timer? _liveStreamStopTimer;
@@ -265,16 +267,22 @@ class _WhySignageAppState extends State<WhySignageApp> {
     if (id == null || id.pairingState != PairingState.approved) return;
     final conn = ServerConnector(identity: id);
     try {
+      final supTel = await _supervisor.fetchTelemetry();
       final uptimeSec = DateTime.now().toUtc().difference(_startedAt).inSeconds;
+      final sw = Stopwatch()..start();
       await conn.uploadTelemetry({
         'cpu_percent': 0.0,
-        'memory_free_mb': 0,
-        'disk_free_mb': 0,
-        'ntp_offset_ms': _clock.offsetMs,
-        'uptime_sec': uptimeSec < 0 ? 0 : uptimeSec,
-        'app_version': '1.2.0',
+        'memory_free_mb': supTel?.memoryFreeMb ?? 0,
+        'disk_free_mb': supTel?.diskFreeMb ?? 0,
+        'soc_temp_c': supTel?.socTempC ?? 0.0,
+        'net_latency_ms': _lastNetLatencyMs,
+        'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
+        'uptime_sec':
+            supTel != null ? supTel.uptimeSec : (uptimeSec < 0 ? 0 : uptimeSec),
+        'app_version': '1.4.0',
         'template_id': _manifest?.template.id ?? '',
       });
+      _lastNetLatencyMs = sw.elapsedMilliseconds;
     } catch (_) {
       // Telemetry upload failures never disrupt offline playback
     } finally {
@@ -520,6 +528,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
       final cfgInterval = verified.deviceConfig?.screenshotIntervalSec ?? 300;
       if (cfgInterval != _activePreviewIntervalSec) {
         _configurePreviewTimer(cfgInterval);
+      }
+      final ntpSrv = verified.deviceConfig?.ntpServer ?? '';
+      if (ntpSrv.isNotEmpty && ntpSrv != _lastNtpServer) {
+        _lastNtpServer = ntpSrv;
+        unawaited(_supervisor.setNtpServer(ntpSrv));
       }
     } catch (_) {
       // Offline-First: retain last verified manifest

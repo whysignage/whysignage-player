@@ -13,6 +13,24 @@ class SupervisorSyncStatus {
   });
 }
 
+class SupervisorTelemetry {
+  final int memoryFreeMb;
+  final int diskFreeMb;
+  final double socTempC;
+  final int ntpOffsetMs;
+  final int uptimeSec;
+  final String ntpServer;
+
+  const SupervisorTelemetry({
+    required this.memoryFreeMb,
+    required this.diskFreeMb,
+    required this.socTempC,
+    required this.ntpOffsetMs,
+    required this.uptimeSec,
+    required this.ntpServer,
+  });
+}
+
 /// Optional bridge to local desktop whysignage-helper daemon (127.0.0.1:47890).
 /// Transparently degrades when running inside Store sandbox (iOS/macOS/Android/Flatpak).
 class SupervisorBridge {
@@ -56,6 +74,44 @@ class SupervisorBridge {
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<SupervisorTelemetry?> fetchTelemetry() async {
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .get(baseUri.replace(path: '/local/v1/telemetry'))
+          .timeout(const Duration(seconds: 2));
+      if (resp.statusCode != 200) return null;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      return SupervisorTelemetry(
+        memoryFreeMb: (data['memory_free_mb'] as num?)?.toInt() ?? 0,
+        diskFreeMb: (data['disk_free_mb'] as num?)?.toInt() ?? 0,
+        socTempC: (data['soc_temp_c'] as num?)?.toDouble() ?? 0.0,
+        ntpOffsetMs: (data['ntp_offset_ms'] as num?)?.toInt() ?? 0,
+        uptimeSec: (data['uptime_sec'] as num?)?.toInt() ?? 0,
+        ntpServer: data['ntp_server'] as String? ?? '',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> setNtpServer(String ntpServer) async {
+    if (ntpServer.trim().isEmpty) return false;
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .put(
+            baseUri.replace(path: '/local/v1/ntp-server'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'ntp_server': ntpServer.trim()}),
+          )
+          .timeout(const Duration(seconds: 2));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
     }
   }
 }

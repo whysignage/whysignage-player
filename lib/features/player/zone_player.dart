@@ -68,6 +68,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String? _loadedKey;
   String? _prebufferedKey;
   String _activeType = 'image';
+  String _activeTransition = 'fade';
   String? _activeUrl;
   bool _activeInteractive = false;
   DateTime? _itemStartedAt;
@@ -172,6 +173,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     String? mediaId;
     String type;
     String? url;
+    String transition = 'fade';
     bool interactive = widget.zone.interactive;
     var seekMs = decision.seekOffsetMs;
 
@@ -188,7 +190,19 @@ class _ZonePlayerState extends State<ZonePlayer> {
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
+      transition = item.transition;
       interactive = item.interactiveOverride ?? widget.zone.interactive;
+    }
+    if (type == 'web' && (url == null || url.isEmpty) && mediaId != null) {
+      final asset = widget.assetsById[mediaId];
+      if (asset != null) {
+        if (asset.mimeType == 'application/vnd.whysignage.html5+zip') {
+          url = '/api/v1/device/html5/${asset.id}/index.html';
+        } else if (asset.downloadPath.isNotEmpty &&
+            !asset.downloadPath.contains('/blobs/')) {
+          url = asset.downloadPath;
+        }
+      }
     }
 
     if (_loadedKey == itemKey) {
@@ -272,11 +286,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _verifiedFile = resolvedFile;
       _tamperNotice = tamperErr;
       _activeType = type;
+      _activeTransition = transition;
       _activeUrl = url;
       _activeInteractive = interactive;
     });
 
-    if ((type == 'video' || type == 'stream') && _videoPlayer != null) {
+    if ((type == 'video' || type == 'stream' || type == 'audio') &&
+        _videoPlayer != null) {
       final mediaTarget = resolvedFile?.path ?? url;
       if (mediaTarget != null && mediaTarget.isNotEmpty) {
         await _videoPlayer!.open(Media(mediaTarget), play: true);
@@ -316,15 +332,46 @@ class _ZonePlayerState extends State<ZonePlayer> {
             : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${_loadedKey ?? ''}');
         break;
       case 'image':
+        Widget imgContent;
         if (_verifiedFile != null) {
           if (_verifiedFile!.path.toLowerCase().endsWith('.svg')) {
-            content = SvgPicture.file(_verifiedFile!, fit: BoxFit.contain);
+            imgContent = SvgPicture.file(_verifiedFile!, fit: BoxFit.contain);
           } else {
-            content = Image.file(_verifiedFile!, fit: BoxFit.cover);
+            imgContent = Image.file(_verifiedFile!, fit: BoxFit.cover);
           }
         } else {
-          content = _ZonePlaceholder(title: widget.zone.name, subtitle: 'In attesa di cache media');
+          imgContent = _ZonePlaceholder(title: widget.zone.name, subtitle: 'In attesa di cache media');
         }
+        content = AnimatedSwitcher(
+          duration: _activeTransition == 'none'
+              ? Duration.zero
+              : const Duration(milliseconds: 350),
+          transitionBuilder: (child, animation) {
+            if (_activeTransition == 'slide') {
+              return SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0.15, 0),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              );
+            }
+            return FadeTransition(opacity: animation, child: child);
+          },
+          child: KeyedSubtree(
+            key: ValueKey(_loadedKey ?? 'empty'),
+            child: imgContent,
+          ),
+        );
+        break;
+      case 'audio':
+        content = widget.zone.w <= 0.05
+            ? const SizedBox.shrink()
+            : _ZonePlaceholder(
+                title: widget.zone.name,
+                subtitle:
+                    'Audio: ${_activeFilename.isNotEmpty ? _activeFilename : (_loadedKey ?? '')}',
+              );
         break;
       case 'pdf':
         content = _verifiedFile != null

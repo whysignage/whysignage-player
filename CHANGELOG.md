@@ -1,5 +1,11 @@
 # Changelog — WhySignage Player
 
+## v1.4.0 (2026-11-26)
+- **Template-Switching Dayparting:** Supporto per `Manifest.extraTemplates` e `Manifest.templateSchedules` con risoluzione deterministica in `PlaybackPriorityEngine.resolveActiveTemplate` e applicazione live in `MultizoneStage`.
+- **Audio-Only Zone & Transizioni Visive:** Riproduzione tracce `audio` dedicate in `ZonePlayer`, risoluzione bundle HTML5 offline `.ZIP` (`/api/v1/device/html5/{id}/index.html`) e transizioni `AnimatedSwitcher` (`fade`, `slide`, `none`) su `PlaylistItemSpec.transition`.
+- **Trigger Hardware GPIO & Seriale:** Aggiunto `HardwareTriggerWatcher` Store-Safe per sysfs GPIO Linux e stream seriali PLC/sensori.
+- **Onboarding QR & Telemetria Supervisor Completa:** Parsing URI `whysignage://pair` / `whysignage://enroll` in `OnboardingScreen.parseOnboardingUri`, lettura telemetria reale OS (`soc_temp_c`, `memory_free_mb`, `disk_free_mb`) + sync NTP server remoto via `SupervisorBridge` e `DeviceConfigSpec.resolution`/`ntpServer`.
+
 ## v1.3.0 (2026-11-26)
 - **Anteprima Periodica Configurabile:** Scheduler automatico con frequenza remota dal manifest (`DeviceConfigSpec.screenshotIntervalSec`, default 300s, disabilitabile con `0`) verso `POST /api/v1/device/screenshot`.
 - **Streaming Schermo Real-Time On-Demand:** Gestione comandi WebSocket `live_stream_start` / `live_stream_stop` con cattura frame a 1–5 FPS e invio su WebSocket (`live_frame`) con fallback HTTP `POST /api/v1/device/live-frame` e timeout automatico.

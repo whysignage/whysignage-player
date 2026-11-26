@@ -82,35 +82,80 @@ class PlaybackPriorityEngine {
     return const PlaybackDecision(priority: priorityFallback, source: 'fallback');
   }
 
+  static TemplateSpec resolveActiveTemplate({
+    required DateTime nowUtc,
+    required Manifest manifest,
+  }) {
+    final utc = nowUtc.toUtc();
+    final matching = <TemplateScheduleSpec>[];
+    for (final ts in manifest.templateSchedules) {
+      if (!ts.enabled) continue;
+      if (_isWindowActive(
+        utc,
+        startDate: ts.startDate,
+        endDate: ts.endDate,
+        daysOfWeek: ts.daysOfWeek,
+        startHhmm: ts.startHhmm,
+        endHhmm: ts.endHhmm,
+      )) {
+        matching.add(ts);
+      }
+    }
+    if (matching.isNotEmpty) {
+      matching.sort((a, b) => a.priority.compareTo(b.priority));
+      final targetId = matching.first.templateId;
+      for (final t in [manifest.template, ...manifest.extraTemplates]) {
+        if (t.id == targetId) return t;
+      }
+    }
+    return manifest.template;
+  }
+
   static bool isPlaylistItemActive(DateTime utc, PlaylistItemSpec item) {
     final rule = item.scheduleRule;
     if (rule == null) return true;
+    return _isWindowActive(
+      utc,
+      startDate: rule.startDate,
+      endDate: rule.endDate,
+      daysOfWeek: rule.daysOfWeek,
+      startHhmm: rule.startHhmm,
+      endHhmm: rule.endHhmm,
+    );
+  }
+
+  static bool _isWindowActive(
+    DateTime utc, {
+    String startDate = '',
+    String endDate = '',
+    List<int> daysOfWeek = const [],
+    String startHhmm = '',
+    String endHhmm = '',
+  }) {
     final ymd =
         '${utc.year.toString().padLeft(4, '0')}-${utc.month.toString().padLeft(2, '0')}-${utc.day.toString().padLeft(2, '0')}';
-    if (rule.startDate.isNotEmpty && ymd.compareTo(rule.startDate) < 0) {
+    if (startDate.isNotEmpty && ymd.compareTo(startDate) < 0) {
       return false;
     }
-    if (rule.endDate.isNotEmpty && ymd.compareTo(rule.endDate) > 0) {
+    if (endDate.isNotEmpty && ymd.compareTo(endDate) > 0) {
       return false;
     }
-    if (rule.daysOfWeek.isNotEmpty) {
+    if (daysOfWeek.isNotEmpty) {
       // Go time.Weekday uses 0=Sunday..6=Saturday; Dart uses 1=Monday..7=Sunday
       final goWeekday = utc.weekday == DateTime.sunday ? 0 : utc.weekday;
-      if (!rule.daysOfWeek.contains(goWeekday)) {
+      if (!daysOfWeek.contains(goWeekday)) {
         return false;
       }
     }
-    if (rule.startHhmm.isNotEmpty && rule.endHhmm.isNotEmpty) {
+    if (startHhmm.isNotEmpty && endHhmm.isNotEmpty) {
       final hhmm =
           '${utc.hour.toString().padLeft(2, '0')}:${utc.minute.toString().padLeft(2, '0')}';
-      if (rule.startHhmm.compareTo(rule.endHhmm) <= 0) {
-        if (hhmm.compareTo(rule.startHhmm) < 0 ||
-            hhmm.compareTo(rule.endHhmm) >= 0) {
+      if (startHhmm.compareTo(endHhmm) <= 0) {
+        if (hhmm.compareTo(startHhmm) < 0 || hhmm.compareTo(endHhmm) >= 0) {
           return false;
         }
       } else {
-        if (hhmm.compareTo(rule.startHhmm) < 0 &&
-            hhmm.compareTo(rule.endHhmm) >= 0) {
+        if (hhmm.compareTo(startHhmm) < 0 && hhmm.compareTo(endHhmm) >= 0) {
           return false;
         }
       }

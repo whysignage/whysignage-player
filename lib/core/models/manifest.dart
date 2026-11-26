@@ -95,12 +95,16 @@ class DeviceConfigSpec {
   final int masterVolume;
   final int bandwidthKbps;
   final int screenshotIntervalSec;
+  final String resolution;
+  final String ntpServer;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
     this.masterVolume = 100,
     this.bandwidthKbps = 0,
     this.screenshotIntervalSec = 300,
+    this.resolution = '',
+    this.ntpServer = '',
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
@@ -110,6 +114,8 @@ class DeviceConfigSpec {
       bandwidthKbps: (json['bandwidth_kbps'] as num?)?.toInt() ?? 0,
       screenshotIntervalSec:
           (json['screenshot_interval_sec'] as num?)?.toInt() ?? 300,
+      resolution: json['resolution'] as String? ?? '',
+      ntpServer: json['ntp_server'] as String? ?? '',
     );
   }
 
@@ -118,6 +124,64 @@ class DeviceConfigSpec {
         'master_volume': masterVolume,
         'bandwidth_kbps': bandwidthKbps,
         'screenshot_interval_sec': screenshotIntervalSec,
+        if (resolution.isNotEmpty) 'resolution': resolution,
+        if (ntpServer.isNotEmpty) 'ntp_server': ntpServer,
+      };
+}
+
+class TemplateScheduleSpec {
+  final String id;
+  final String name;
+  final String templateId;
+  final String startDate;
+  final String endDate;
+  final List<int> daysOfWeek;
+  final String startHhmm;
+  final String endHhmm;
+  final int priority;
+  final bool enabled;
+
+  const TemplateScheduleSpec({
+    this.id = '',
+    this.name = '',
+    required this.templateId,
+    this.startDate = '',
+    this.endDate = '',
+    this.daysOfWeek = const [],
+    this.startHhmm = '',
+    this.endHhmm = '',
+    this.priority = 4,
+    this.enabled = true,
+  });
+
+  factory TemplateScheduleSpec.fromJson(Map<String, dynamic> json) {
+    return TemplateScheduleSpec(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      templateId: json['template_id'] as String? ?? '',
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      daysOfWeek: ((json['days_of_week'] as List<dynamic>?) ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+      startHhmm: json['start_hhmm'] as String? ?? '',
+      endHhmm: json['end_hhmm'] as String? ?? '',
+      priority: (json['priority'] as num?)?.toInt() ?? 4,
+      enabled: json['enabled'] as bool? ?? true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (id.isNotEmpty) 'id': id,
+        if (name.isNotEmpty) 'name': name,
+        'template_id': templateId,
+        if (startDate.isNotEmpty) 'start_date': startDate,
+        if (endDate.isNotEmpty) 'end_date': endDate,
+        if (daysOfWeek.isNotEmpty) 'days_of_week': daysOfWeek,
+        if (startHhmm.isNotEmpty) 'start_hhmm': startHhmm,
+        if (endHhmm.isNotEmpty) 'end_hhmm': endHhmm,
+        'priority': priority,
+        'enabled': enabled,
       };
 }
 
@@ -129,6 +193,8 @@ class Manifest {
   final String issuedAtUtc;
   final String locale;
   final TemplateSpec template;
+  final List<TemplateSpec> extraTemplates;
+  final List<TemplateScheduleSpec> templateSchedules;
   final List<PlaylistSpec> playlists;
   final List<AssetSpec> assets;
   final List<ZoneOverrideSpec> zoneOverrides;
@@ -144,6 +210,8 @@ class Manifest {
     required this.issuedAtUtc,
     this.locale = 'it',
     required this.template,
+    this.extraTemplates = const [],
+    this.templateSchedules = const [],
     required this.playlists,
     required this.assets,
     this.zoneOverrides = const [],
@@ -163,6 +231,14 @@ class Manifest {
       template: TemplateSpec.fromJson(
         (json['template'] as Map<String, dynamic>?) ?? const {},
       ),
+      extraTemplates: ((json['extra_templates'] as List<dynamic>?) ?? const [])
+          .map((e) => TemplateSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      templateSchedules:
+          ((json['template_schedules'] as List<dynamic>?) ?? const [])
+              .map((e) =>
+                  TemplateScheduleSpec.fromJson(e as Map<String, dynamic>))
+              .toList(),
       playlists: ((json['playlists'] as List<dynamic>?) ?? const [])
           .map((e) => PlaylistSpec.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -194,6 +270,11 @@ class Manifest {
         'issued_at_utc': issuedAtUtc,
         'locale': locale,
         'template': template.toJson(),
+        if (extraTemplates.isNotEmpty)
+          'extra_templates': extraTemplates.map((t) => t.toJson()).toList(),
+        if (templateSchedules.isNotEmpty)
+          'template_schedules':
+              templateSchedules.map((ts) => ts.toJson()).toList(),
         'playlists': playlists.map((p) => p.toJson()).toList(),
         'assets': assets.map((a) => a.toJson()).toList(),
         if (zoneOverrides.isNotEmpty)
@@ -422,6 +503,7 @@ class PlaylistItemSpec {
   final String type;
   final int durationMs;
   final int order;
+  final String transition;
   final bool? interactiveOverride;
   final String? url;
   final ItemScheduleRule? scheduleRule;
@@ -432,6 +514,7 @@ class PlaylistItemSpec {
     required this.type,
     required this.durationMs,
     required this.order,
+    this.transition = 'fade',
     this.interactiveOverride,
     this.url,
     this.scheduleRule,
@@ -444,6 +527,7 @@ class PlaylistItemSpec {
       type: json['type'] as String? ?? 'image',
       durationMs: (json['duration_ms'] as num?)?.toInt() ?? 10000,
       order: (json['order'] as num?)?.toInt() ?? 0,
+      transition: json['transition'] as String? ?? 'fade',
       interactiveOverride: json['interactive_override'] as bool?,
       url: json['url'] as String?,
       scheduleRule: json['schedule_rule'] != null
@@ -460,6 +544,7 @@ class PlaylistItemSpec {
         'type': type,
         'duration_ms': durationMs,
         'order': order,
+        if (transition != 'fade') 'transition': transition,
         if (interactiveOverride != null)
           'interactive_override': interactiveOverride,
         if (url != null) 'url': url,
