@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.whysignage.Player</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>WhySignage Player</name>
+  <summary>Open-Source Multi-Zone Digital Signage Player</summary>
+  <description>
+    <p>Store-First, Offline-First multi-zone digital signage player supporting hardware-accelerated video, PDF, HTML5 widgets, Zero-Trust pairing, SHA-256 pre-playback verification, and deterministic NTP/Epoch synchronization.</p>
+  </description>
+  <launchable type="desktop-id">com.whysignage.Player.desktop</launchable>
+  <url type="homepage">https://whysignage.com</url>
+</component>

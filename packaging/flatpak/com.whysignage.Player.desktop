@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=WhySignage Player
+Comment=Open-Source Multi-Zone Digital Signage Player
+Exec=whysignage_player %u
+Type=Application
+Categories=AudioVideo;Player;
+Terminal=false
+StartupNotify=true
+MimeType=x-scheme-handler/whysignage;

@@ -1,0 +1,219 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as stdcrypto;
+import 'package:cryptography/cryptography.dart';
+
+import '../models/device_identity.dart';
+import '../models/manifest.dart';
+
+class ManifestVerificationException implements Exception {
+  final String message;
+  const ManifestVerificationException(this.message);
+
+  @override
+  String toString() => 'ManifestVerificationException: $message';
+}
+
+class SignageCrypto {
+  static const String crockfordAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+  static final Ed25519 _ed25519 = Ed25519();
+  static final X25519 _x25519 = X25519();
+  static final Hkdf _hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+  static final Chacha20 _chacha = Chacha20.poly1305Aead();
+  static final Random _rng = Random.secure();
+
+  static Future<DeviceIdentity> generateIdentity() async {
+    final edKeyPair = await _ed25519.newKeyPair();
+    final edSeed = await edKeyPair.extractPrivateKeyBytes();
+    final edPub = await edKeyPair.extractPublicKey();
+
+    final xKeyPair = await _x25519.newKeyPair();
+    final xPriv = await xKeyPair.extractPrivateKeyBytes();
+    final xPub = await xKeyPair.extractPublicKey();
+
+    return DeviceIdentity(
+      ed25519SeedB64: base64Encode(edSeed),
+      ed25519PublicB64: base64Encode(edPub.bytes),
+      x25519PrivateB64: base64Encode(xPriv),
+      x25519PublicB64: base64Encode(xPub.bytes),
+    );
+  }
+
+  static String generateVerificationCode() {
+    final chars = List<String>.generate(
+      8,
+      (_) => crockfordAlphabet[_rng.nextInt(32)],
+    );
+    return '${chars.sublist(0, 4).join()}-${chars.sublist(4, 8).join()}';
+  }
+
+  static String normalizeVerificationCode(String code) {
+    final upper = code.trim().toUpperCase();
+    final sb = StringBuffer();
+    for (final rune in upper.runes) {
+      final ch = String.fromCharCode(rune);
+      if (ch == '-' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+        continue;
+      }
+      if (ch == 'O') {
+        sb.write('0');
+      } else if (ch == 'I' || ch == 'L') {
+        sb.write('1');
+      } else {
+        sb.write(ch);
+      }
+    }
+    return sb.toString();
+  }
+
+  /// Byte-for-byte identical to Go pkg/crypto/keys.go ComputeCodeCommitment.
+  static String computeCodeCommitment(String code, String devicePubEd25519B64) {
+    final norm = normalizeVerificationCode(code);
+    final input = utf8.encode('whysignage-pair-v1:$norm:${devicePubEd25519B64.trim()}');
+    return stdcrypto.sha256.convert(input).toString();
+  }
+
+  /// Byte-for-byte identical to Go pkg/crypto/keys.go ComputeSAS.
+  static String computeSasFingerprint(
+    String serverPubEd25519B64,
+    String devicePubEd25519B64,
+  ) {
+    final input = utf8.encode(
+      'whysignage-sas-v1:${serverPubEd25519B64.trim()}:${devicePubEd25519B64.trim()}',
+    );
+    final digest = stdcrypto.sha256.convert(input).bytes;
+    final out = List<String>.generate(
+      8,
+      (i) => crockfordAlphabet[digest[i] & 0x1F],
+    );
+    return '${out.sublist(0, 4).join()}-${out.sublist(4, 8).join()}';
+  }
+
+  static String sha256Hex(List<int> bytes) {
+    return stdcrypto.sha256.convert(bytes).toString();
+  }
+
+  static Future<String> sha256File(File file) async {
+    final digest = await stdcrypto.sha256.bind(file.openRead()).first;
+    return digest.toString();
+  }
+
+  static Future<String> signDeviceRequest({
+    required String ed25519SeedB64,
+    required String method,
+    required String path,
+    required int timestampSec,
+    List<int> body = const [],
+  }) async {
+    final seed = base64Decode(ed25519SeedB64.trim());
+    final kp = await _ed25519.newKeyPairFromSeed(seed);
+    final canonical = '${method.trim().toUpperCase()}\n$path\n$timestampSec\n${sha256Hex(body)}';
+    final sig = await _ed25519.sign(utf8.encode(canonical), keyPair: kp);
+    return base64Encode(sig.bytes);
+  }
+
+  /// Verifies the Ed25519 signature over raw manifest_bytes_b64 against the pinned server public key BEFORE decoding JSON.
+  static Future<Manifest> verifySignedManifest(
+    SignedManifestEnvelope envelope,
+    List<int> pinnedServerPubKey,
+  ) async {
+    if (pinnedServerPubKey.length != 32) {
+      throw const ManifestVerificationException('Invalid pinned server public key length');
+    }
+    late Uint8List rawManifestBytes;
+    late Uint8List sigBytes;
+    try {
+      rawManifestBytes = base64Decode(envelope.manifestBytesB64.trim());
+      sigBytes = base64Decode(envelope.signatureB64.trim());
+    } on FormatException catch (e) {
+      throw ManifestVerificationException('Malformed base64 envelope: ${e.message}');
+    }
+
+    final pubKey = SimplePublicKey(pinnedServerPubKey, type: KeyPairType.ed25519);
+    final ok = await _ed25519.verify(
+      rawManifestBytes,
+      signature: Signature(sigBytes, publicKey: pubKey),
+    );
+    if (!ok) {
+      throw const ManifestVerificationException('Manifest Ed25519 signature verification failed');
+    }
+
+    final decoded = jsonDecode(utf8.decode(rawManifestBytes)) as Map<String, dynamic>;
+    return Manifest.fromJson(decoded);
+  }
+
+  /// Signs a manifest for testing or local simulation.
+  static Future<SignedManifestEnvelope> signManifestForTest(
+    Manifest manifest,
+    SimpleKeyPair serverEd25519KeyPair,
+  ) async {
+    final raw = utf8.encode(jsonEncode(manifest.toJson()));
+    final sig = await _ed25519.sign(raw, keyPair: serverEd25519KeyPair);
+    final pub = await serverEd25519KeyPair.extractPublicKey();
+    return SignedManifestEnvelope(
+      manifestBytesB64: base64Encode(raw),
+      signatureB64: base64Encode(sig.bytes),
+      serverPublicKeyB64: base64Encode(pub.bytes),
+    );
+  }
+
+  static Future<SecretKey> deriveSessionKey({
+    required String localX25519PrivateB64,
+    required String remoteX25519PublicB64,
+    required List<int> salt,
+    required String info,
+  }) async {
+    final localBytes = base64Decode(localX25519PrivateB64.trim());
+    final remoteBytes = base64Decode(remoteX25519PublicB64.trim());
+    final localKp = await _x25519.newKeyPairFromSeed(localBytes);
+    final remotePub = SimplePublicKey(remoteBytes, type: KeyPairType.x25519);
+    final shared = await _x25519.sharedSecretKey(
+      keyPair: localKp,
+      remotePublicKey: remotePub,
+    );
+    return _hkdf.deriveKey(
+      secretKey: shared,
+      nonce: salt,
+      info: utf8.encode(info),
+    );
+  }
+
+  static Future<Uint8List> encryptEnvelope({
+    required SecretKey key,
+    required List<int> plaintext,
+    List<int> aad = const [],
+  }) async {
+    final nonce = List<int>.generate(12, (_) => _rng.nextInt(256));
+    final box = await _chacha.encrypt(
+      plaintext,
+      secretKey: key,
+      nonce: nonce,
+      aad: aad,
+    );
+    return Uint8List.fromList([...box.nonce, ...box.cipherText, ...box.mac.bytes]);
+  }
+
+  static Future<Uint8List> decryptEnvelope({
+    required SecretKey key,
+    required List<int> sealed,
+    List<int> aad = const [],
+  }) async {
+    if (sealed.length < 12 + 16) {
+      throw const FormatException('Ciphertext too short');
+    }
+    final nonce = sealed.sublist(0, 12);
+    final macStart = sealed.length - 16;
+    final cipherText = sealed.sublist(12, macStart);
+    final mac = Mac(sealed.sublist(macStart));
+    final plain = await _chacha.decrypt(
+      SecretBox(cipherText, nonce: nonce, mac: mac),
+      secretKey: key,
+      aad: aad,
+    );
+    return Uint8List.fromList(plain);
+  }
+}

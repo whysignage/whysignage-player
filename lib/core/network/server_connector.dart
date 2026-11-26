@@ -1,0 +1,156 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../cache/offline_cache.dart';
+import '../crypto/signage_crypto.dart';
+import '../models/device_identity.dart';
+import '../models/manifest.dart';
+import 'relay_tunnel_client.dart';
+
+class ConnectorResponse {
+  final int statusCode;
+  final Uint8List bodyBytes;
+  final Map<String, String> headers;
+
+  const ConnectorResponse({
+    required this.statusCode,
+    required this.bodyBytes,
+    required this.headers,
+  });
+
+  String get body => utf8.decode(bodyBytes);
+}
+
+/// Abstracts direct HTTP/HTTPS communication and Relay E2E tunnel transport.
+class ServerConnector {
+  final DeviceIdentity identity;
+  final http.Client _httpClient;
+  RelayTunnelClient? _tunnel;
+
+  ServerConnector({required this.identity, http.Client? httpClient})
+      : _httpClient = httpClient ?? http.Client() {
+    if ((identity.serverUrl == null || identity.serverUrl!.isEmpty) &&
+        identity.relayUrl != null &&
+        identity.relayUrl!.isNotEmpty &&
+        identity.serverId != null) {
+      _tunnel = RelayTunnelClient(
+        relayUrl: identity.relayUrl!,
+        serverId: identity.serverId!,
+        identity: identity,
+      );
+    }
+  }
+
+  bool get usesDirectHttp => identity.serverUrl != null && identity.serverUrl!.isNotEmpty;
+
+  Future<ConnectorResponse> send({
+    required String method,
+    required String path,
+    Map<String, String> headers = const {},
+    List<int> body = const [],
+    bool signAsDevice = false,
+  }) async {
+    final reqHeaders = Map<String, String>.from(headers);
+    if (signAsDevice && identity.deviceId != null) {
+      final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+      final sig = await SignageCrypto.signDeviceRequest(
+        ed25519SeedB64: identity.ed25519SeedB64,
+        method: method,
+        path: path,
+        timestampSec: ts,
+        body: body,
+      );
+      reqHeaders['X-Device-ID'] = identity.deviceId!;
+      reqHeaders['X-Device-Timestamp'] = ts.toString();
+      reqHeaders['X-Device-Signature'] = sig;
+    }
+
+    if (usesDirectHttp) {
+      final base = Uri.parse(identity.serverUrl!);
+      final uri = base.replace(path: path);
+      late http.Response resp;
+      switch (method.toUpperCase()) {
+        case 'GET':
+          resp = await _httpClient.get(uri, headers: reqHeaders);
+          break;
+        case 'POST':
+          resp = await _httpClient.post(uri, headers: reqHeaders, body: body);
+          break;
+        default:
+          throw UnsupportedError('Unsupported HTTP method $method');
+      }
+      return ConnectorResponse(
+        statusCode: resp.statusCode,
+        bodyBytes: resp.bodyBytes,
+        headers: resp.headers,
+      );
+    }
+
+    if (_tunnel == null) {
+      throw StateError('Neither serverUrl nor relayUrl is configured');
+    }
+    final tResp = await _tunnel!.request(
+      method: method,
+      path: path,
+      headers: reqHeaders,
+      body: body,
+    );
+    return ConnectorResponse(
+      statusCode: tResp.statusCode,
+      bodyBytes: tResp.body,
+      headers: tResp.headers,
+    );
+  }
+
+  Future<SignedManifestEnvelope> fetchSignedManifest() async {
+    final resp = await send(
+      method: 'GET',
+      path: '/api/v1/device/manifest',
+      signAsDevice: true,
+    );
+    if (resp.statusCode != 200) {
+      throw StateError('Manifest fetch failed (${resp.statusCode}): ${resp.body}');
+    }
+    return SignedManifestEnvelope.fromJson(
+      jsonDecode(resp.body) as Map<String, dynamic>,
+    );
+  }
+
+  Future<void> downloadAssetToCache(AssetSpec asset, OfflineCache cache) async {
+    if (await cache.hasVerifiedBlob(asset.sha256Hash)) return;
+    final resp = await send(
+      method: 'GET',
+      path: asset.downloadPath,
+      signAsDevice: true,
+    );
+    if (resp.statusCode != 200) {
+      throw StateError('Blob download failed (${resp.statusCode})');
+    }
+    await cache.storeVerifiedBytes(asset.sha256Hash, resp.bodyBytes);
+  }
+
+  Future<void> reportTamperAlert(TamperEvent event) async {
+    if (identity.deviceId == null) return;
+    final payload = utf8.encode(jsonEncode({
+      'device_id': identity.deviceId,
+      'asset_id': event.assetId,
+      'expected_sha256': event.expectedSha256,
+      'actual_sha256': event.actualSha256,
+      'quarantined_at': event.quarantinedPath,
+    }));
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/tamper-alert',
+      headers: {'Content-Type': 'application/json'},
+      body: payload,
+      signAsDevice: true,
+    );
+  }
+
+  Future<void> close() async {
+    await _tunnel?.close();
+    _httpClient.close();
+  }
+}

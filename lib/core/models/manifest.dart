@@ -1,0 +1,334 @@
+class SignedManifestEnvelope {
+  final String manifestBytesB64;
+  final String signatureB64;
+  final String serverPublicKeyB64;
+
+  const SignedManifestEnvelope({
+    required this.manifestBytesB64,
+    required this.signatureB64,
+    required this.serverPublicKeyB64,
+  });
+
+  factory SignedManifestEnvelope.fromJson(Map<String, dynamic> json) {
+    return SignedManifestEnvelope(
+      manifestBytesB64: json['manifest_bytes_b64'] as String? ?? '',
+      signatureB64: json['signature_b64'] as String? ?? '',
+      serverPublicKeyB64: json['server_public_key_b64'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'manifest_bytes_b64': manifestBytesB64,
+        'signature_b64': signatureB64,
+        'server_public_key_b64': serverPublicKeyB64,
+      };
+}
+
+class Manifest {
+  final int version;
+  final String manifestId;
+  final String workspaceId;
+  final String deviceId;
+  final String issuedAtUtc;
+  final TemplateSpec template;
+  final List<PlaylistSpec> playlists;
+  final List<AssetSpec> assets;
+  final FallbackSpec? fallback;
+  final List<String> allowedActions;
+
+  const Manifest({
+    required this.version,
+    required this.manifestId,
+    required this.workspaceId,
+    required this.deviceId,
+    required this.issuedAtUtc,
+    required this.template,
+    required this.playlists,
+    required this.assets,
+    this.fallback,
+    this.allowedActions = const [],
+  });
+
+  factory Manifest.fromJson(Map<String, dynamic> json) {
+    return Manifest(
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      manifestId: json['manifest_id'] as String? ?? '',
+      workspaceId: json['workspace_id'] as String? ?? '',
+      deviceId: json['device_id'] as String? ?? '',
+      issuedAtUtc: json['issued_at_utc'] as String? ?? '',
+      template: TemplateSpec.fromJson(
+        (json['template'] as Map<String, dynamic>?) ?? const {},
+      ),
+      playlists: ((json['playlists'] as List<dynamic>?) ?? const [])
+          .map((e) => PlaylistSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      assets: ((json['assets'] as List<dynamic>?) ?? const [])
+          .map((e) => AssetSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      fallback: json['fallback'] != null
+          ? FallbackSpec.fromJson(json['fallback'] as Map<String, dynamic>)
+          : null,
+      allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'manifest_id': manifestId,
+        'workspace_id': workspaceId,
+        'device_id': deviceId,
+        'issued_at_utc': issuedAtUtc,
+        'template': template.toJson(),
+        'playlists': playlists.map((p) => p.toJson()).toList(),
+        'assets': assets.map((a) => a.toJson()).toList(),
+        if (fallback != null) 'fallback': fallback!.toJson(),
+        if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
+      };
+}
+
+class FallbackSpec {
+  final String mode;
+  final String label;
+
+  const FallbackSpec({required this.mode, required this.label});
+
+  factory FallbackSpec.fromJson(Map<String, dynamic> json) {
+    return FallbackSpec(
+      mode: json['mode'] as String? ?? 'built_in_brand',
+      label: json['label'] as String? ?? 'WhySignage',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'mode': mode, 'label': label};
+}
+
+class TemplateSpec {
+  final String id;
+  final String name;
+  final int width;
+  final int height;
+  final List<ZoneSpec> zones;
+
+  const TemplateSpec({
+    required this.id,
+    required this.name,
+    required this.width,
+    required this.height,
+    required this.zones,
+  });
+
+  factory TemplateSpec.fromJson(Map<String, dynamic> json) {
+    return TemplateSpec(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      width: (json['width'] as num?)?.toInt() ?? 1920,
+      height: (json['height'] as num?)?.toInt() ?? 1080,
+      zones: ((json['zones'] as List<dynamic>?) ?? const [])
+          .map((e) => ZoneSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'width': width,
+        'height': height,
+        'zones': zones.map((z) => z.toJson()).toList(),
+      };
+}
+
+class ZoneSpec {
+  final String id;
+  final String name;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final int zIndex;
+  final double rotation;
+  final bool audioEnabled;
+  final int volume;
+  final bool interactive;
+  final String playlistId;
+  final String? background;
+  final List<String> allowedActions;
+
+  const ZoneSpec({
+    required this.id,
+    required this.name,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.zIndex,
+    this.rotation = 0,
+    required this.audioEnabled,
+    required this.volume,
+    required this.interactive,
+    required this.playlistId,
+    this.background,
+    this.allowedActions = const [],
+  });
+
+  factory ZoneSpec.fromJson(Map<String, dynamic> json) {
+    return ZoneSpec(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      x: (json['x'] as num?)?.toDouble() ?? 0,
+      y: (json['y'] as num?)?.toDouble() ?? 0,
+      w: (json['w'] as num?)?.toDouble() ?? 1,
+      h: (json['h'] as num?)?.toDouble() ?? 1,
+      zIndex: (json['z_index'] as num?)?.toInt() ?? 1,
+      rotation: (json['rotation'] as num?)?.toDouble() ?? 0,
+      audioEnabled: json['audio_enabled'] as bool? ?? false,
+      volume: (json['volume'] as num?)?.toInt() ?? 0,
+      interactive: json['interactive'] as bool? ?? false,
+      playlistId: json['playlist_id'] as String? ?? '',
+      background: json['background'] as String?,
+      allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+        'z_index': zIndex,
+        'rotation': rotation,
+        'audio_enabled': audioEnabled,
+        'volume': volume,
+        'interactive': interactive,
+        'playlist_id': playlistId,
+        if (background != null) 'background': background,
+        if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
+      };
+}
+
+class PlaylistSpec {
+  final String id;
+  final String name;
+  final bool syncEnabled;
+  final int epochAnchorMs;
+  final List<PlaylistItemSpec> items;
+
+  const PlaylistSpec({
+    required this.id,
+    required this.name,
+    required this.syncEnabled,
+    required this.epochAnchorMs,
+    required this.items,
+  });
+
+  factory PlaylistSpec.fromJson(Map<String, dynamic> json) {
+    return PlaylistSpec(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      syncEnabled: json['sync_enabled'] as bool? ?? false,
+      epochAnchorMs: (json['epoch_anchor_ms'] as num?)?.toInt() ?? 1767225600000,
+      items: ((json['items'] as List<dynamic>?) ?? const [])
+          .map((e) => PlaylistItemSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'sync_enabled': syncEnabled,
+        'epoch_anchor_ms': epochAnchorMs,
+        'items': items.map((i) => i.toJson()).toList(),
+      };
+}
+
+class PlaylistItemSpec {
+  final String id;
+  final String? mediaId;
+  final String type;
+  final int durationMs;
+  final int order;
+  final bool? interactiveOverride;
+  final String? url;
+
+  const PlaylistItemSpec({
+    required this.id,
+    this.mediaId,
+    required this.type,
+    required this.durationMs,
+    required this.order,
+    this.interactiveOverride,
+    this.url,
+  });
+
+  factory PlaylistItemSpec.fromJson(Map<String, dynamic> json) {
+    return PlaylistItemSpec(
+      id: json['id'] as String? ?? '',
+      mediaId: json['media_id'] as String?,
+      type: json['type'] as String? ?? 'image',
+      durationMs: (json['duration_ms'] as num?)?.toInt() ?? 10000,
+      order: (json['order'] as num?)?.toInt() ?? 0,
+      interactiveOverride: json['interactive_override'] as bool?,
+      url: json['url'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        if (mediaId != null) 'media_id': mediaId,
+        'type': type,
+        'duration_ms': durationMs,
+        'order': order,
+        if (interactiveOverride != null)
+          'interactive_override': interactiveOverride,
+        if (url != null) 'url': url,
+      };
+}
+
+class AssetSpec {
+  final String id;
+  final String filename;
+  final String mimeType;
+  final int sizeBytes;
+  final int durationMs;
+  final String sha256Hash;
+  final String downloadPath;
+
+  const AssetSpec({
+    required this.id,
+    required this.filename,
+    required this.mimeType,
+    required this.sizeBytes,
+    required this.durationMs,
+    required this.sha256Hash,
+    required this.downloadPath,
+  });
+
+  factory AssetSpec.fromJson(Map<String, dynamic> json) {
+    return AssetSpec(
+      id: json['id'] as String? ?? '',
+      filename: json['filename'] as String? ?? '',
+      mimeType: json['mime_type'] as String? ?? 'application/octet-stream',
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+      sha256Hash: json['sha256_hash'] as String? ?? '',
+      downloadPath: json['download_path'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'filename': filename,
+        'mime_type': mimeType,
+        'size_bytes': sizeBytes,
+        'duration_ms': durationMs,
+        'sha256_hash': sha256Hash,
+        'download_path': downloadPath,
+      };
+}
