@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,10 +14,13 @@ import '../../core/models/manifest.dart';
 import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
+import 'chroma_key_filter.dart';
 import 'interactive_controller.dart';
 import 'signage_webview.dart';
+import 'zone_transitions.dart';
 
-/// Plays a single Zone with Priority 1..5 resolution, Pre-Playback Integrity Gate, independent audio, and PoP logging.
+/// Plays a single Zone with Priority 1..5 resolution, Pre-Playback Integrity Gate,
+/// unified cross-content transitions, dual video slots, per-slot audio, chroma-keying, and PoP logging.
 class ZonePlayer extends StatefulWidget {
   final ZoneSpec zone;
   final PlaylistSpec? playlist;
@@ -58,14 +62,16 @@ class ZonePlayer extends StatefulWidget {
 }
 
 class _ZonePlayerState extends State<ZonePlayer> {
-  Player? _videoPlayer;
-  Player? _standbyPlayer;
-  VideoController? _videoController;
+  final List<Player> _players = [];
+  final List<VideoController> _videoControllers = [];
+  final List<StreamSubscription<bool>> _videoCompletedSubs = [];
+  int _activeVideoSlot = 0;
+
   final PdfViewerController _pdfController = PdfViewerController();
   Timer? _tickTimer;
   Timer? _boundaryTimer;
+  Timer? _outgoingPauseTimer;
   Timer? _pdfPageTimer;
-  StreamSubscription<bool>? _videoCompletedSub;
   int _localLoopIndex = 0;
   DateTime? _localItemStartedAt;
   File? _verifiedFile;
@@ -73,7 +79,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String? _loadedKey;
   String? _prebufferedKey;
   String _activeType = 'image';
-  String _activeTransition = 'fade';
+  PlaylistItemSpec? _currentItem;
+  AssetSpec? _activeAsset;
+  bool? _activeItemAudioOverride;
+  ZoneTransitionType _activeTransitionType = ZoneTransitionType.fade;
+  TransitionDirection _activeTransitionDirection = TransitionDirection.left;
   String? _activeUrl;
   bool _activeInteractive = false;
   DateTime? _itemStartedAt;
@@ -86,26 +96,40 @@ class _ZonePlayerState extends State<ZonePlayer> {
     super.initState();
     if (widget.enableMediaKit) {
       try {
-        _videoPlayer = Player();
-        _standbyPlayer = Player();
-        _videoController = VideoController(_videoPlayer!);
-        _videoCompletedSub = _videoPlayer!.stream.completed.listen((done) {
-          if (!done || !mounted) return;
-          final pl = widget.playlist;
-          if (pl == null || pl.syncEnabled || pl.items.isEmpty) return;
-          if (pl.items.length > 1) {
-            _localLoopIndex++;
-            _localItemStartedAt = null;
-            unawaited(_syncSchedule());
-          } else if (_activeType == 'video' || _activeType == 'audio') {
-            unawaited(_videoPlayer?.seek(Duration.zero));
-            unawaited(_videoPlayer?.play());
-          }
-        });
+        for (var slot = 0; slot < 2; slot++) {
+          final player = Player();
+          try {
+            unawaited((player.platform as dynamic).setProperty('alpha', 'yes'));
+          } catch (_) {}
+          final ctrl = VideoController(player);
+          final slotIdx = slot;
+          final sub = player.stream.completed.listen((done) {
+            if (!done || !mounted || slotIdx != _activeVideoSlot) return;
+            final pl = widget.playlist;
+            if (pl == null || pl.syncEnabled || pl.items.isEmpty) return;
+            if (pl.items.length > 1) {
+              _localLoopIndex++;
+              _localItemStartedAt = null;
+              unawaited(_syncSchedule());
+            } else if (_activeType == 'video' || _activeType == 'audio') {
+              unawaited(player.seek(Duration.zero));
+              unawaited(player.play());
+            }
+          });
+          _players.add(player);
+          _videoControllers.add(ctrl);
+          _videoCompletedSubs.add(sub);
+        }
       } catch (_) {
-        _videoPlayer = null;
-        _standbyPlayer = null;
-        _videoController = null;
+        for (final sub in _videoCompletedSubs) {
+          unawaited(sub.cancel());
+        }
+        for (final p in _players) {
+          unawaited(p.dispose());
+        }
+        _videoCompletedSubs.clear();
+        _players.clear();
+        _videoControllers.clear();
       }
     }
     _syncSchedule();
@@ -116,9 +140,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String _playlistSignature(PlaylistSpec? pl) {
     if (pl == null) return '';
     final itemsSig = pl.items
-        .map((it) => '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.durationMs}:${it.order}:${it.transition}')
+        .map((it) =>
+            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.durationMs}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
         .join(',');
-    return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|$itemsSig';
+    return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }
 
   @override
@@ -129,11 +154,31 @@ class _ZonePlayerState extends State<ZonePlayer> {
         oldWidget.masterVolume != widget.masterVolume) {
       _applyAudio();
     }
+    final activeId = _activeMediaId;
+    final oldAssetChroma = activeId != null ? oldWidget.assetsById[activeId]?.chromaKey : null;
+    final newAsset = activeId != null ? widget.assetsById[activeId] : null;
+    final chromaChanged = oldAssetChroma != newAsset?.chromaKey;
+    final zoneVisualChanged = oldWidget.zone.fit != widget.zone.fit ||
+        oldWidget.zone.background != widget.zone.background;
+
+    if (chromaChanged || zoneVisualChanged) {
+      _activeAsset = newAsset;
+      if (newAsset != null &&
+          (_activeType == 'video' || _activeType == 'stream') &&
+          _players.isNotEmpty) {
+        _applyMpvChromaFallback(_players[_activeVideoSlot], newAsset.chromaKey);
+      }
+      if (mounted) {
+        setState(() {});
+      }
+    }
+
     if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
         oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
       _boundaryTimer?.cancel();
       _boundaryTimer = null;
       _loadedKey = null;
+      _currentItem = null;
       _localLoopIndex = 0;
       _localItemStartedAt = null;
       _syncSchedule();
@@ -143,12 +188,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
   @override
   void dispose() {
     _flushActivePop();
-    _videoCompletedSub?.cancel();
+    for (final sub in _videoCompletedSubs) {
+      unawaited(sub.cancel());
+    }
     _tickTimer?.cancel();
     _boundaryTimer?.cancel();
+    _outgoingPauseTimer?.cancel();
     _pdfPageTimer?.cancel();
-    _standbyPlayer?.dispose();
-    _videoPlayer?.dispose();
+    for (final p in _players) {
+      unawaited(p.dispose());
+    }
     super.dispose();
   }
 
@@ -162,13 +211,35 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   void _applyAudio() {
+    if (_players.isEmpty) return;
     final mutedOverride = widget.interactiveController?.muteOverrideFor(widget.zone.id);
     final volOverride = widget.interactiveController?.volumeOverrideFor(widget.zone.id);
-    final enabled = mutedOverride != null ? !mutedOverride : widget.zone.audioEnabled;
+    final baseEnabled = _activeItemAudioOverride ?? widget.zone.audioEnabled;
+    final enabled = mutedOverride != null ? !mutedOverride : baseEnabled;
     final rawVol = (volOverride ?? widget.zone.volume).toDouble().clamp(0.0, 100.0);
     final masterFactor = widget.masterVolume.toDouble().clamp(0.0, 100.0) / 100.0;
     final vol = enabled ? (rawVol * masterFactor) : 0.0;
-    _videoPlayer?.setVolume(vol);
+
+    for (var i = 0; i < _players.length; i++) {
+      unawaited(_players[i].setVolume(i == _activeVideoSlot ? vol : 0.0));
+    }
+  }
+
+  void _applyMpvChromaFallback(Player player, ChromaKeySpec? ck) {
+    if (ui.ImageFilter.isShaderFilterSupported) return;
+    try {
+      if (ck != null && ck.enabled) {
+        final c = ck.parsedColor;
+        final hex =
+            '0x${((c.r * 255).round()).toRadixString(16).padLeft(2, '0')}${((c.g * 255).round()).toRadixString(16).padLeft(2, '0')}${((c.b * 255).round()).toRadixString(16).padLeft(2, '0')}';
+        final sim = ck.tolerance.clamp(0.01, 0.99).toStringAsFixed(2);
+        final blend = ck.softness.clamp(0.0, 0.5).toStringAsFixed(2);
+        unawaited((player.platform as dynamic)
+            .setProperty('vf', 'lavfi=[format=rgba,colorkey=$hex:$sim:$blend]'));
+      } else {
+        unawaited((player.platform as dynamic).setProperty('vf', ''));
+      }
+    } catch (_) {}
   }
 
   void _flushActivePop() {
@@ -234,7 +305,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     String? mediaId;
     String type;
     String? url;
-    String transition = 'fade';
+    PlaylistItemSpec? resolvedItem;
     bool interactive = widget.zone.interactive;
     var seekMs = decision.seekOffsetMs;
 
@@ -287,11 +358,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
           item = replacement;
         }
       }
+      resolvedItem = item;
       itemKey = 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
-      transition = item.transition;
       interactive = item.interactiveOverride ?? widget.zone.interactive;
 
       if (pl.syncEnabled &&
@@ -299,6 +370,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
         _scheduleExactSyncBoundary(now, pl, activeItems);
       }
     }
+
     if (type == 'web' && (url == null || url.isEmpty) && mediaId != null) {
       final asset = widget.assetsById[mediaId];
       if (asset != null) {
@@ -311,46 +383,83 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
+    final resolvedTransition = resolveTransitionBetween(
+      playlist: widget.playlist,
+      previousItem: _currentItem ?? resolvedItem,
+      nextItem: resolvedItem,
+    );
+
     if (_loadedKey == itemKey) {
-      if (_activeTransition != transition && mounted) {
-        setState(() => _activeTransition = transition);
+      final nextTransition = resolveTransitionBetween(
+        playlist: widget.playlist,
+        previousItem: resolvedItem,
+        nextItem: resolvedItem,
+      );
+      if (resolvedItem != null &&
+          (_currentItem?.transition != resolvedItem.transition ||
+              _currentItem?.transitionDirection != resolvedItem.transitionDirection ||
+              _currentItem?.transitionOverride != resolvedItem.transitionOverride ||
+              _activeItemAudioOverride != resolvedItem.audioEnabled)) {
+        _currentItem = resolvedItem;
+        _activeItemAudioOverride = resolvedItem.audioEnabled;
+        _applyAudio();
+        if (mounted) {
+          setState(() {
+            _activeTransitionType = nextTransition.type;
+            _activeTransitionDirection = nextTransition.direction;
+          });
+        }
+      } else if (_activeTransitionType != nextTransition.type ||
+          _activeTransitionDirection != nextTransition.direction) {
+        if (mounted) {
+          setState(() {
+            _activeTransitionType = nextTransition.type;
+            _activeTransitionDirection = nextTransition.direction;
+          });
+        }
       }
+
       // Ongoing deterministic video drift speed correction & K+1 pre-buffering
       final pl = widget.playlist;
       if (pl != null &&
           pl.syncEnabled &&
           (_activeType == 'video' || _activeType == 'stream') &&
-          _videoPlayer != null) {
-        final actualMs = _videoPlayer!.state.position.inMilliseconds;
+          _players.isNotEmpty) {
+        final activePlayer = _players[_activeVideoSlot];
+        final standbyPlayer = _players.length > 1 ? _players[1 - _activeVideoSlot] : null;
+        final actualMs = activePlayer.state.position.inMilliseconds;
         final drift = (seekMs - actualMs).abs();
         if (drift > 1500) {
-          await _videoPlayer!.seek(Duration(milliseconds: seekMs));
-          await _videoPlayer!.setRate(1.0);
+          await activePlayer.seek(Duration(milliseconds: seekMs));
+          await activePlayer.setRate(1.0);
         } else {
           final rate = DeterministicSyncEngine.computePlaybackRate(
             actualOffsetMs: actualMs,
             expectedOffsetMs: seekMs,
           );
-          await _videoPlayer!.setRate(rate);
+          await activePlayer.setRate(rate);
         }
 
-        if (_standbyPlayer != null && pl.items.length > 1) {
+        if (standbyPlayer != null && pl.items.length > 1) {
+          final orderedItems = [...pl.items]..sort((a, b) => a.order.compareTo(b.order));
           final syncItems =
-              pl.items.map((e) => SyncItem(id: e.id, durationMs: e.durationMs)).toList();
+              orderedItems.map((e) => SyncItem(id: e.id, durationMs: e.durationMs)).toList();
           final syncState = DeterministicSyncEngine.computePlaybackState(
             nowUtcMs: now.millisecondsSinceEpoch,
             epochAnchorMs: pl.epochAnchorMs,
             items: syncItems,
           );
           if (syncState.shouldPrebuffer) {
-            final nextItem = pl.items[syncState.nextItemIndex];
+            final nextItem = orderedItems[syncState.nextItemIndex];
             final nextKey = 'pl:${pl.id}:${nextItem.id}';
-            if (_prebufferedKey != nextKey && (nextItem.type == 'video' || nextItem.type == 'stream')) {
+            if (_prebufferedKey != nextKey &&
+                (nextItem.type == 'video' || nextItem.type == 'stream')) {
               _prebufferedKey = nextKey;
-              final nextAsset = nextItem.mediaId != null ? widget.assetsById[nextItem.mediaId!] : null;
+              final nextAsset =
+                  nextItem.mediaId != null ? widget.assetsById[nextItem.mediaId!] : null;
               final nextTarget = nextAsset?.downloadPath ?? nextItem.url;
               if (nextTarget != null && nextTarget.isNotEmpty) {
-                unawaited(_standbyPlayer!.open(Media(nextTarget), play: false));
+                unawaited(standbyPlayer.open(Media(nextTarget), play: false));
               }
             }
           }
@@ -358,6 +467,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
       return;
     }
+
+    final previousType = _activeType;
+    final previousSlot = _activeVideoSlot;
+
     _flushActivePop();
     _loadedKey = itemKey;
     _itemStartedAt = DateTime.now().toUtc();
@@ -366,67 +479,115 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     File? resolvedFile;
     String? tamperErr;
+    final asset = (mediaId != null && mediaId.isNotEmpty) ? widget.assetsById[mediaId] : null;
 
-    if (mediaId != null && mediaId.isNotEmpty) {
-      final asset = widget.assetsById[mediaId];
-      if (asset != null) {
-        _activeFilename = asset.filename;
-        if (widget.gate != null &&
-            widget.signedEnvelope != null &&
-            widget.pinnedServerPubKey != null) {
-          try {
-            resolvedFile = await widget.gate!.verifyAndPrepare(
-              envelope: widget.signedEnvelope!,
-              pinnedServerPubKey: widget.pinnedServerPubKey!,
-              asset: asset,
-            );
-          } on TamperDetectedException catch (e) {
-            _quarantinedMediaIds.add(asset.id);
-            widget.onTamperDetected?.call(e.event, asset);
-            final hasAlternative = widget.playlist != null &&
-                widget.playlist!.items.any((it) =>
-                    it.mediaId == null || !_quarantinedMediaIds.contains(it.mediaId));
-            if (hasAlternative) {
-              _loadedKey = null;
-              if (mounted) {
-                unawaited(_syncSchedule());
-              }
-              return;
+    if (asset != null) {
+      _activeFilename = asset.filename;
+      if (widget.gate != null &&
+          widget.signedEnvelope != null &&
+          widget.pinnedServerPubKey != null) {
+        try {
+          resolvedFile = await widget.gate!.verifyAndPrepare(
+            envelope: widget.signedEnvelope!,
+            pinnedServerPubKey: widget.pinnedServerPubKey!,
+            asset: asset,
+          );
+        } on TamperDetectedException catch (e) {
+          _quarantinedMediaIds.add(asset.id);
+          widget.onTamperDetected?.call(e.event, asset);
+          final hasAlternative = widget.playlist != null &&
+              widget.playlist!.items.any((it) =>
+                  it.mediaId == null || !_quarantinedMediaIds.contains(it.mediaId));
+          if (hasAlternative) {
+            _loadedKey = null;
+            if (mounted) {
+              unawaited(_syncSchedule());
             }
-            tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
-            resolvedFile = null;
-          } catch (_) {
-            resolvedFile = null;
+            return;
           }
+          tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
+          resolvedFile = null;
+        } catch (_) {
+          resolvedFile = null;
         }
       }
     }
+
+    final isNextVideoLike = type == 'video' || type == 'stream' || type == 'audio';
+    final wasVideoLike = previousType == 'video' || previousType == 'stream' || previousType == 'audio';
+    final nextSlot =
+        (_players.length > 1 && isNextVideoLike && wasVideoLike) ? (1 - previousSlot) : previousSlot;
 
     if (!mounted) return;
     setState(() {
       _verifiedFile = resolvedFile;
       _tamperNotice = tamperErr;
       _activeType = type;
-      _activeTransition = transition;
+      _currentItem = resolvedItem;
+      _activeAsset = asset;
+      _activeItemAudioOverride = resolvedItem?.audioEnabled;
+      _activeTransitionType = resolvedTransition.type;
+      _activeTransitionDirection = resolvedTransition.direction;
       _activeUrl = url;
       _activeInteractive = interactive;
+      _activeVideoSlot = nextSlot;
     });
 
-    if ((type == 'video' || type == 'stream' || type == 'audio') &&
-        _videoPlayer != null) {
+    final animMs = zoneTransitionDuration(resolvedTransition.type).inMilliseconds;
+    _outgoingPauseTimer?.cancel();
+    if (_players.isNotEmpty && wasVideoLike) {
+      // Mute outgoing video slot immediately while keeping its frame visible for the cross-transition
+      unawaited(_players[previousSlot].setVolume(0.0));
+      if (!isNextVideoLike || nextSlot != previousSlot) {
+        _outgoingPauseTimer = Timer(Duration(milliseconds: animMs + 150), () {
+          if (mounted && _players.isNotEmpty) {
+            unawaited(_players[previousSlot].pause());
+          }
+        });
+      }
+    }
+
+    if (isNextVideoLike && _players.isNotEmpty) {
+      final targetPlayer = _players[nextSlot];
       final mediaTarget = resolvedFile?.path ?? url;
       if (mediaTarget != null && mediaTarget.isNotEmpty) {
-        await _videoPlayer!.open(Media(mediaTarget), play: true);
+        _applyMpvChromaFallback(targetPlayer, asset?.chromaKey);
+        await targetPlayer.open(Media(mediaTarget), play: true);
         _applyAudio();
         if (seekMs > 250) {
-          await _videoPlayer!.seek(Duration(milliseconds: seekMs));
+          await targetPlayer.seek(Duration(milliseconds: seekMs));
         }
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  BoxFit _resolveBoxFit() {
+    switch (widget.zone.fit.trim().toLowerCase()) {
+      case 'contain':
+        return BoxFit.contain;
+      case 'fill':
+        return BoxFit.fill;
+      case 'cover':
+      default:
+        return BoxFit.cover;
+    }
+  }
+
+  Color _resolveZoneBackground() {
+    final raw = (widget.zone.background ?? '').trim();
+    if (raw.isEmpty || raw.toLowerCase() == 'transparent') {
+      return Colors.transparent;
+    }
+    var clean = raw.replaceFirst('#', '');
+    if (clean.length == 6) {
+      clean = 'FF$clean';
+    }
+    final parsed = int.tryParse(clean, radix: 16);
+    if (parsed == null) return Colors.transparent;
+    return Color(parsed);
+  }
+
+  Widget _buildActiveChild(BoxFit boxFit) {
     final pl = widget.playlist;
     final hasOverrides = widget.zoneOverrides.isNotEmpty;
     if ((pl == null || pl.items.isEmpty) && !hasOverrides && _loadedKey == null) {
@@ -444,77 +605,59 @@ class _ZonePlayerState extends State<ZonePlayer> {
       );
     }
 
-    Widget content;
     switch (_activeType) {
       case 'video':
       case 'stream':
-        content = _videoController != null
-            ? Video(controller: _videoController!, controls: NoVideoControls)
+        final controller =
+            _videoControllers.length > _activeVideoSlot ? _videoControllers[_activeVideoSlot] : null;
+        final videoWidget = controller != null
+            ? Video(
+                key: ValueKey('video-slot-$_activeVideoSlot-${_loadedKey ?? ''}'),
+                controller: controller,
+                fit: boxFit,
+                fill: Colors.transparent,
+                controls: NoVideoControls,
+              )
             : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${_loadedKey ?? ''}');
-        break;
+        return ChromaKeyFilter(
+          chromaKey: _activeAsset?.chromaKey,
+          fit: boxFit,
+          child: videoWidget,
+        );
       case 'image':
         Widget imgContent;
         if (_verifiedFile != null) {
           if (_verifiedFile!.path.toLowerCase().endsWith('.svg')) {
-            imgContent = ColoredBox(
-              color: Colors.black,
-              child: SvgPicture.file(_verifiedFile!, fit: BoxFit.contain),
-            );
+            imgContent = SvgPicture.file(_verifiedFile!, fit: boxFit);
           } else {
-            imgContent = Image.file(_verifiedFile!, fit: BoxFit.cover);
+            imgContent = Image.file(_verifiedFile!, fit: boxFit);
           }
         } else {
-          imgContent = _ZonePlaceholder(title: widget.zone.name, subtitle: 'In attesa di cache media');
+          imgContent = _ZonePlaceholder(
+            title: widget.zone.name,
+            subtitle: 'In attesa di cache media',
+          );
         }
-        final sizedContent = SizedBox.expand(child: imgContent);
-        final currentKey = ValueKey(_loadedKey ?? 'empty');
-        final switchDuration = _activeTransition == 'none'
-            ? Duration.zero
-            : _activeTransition == 'slide'
-                ? const Duration(milliseconds: 450)
-                : const Duration(milliseconds: 350);
-        content = AnimatedSwitcher(
-          duration: switchDuration,
-          reverseDuration: switchDuration,
-          transitionBuilder: (child, animation) {
-            if (_activeTransition == 'none') {
-              return child;
-            }
-            if (_activeTransition == 'slide') {
-              final isIncoming = child.key == currentKey;
-              final curved = CurvedAnimation(parent: animation, curve: Curves.easeInOutCubic);
-              final tween = isIncoming
-                  ? Tween<Offset>(begin: const Offset(1.0, 0), end: Offset.zero)
-                  : Tween<Offset>(begin: const Offset(-1.0, 0), end: Offset.zero);
-              return SlideTransition(
-                position: tween.animate(curved),
-                child: child,
-              );
-            }
-            return FadeTransition(opacity: animation, child: child);
-          },
-          child: KeyedSubtree(
-            key: currentKey,
-            child: sizedContent,
-          ),
+        return ChromaKeyFilter(
+          chromaKey: _activeAsset?.chromaKey,
+          imageFile: _verifiedFile,
+          fit: boxFit,
+          child: imgContent,
         );
-        break;
       case 'audio':
-        content = widget.zone.w <= 0.05
+        return widget.zone.w <= 0.05
             ? const SizedBox.shrink()
             : _ZonePlaceholder(
                 title: widget.zone.name,
                 subtitle:
                     'Audio: ${_activeFilename.isNotEmpty ? _activeFilename : (_loadedKey ?? '')}',
               );
-        break;
       case 'pdf':
-        content = _verifiedFile != null
+        return _verifiedFile != null
             ? PdfViewer.file(_verifiedFile!.path, controller: _pdfController)
             : _ZonePlaceholder(title: widget.zone.name, subtitle: 'PDF in attesa di download');
-        break;
       case 'web':
-        content = SignageWebView(
+        return SignageWebView(
           url: _activeUrl ?? 'about:blank',
           interactive: _activeInteractive,
           allowedActions: widget.zone.allowedActions,
@@ -528,10 +671,48 @@ class _ZonePlayerState extends State<ZonePlayer> {
             widget.onDeeplink?.call(uri);
           },
         );
-        break;
       default:
-        content = _ZonePlaceholder(title: widget.zone.name, subtitle: _activeType);
+        return _ZonePlaceholder(title: widget.zone.name, subtitle: _activeType);
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final boxFit = _resolveBoxFit();
+    final zoneBg = _resolveZoneBackground();
+    final currentKey = ValueKey(_loadedKey ?? 'empty');
+    final switchDuration = zoneTransitionDuration(_activeTransitionType);
+
+    final Widget activeChild = SizedBox.expand(
+      key: currentKey,
+      child: _buildActiveChild(boxFit),
+    );
+
+    final Widget transitioned = AnimatedSwitcher(
+      duration: switchDuration,
+      reverseDuration: switchDuration,
+      layoutBuilder: (currentChild, previousChildren) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ...previousChildren,
+            if (currentChild != null) currentChild,
+          ],
+        );
+      },
+      transitionBuilder: (child, animation) => buildZoneTransitionWidget(
+        type: _activeTransitionType,
+        direction: _activeTransitionDirection,
+        isIncoming: child.key == currentKey,
+        child: child,
+        animation: animation,
+      ),
+      child: activeChild,
+    );
+
+    final Widget wrapped = zoneBg == Colors.transparent
+        ? transitioned
+        : ColoredBox(color: zoneBg, child: transitioned);
 
     return Listener(
       onPointerDown: _activeInteractive
@@ -539,7 +720,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           : null,
       child: IgnorePointer(
         ignoring: !_activeInteractive,
-        child: ClipRect(child: content),
+        child: ClipRect(child: wrapped),
       ),
     );
   }

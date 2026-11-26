@@ -177,6 +177,9 @@ class MultizoneStage extends StatelessWidget {
                 if (z.rotation != 0) {
                   child = Transform.rotate(angle: z.rotation, child: child);
                 }
+                if (z.opacity < 1.0) {
+                  child = Opacity(opacity: z.opacity.clamp(0.0, 1.0), child: child);
+                }
 
                 return Positioned(
                   left: left,

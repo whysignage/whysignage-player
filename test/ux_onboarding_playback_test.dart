@@ -12,8 +12,10 @@ import 'package:whysignage_player/core/network/pairing_service.dart';
 import 'package:whysignage_player/core/sync/ntp_clock.dart';
 import 'package:whysignage_player/core/sync/playback_priority.dart';
 import 'package:whysignage_player/features/onboarding/onboarding_screen.dart';
+import 'package:whysignage_player/features/player/chroma_key_filter.dart';
 import 'package:whysignage_player/features/player/multizone_stage.dart';
 import 'package:whysignage_player/features/player/zone_player.dart';
+import 'package:whysignage_player/features/player/zone_transitions.dart';
 
 class _FakeNtpClock extends NtpClock {
   int fakeNowMs = 1700000000000;
@@ -402,5 +404,291 @@ void main() {
     await client.dispose();
     await serverSub.cancel();
     await server.close(force: true);
+  });
+
+  test('resolveTransitionBetween handles playlist default, per-item override, and directional transitions', () {
+    const pl = PlaylistSpec(
+      id: 'pl-tr',
+      name: 'Transitions Test',
+      syncEnabled: true,
+      epochAnchorMs: 0,
+      defaultTransition: 'wipe',
+      defaultTransitionDirection: 'down',
+      items: [
+        PlaylistItemSpec(
+          id: 'i0',
+          type: 'video',
+          durationMs: 5000,
+          order: 0,
+          transition: '',
+          transitionOverride: false,
+        ),
+        PlaylistItemSpec(
+          id: 'i1',
+          type: 'image',
+          durationMs: 5000,
+          order: 1,
+          transition: 'flip',
+          transitionDirection: 'right',
+          transitionOverride: true,
+        ),
+      ],
+    );
+
+    final defRes = resolveTransitionBetween(
+      playlist: pl,
+      previousItem: pl.items[0],
+      nextItem: pl.items[1],
+    );
+    expect(defRes.type, equals(ZoneTransitionType.wipe));
+    expect(defRes.direction, equals(TransitionDirection.down));
+
+    final ovRes = resolveTransitionBetween(
+      playlist: pl,
+      previousItem: pl.items[1],
+      nextItem: pl.items[0],
+    );
+    expect(ovRes.type, equals(ZoneTransitionType.flip));
+    expect(ovRes.direction, equals(TransitionDirection.right));
+  });
+
+  test('Manifest JSON round-trips chroma_key, fit, opacity, default_transition, and per-slot audio_enabled', () {
+    final jsonMap = {
+      'version': 1,
+      'manifest_id': 'm1',
+      'workspace_id': 'ws1',
+      'device_id': 'd1',
+      'issued_at_utc': '2026-11-26T22:00:00Z',
+      'template': {
+        'id': 'tpl1',
+        'name': 'Layered',
+        'width': 1920,
+        'height': 1080,
+        'zones': [
+          {
+            'id': 'z-top',
+            'name': 'Overlay',
+            'x': 0.7,
+            'y': 0.05,
+            'w': 0.25,
+            'h': 0.25,
+            'z_index': 2,
+            'audio_enabled': true,
+            'volume': 80,
+            'interactive': false,
+            'playlist_id': 'pl1',
+            'background': 'transparent',
+            'fit': 'contain',
+            'opacity': 0.75,
+          }
+        ],
+      },
+      'playlists': [
+        {
+          'id': 'pl1',
+          'name': 'Mix',
+          'sync_enabled': true,
+          'epoch_anchor_ms': 1767225600000,
+          'default_transition': 'zoom',
+          'default_transition_direction': 'up',
+          'items': [
+            {
+              'id': 'it1',
+              'media_id': 'med1',
+              'type': 'video',
+              'duration_ms': 30833,
+              'order': 0,
+              'transition': 'cover',
+              'transition_direction': 'left',
+              'transition_override': true,
+              'audio_enabled': false,
+            }
+          ],
+        }
+      ],
+      'assets': [
+        {
+          'id': 'med1',
+          'filename': 'gs.mp4',
+          'mime_type': 'video/mp4',
+          'size_bytes': 1234,
+          'duration_ms': 30833,
+          'sha256_hash': 'abc',
+          'download_path': '/api/v1/device/blobs/abc',
+          'tags': ['promo', 'greenscreen'],
+          'has_audio': true,
+          'chroma_key': {
+            'enabled': true,
+            'color': '#00FF00',
+            'tolerance': 0.28,
+            'softness': 0.09,
+          },
+        }
+      ],
+    };
+
+    final parsed = Manifest.fromJson(jsonMap);
+    expect(parsed.template.zones.single.fit, equals('contain'));
+    expect(parsed.template.zones.single.opacity, equals(0.75));
+    expect(parsed.playlists.single.defaultTransition, equals('zoom'));
+    expect(parsed.playlists.single.defaultTransitionDirection, equals('up'));
+    expect(parsed.playlists.single.items.single.transitionOverride, isTrue);
+    expect(parsed.playlists.single.items.single.audioEnabled, isFalse);
+    expect(parsed.assets.single.tags, equals(['promo', 'greenscreen']));
+    expect(parsed.assets.single.hasAudio, isTrue);
+    expect(parsed.assets.single.chromaKey?.enabled, isTrue);
+    expect(parsed.assets.single.chromaKey?.color, equals('#00FF00'));
+  });
+
+  test('computeChromaKeyAlpha strips green background while preserving non-green foreground', () {
+    final bgAlpha = computeChromaKeyAlpha(
+      r: 12,
+      g: 235,
+      b: 18,
+      keyR: 0,
+      keyG: 255,
+      keyB: 0,
+      tolerance: 0.28,
+      softness: 0.08,
+    );
+    final fgAlpha = computeChromaKeyAlpha(
+      r: 220,
+      g: 40,
+      b: 40,
+      keyR: 0,
+      keyG: 255,
+      keyB: 0,
+      tolerance: 0.28,
+      softness: 0.08,
+    );
+    expect(bgAlpha, lessThan(0.05));
+    expect(fgAlpha, greaterThan(0.95));
+  });
+
+  testWidgets(
+      'ZonePlayer distinguishes pure FadeTransition from SlideTransition and supports cross-content Wipe/Zoom',
+      (tester) async {
+    final clock = _FakeNtpClock()..fakeNowMs = 1700000000900;
+    const zone = ZoneSpec(
+      id: 'main',
+      name: 'Main',
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      zIndex: 1,
+      audioEnabled: false,
+      volume: 0,
+      interactive: false,
+      playlistId: 'pl-cross',
+    );
+
+    // 1. Pure fade: Video -> Image uses FadeTransition ONLY (no SlideTransition)
+    const fadePlaylist = PlaylistSpec(
+      id: 'pl-cross',
+      name: 'Cross Fade',
+      syncEnabled: true,
+      epochAnchorMs: 1700000000000,
+      defaultTransition: 'fade',
+      items: [
+        PlaylistItemSpec(
+          id: 'vid-1',
+          mediaId: 'm-vid',
+          type: 'video',
+          durationMs: 1000,
+          order: 0,
+        ),
+        PlaylistItemSpec(
+          id: 'img-2',
+          mediaId: 'm-img',
+          type: 'image',
+          durationMs: 1000,
+          order: 1,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ZonePlayer(
+          zone: zone,
+          playlist: fadePlaylist,
+          assetsById: const {},
+          signedEnvelope: null,
+          pinnedServerPubKey: null,
+          gate: null,
+          clock: clock,
+          enableMediaKit: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pl:pl-cross:vid-1:m-vid:1000')), findsOneWidget);
+
+    clock.fakeNowMs = 1700000001020;
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey('pl:pl-cross:img-2:m-img:1000')), findsOneWidget);
+    final switcherFinder = find.byType(AnimatedSwitcher);
+    expect(
+      find.descendant(of: switcherFinder, matching: find.byType(FadeTransition)),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: switcherFinder, matching: find.byType(SlideTransition)),
+      findsNothing,
+    );
+
+    // 2. Zoom override on image -> web
+    const zoomPlaylist = PlaylistSpec(
+      id: 'pl-cross',
+      name: 'Cross Zoom',
+      syncEnabled: true,
+      epochAnchorMs: 1700000000000,
+      defaultTransition: 'wipe',
+      items: [
+        PlaylistItemSpec(
+          id: 'img-a',
+          mediaId: 'm-a',
+          type: 'image',
+          durationMs: 1000,
+          order: 0,
+          transition: 'zoom',
+          transitionOverride: true,
+        ),
+        PlaylistItemSpec(
+          id: 'vid-b',
+          mediaId: 'm-b',
+          type: 'video',
+          durationMs: 1000,
+          order: 1,
+        ),
+      ],
+    );
+    clock.fakeNowMs = 1700000000900;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ZonePlayer(
+          zone: zone,
+          playlist: zoomPlaylist,
+          assetsById: const {},
+          signedEnvelope: null,
+          pinnedServerPubKey: null,
+          gate: null,
+          clock: clock,
+          enableMediaKit: false,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    clock.fakeNowMs = 1700000001020;
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(ScaleTransition), findsWidgets);
+
+    // Clean unmount to dispose timers cleanly
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 700));
   });
 }

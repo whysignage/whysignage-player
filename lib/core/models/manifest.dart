@@ -1,3 +1,59 @@
+import 'dart:ui' show Color;
+
+class ChromaKeySpec {
+  final bool enabled;
+  final String color;
+  final double tolerance;
+  final double softness;
+
+  const ChromaKeySpec({
+    this.enabled = false,
+    this.color = '#00FF00',
+    this.tolerance = 0.25,
+    this.softness = 0.08,
+  });
+
+  Color get parsedColor {
+    var clean = color.trim().replaceFirst('#', '');
+    if (clean.length == 6) {
+      clean = 'FF$clean';
+    }
+    final parsed = int.tryParse(clean, radix: 16);
+    if (parsed == null) return const Color(0xFF00FF00);
+    return Color(parsed);
+  }
+
+  factory ChromaKeySpec.fromJson(Map<String, dynamic> json) {
+    return ChromaKeySpec(
+      enabled: json['enabled'] as bool? ?? false,
+      color: (json['color'] as String?)?.isNotEmpty == true
+          ? (json['color'] as String)
+          : '#00FF00',
+      tolerance: (json['tolerance'] as num?)?.toDouble() ?? 0.25,
+      softness: (json['softness'] as num?)?.toDouble() ?? 0.08,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'color': color,
+        'tolerance': tolerance,
+        'softness': softness,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChromaKeySpec &&
+          enabled == other.enabled &&
+          color == other.color &&
+          tolerance == other.tolerance &&
+          softness == other.softness;
+
+  @override
+  int get hashCode => Object.hash(enabled, color, tolerance, softness);
+}
+
 class SignedManifestEnvelope {
   final String manifestBytesB64;
   final String signatureB64;
@@ -439,6 +495,8 @@ class ZoneSpec {
   final bool interactive;
   final String playlistId;
   final String? background;
+  final String fit;
+  final double opacity;
   final List<String> allowedActions;
   final String? ownerRoleId;
   final String? approvalPolicy;
@@ -459,6 +517,8 @@ class ZoneSpec {
     required this.interactive,
     required this.playlistId,
     this.background,
+    this.fit = 'cover',
+    this.opacity = 1.0,
     this.allowedActions = const [],
     this.ownerRoleId,
     this.approvalPolicy,
@@ -481,6 +541,10 @@ class ZoneSpec {
       interactive: json['interactive'] as bool? ?? false,
       playlistId: json['playlist_id'] as String? ?? '',
       background: json['background'] as String?,
+      fit: (json['fit'] as String?)?.isNotEmpty == true
+          ? (json['fit'] as String)
+          : 'cover',
+      opacity: ((json['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -505,6 +569,8 @@ class ZoneSpec {
         'interactive': interactive,
         'playlist_id': playlistId,
         if (background != null) 'background': background,
+        if (fit != 'cover') 'fit': fit,
+        if (opacity < 1.0) 'opacity': opacity,
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
         if (ownerRoleId != null) 'owner_role_id': ownerRoleId,
         if (approvalPolicy != null) 'approval_policy': approvalPolicy,
@@ -518,6 +584,8 @@ class PlaylistSpec {
   final String name;
   final bool syncEnabled;
   final int epochAnchorMs;
+  final String defaultTransition;
+  final String defaultTransitionDirection;
   final List<PlaylistItemSpec> items;
 
   const PlaylistSpec({
@@ -525,6 +593,8 @@ class PlaylistSpec {
     required this.name,
     required this.syncEnabled,
     required this.epochAnchorMs,
+    this.defaultTransition = 'fade',
+    this.defaultTransitionDirection = 'left',
     required this.items,
   });
 
@@ -534,6 +604,13 @@ class PlaylistSpec {
       name: json['name'] as String? ?? '',
       syncEnabled: json['sync_enabled'] as bool? ?? false,
       epochAnchorMs: (json['epoch_anchor_ms'] as num?)?.toInt() ?? 1767225600000,
+      defaultTransition: (json['default_transition'] as String?)?.isNotEmpty == true
+          ? (json['default_transition'] as String)
+          : 'fade',
+      defaultTransitionDirection:
+          (json['default_transition_direction'] as String?)?.isNotEmpty == true
+              ? (json['default_transition_direction'] as String)
+              : 'left',
       items: ((json['items'] as List<dynamic>?) ?? const [])
           .map((e) => PlaylistItemSpec.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -545,6 +622,9 @@ class PlaylistSpec {
         'name': name,
         'sync_enabled': syncEnabled,
         'epoch_anchor_ms': epochAnchorMs,
+        if (defaultTransition != 'fade') 'default_transition': defaultTransition,
+        if (defaultTransitionDirection != 'left')
+          'default_transition_direction': defaultTransitionDirection,
         'items': items.map((i) => i.toJson()).toList(),
       };
 }
@@ -592,6 +672,9 @@ class PlaylistItemSpec {
   final int durationMs;
   final int order;
   final String transition;
+  final String transitionDirection;
+  final bool transitionOverride;
+  final bool? audioEnabled;
   final bool? interactiveOverride;
   final String? url;
   final ItemScheduleRule? scheduleRule;
@@ -602,7 +685,10 @@ class PlaylistItemSpec {
     required this.type,
     required this.durationMs,
     required this.order,
-    this.transition = 'fade',
+    this.transition = '',
+    this.transitionDirection = '',
+    this.transitionOverride = false,
+    this.audioEnabled,
     this.interactiveOverride,
     this.url,
     this.scheduleRule,
@@ -615,7 +701,10 @@ class PlaylistItemSpec {
       type: json['type'] as String? ?? 'image',
       durationMs: (json['duration_ms'] as num?)?.toInt() ?? 10000,
       order: (json['order'] as num?)?.toInt() ?? 0,
-      transition: json['transition'] as String? ?? 'fade',
+      transition: json['transition'] as String? ?? '',
+      transitionDirection: json['transition_direction'] as String? ?? '',
+      transitionOverride: json['transition_override'] as bool? ?? false,
+      audioEnabled: json['audio_enabled'] as bool?,
       interactiveOverride: json['interactive_override'] as bool?,
       url: json['url'] as String?,
       scheduleRule: json['schedule_rule'] != null
@@ -632,7 +721,11 @@ class PlaylistItemSpec {
         'type': type,
         'duration_ms': durationMs,
         'order': order,
-        if (transition != 'fade') 'transition': transition,
+        if (transition.isNotEmpty) 'transition': transition,
+        if (transitionDirection.isNotEmpty)
+          'transition_direction': transitionDirection,
+        if (transitionOverride) 'transition_override': transitionOverride,
+        if (audioEnabled != null) 'audio_enabled': audioEnabled,
         if (interactiveOverride != null)
           'interactive_override': interactiveOverride,
         if (url != null) 'url': url,
@@ -648,6 +741,9 @@ class AssetSpec {
   final int durationMs;
   final String sha256Hash;
   final String downloadPath;
+  final List<String> tags;
+  final bool hasAudio;
+  final ChromaKeySpec? chromaKey;
 
   const AssetSpec({
     required this.id,
@@ -657,6 +753,9 @@ class AssetSpec {
     required this.durationMs,
     required this.sha256Hash,
     required this.downloadPath,
+    this.tags = const [],
+    this.hasAudio = false,
+    this.chromaKey,
   });
 
   factory AssetSpec.fromJson(Map<String, dynamic> json) {
@@ -668,6 +767,13 @@ class AssetSpec {
       durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
       sha256Hash: json['sha256_hash'] as String? ?? '',
       downloadPath: json['download_path'] as String? ?? '',
+      tags: ((json['tags'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      hasAudio: json['has_audio'] as bool? ?? false,
+      chromaKey: json['chroma_key'] != null
+          ? ChromaKeySpec.fromJson(json['chroma_key'] as Map<String, dynamic>)
+          : null,
     );
   }
 
@@ -679,5 +785,8 @@ class AssetSpec {
         'duration_ms': durationMs,
         'sha256_hash': sha256Hash,
         'download_path': downloadPath,
+        if (tags.isNotEmpty) 'tags': tags,
+        if (hasAudio) 'has_audio': hasAudio,
+        if (chromaKey != null) 'chroma_key': chromaKey!.toJson(),
       };
 }
