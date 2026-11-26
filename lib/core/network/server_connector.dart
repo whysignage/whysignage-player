@@ -8,6 +8,7 @@ import '../cache/offline_cache.dart';
 import '../crypto/signage_crypto.dart';
 import '../models/device_identity.dart';
 import '../models/manifest.dart';
+import '../wayfinder/wayfinder_models.dart';
 import 'relay_tunnel_client.dart';
 
 class ConnectorResponse {
@@ -180,6 +181,18 @@ class ServerConnector {
       body: utf8.encode(jsonEncode(events)),
       signAsDevice: true,
     );
+  }
+
+  Future<WayfinderBuilding?> fetchWayfinderBuilding(String buildingId) async {
+    final resp = await send(
+      method: 'GET',
+      path: '/api/v1/wayfinder/buildings/$buildingId',
+      signAsDevice: true,
+    );
+    if (resp.statusCode != 200) return null;
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final graph = decoded['graph'] as Map<String, dynamic>? ?? decoded;
+    return WayfinderBuilding.fromJson(graph);
   }
 
   Future<void> reportTamperAlert(TamperEvent event) async {

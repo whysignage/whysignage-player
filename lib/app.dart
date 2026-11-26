@@ -1,32 +1,95 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'core/analytics/pop_recorder.dart';
 import 'core/cache/offline_cache.dart';
 import 'core/crypto/signage_crypto.dart';
+import 'core/edge_ai/edge_plugin_sdk.dart';
 import 'core/models/device_identity.dart';
 import 'core/models/manifest.dart';
 import 'core/network/pairing_service.dart';
 import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
+import 'core/triggers/local_trigger_listener.dart';
+import 'core/videowall/bezel_viewport.dart';
+import 'core/wayfinder/wayfinder_models.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/player/interactive_controller.dart';
 import 'features/player/multizone_stage.dart';
 import 'features/player/screenshot_capturer.dart';
+import 'features/player/videowall_tile_view.dart';
 import 'features/poc_linux/linux_multizone_poc.dart';
+import 'features/wayfinder/wayfinder_view.dart';
+
+const WayfinderBuilding _fallbackWayfinderBuilding = WayfinderBuilding(
+  id: 'default',
+  name: 'WhySignage Wayfinder',
+  defaultLocale: 'it',
+  floors: [
+    WayfinderFloor(
+        id: 'f0', level: 0, label: 'Piano Terra', widthM: 60, heightM: 40),
+  ],
+  nodes: [
+    WayfinderNode(
+      id: 'kiosk',
+      floorId: 'f0',
+      x: 10,
+      y: 20,
+      kind: 'kiosk',
+      accessible: true,
+      label: 'Reception',
+    ),
+    WayfinderNode(
+      id: 'info',
+      floorId: 'f0',
+      x: 45,
+      y: 20,
+      kind: 'poi',
+      accessible: true,
+      label: 'Info Point',
+    ),
+  ],
+  edges: [
+    WayfinderEdge(
+      id: 'e1',
+      fromNodeId: 'kiosk',
+      toNodeId: 'info',
+      distanceM: 35,
+      accessible: true,
+      bidirectional: true,
+      kind: 'walk',
+    ),
+  ],
+  pois: [
+    WayfinderPoi(
+      id: 'poi-info',
+      nodeId: 'info',
+      floorId: 'f0',
+      name: 'Info Point',
+      category: 'info',
+    ),
+  ],
+);
 
 class WhySignageApp extends StatefulWidget {
   final bool startInPoc;
   final bool enableMediaKit;
+  final VideowallLayout? videowallLayout;
+  final int videowallRow;
+  final int videowallCol;
 
   const WhySignageApp({
     super.key,
     this.startInPoc = false,
     this.enableMediaKit = true,
+    this.videowallLayout,
+    this.videowallRow = 0,
+    this.videowallCol = 0,
   });
 
   @override
@@ -38,6 +101,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final NtpClock _clock = NtpClock();
   final SupervisorBridge _supervisor = SupervisorBridge();
   final GlobalKey _screenshotKey = GlobalKey();
+  final FocusNode _hidFocusNode = FocusNode();
+  final EdgePluginRegistry _edgeRegistry = EdgePluginRegistry();
+  final List<Map<String, dynamic>> _edgeAiQueue = [];
 
   DeviceIdentity? _identity;
   String? _confirmationCode;
@@ -51,6 +117,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
   OfflineCache? _cache;
   PopRecorder? _popRecorder;
   InteractiveController? _interactiveCtrl;
+  LocalTriggerListener? _hidListener;
+  StreamSubscription<AnonymousEdgeEvent>? _edgeSub;
+  WayfinderBuilding? _activeWayfinderBuilding;
+  String? _loadedBuildingId;
   Timer? _pollTimer;
   Timer? _analyticsTimer;
 
@@ -58,6 +128,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
   void initState() {
     super.initState();
     _showPoc = widget.startInPoc;
+    _hidListener = LocalTriggerListener(
+      onScan: (code) => unawaited(_handleHidScan(code)),
+    );
+    _edgeSub = _edgeRegistry.events.listen((ev) {
+      _edgeAiQueue.add(ev.toJson());
+    });
     _bootstrap();
   }
 
@@ -65,8 +141,43 @@ class _WhySignageAppState extends State<WhySignageApp> {
   void dispose() {
     _pollTimer?.cancel();
     _analyticsTimer?.cancel();
+    _edgeSub?.cancel();
+    unawaited(_edgeRegistry.dispose());
+    _hidFocusNode.dispose();
     _interactiveCtrl?.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleHidScan(String code) async {
+    final id = _identity;
+    if (id == null || id.pairingState != PairingState.approved) return;
+    final conn = ServerConnector(identity: id);
+    try {
+      await conn.reportHidTrigger(code);
+      await _syncManifestAndAssets();
+    } catch (_) {
+      // Ignore transient network errors for local HID triggers
+    } finally {
+      await conn.close();
+    }
+  }
+
+  Future<void> _loadWayfinderIfNeeded(String buildingId) async {
+    if (_loadedBuildingId == buildingId) return;
+    _loadedBuildingId = buildingId;
+    final id = _identity;
+    if (id == null || id.pairingState != PairingState.approved) return;
+    final conn = ServerConnector(identity: id);
+    try {
+      final fetched = await conn.fetchWayfinderBuilding(buildingId);
+      if (fetched != null && mounted) {
+        setState(() => _activeWayfinderBuilding = fetched);
+      }
+    } catch (_) {
+      // Retain offline fallback building
+    } finally {
+      await conn.close();
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -106,6 +217,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
       deviceId: id.deviceId ?? '',
     );
 
+    await _edgeRegistry.startAll();
+
     if (!mounted) return;
     setState(() {
       _identity = id;
@@ -117,7 +230,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
     if (id.pairingState == PairingState.approved) {
       unawaited(_syncManifestAndAssets());
-      _analyticsTimer = Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
+      _analyticsTimer =
+          Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
     }
@@ -133,6 +247,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
         sendPop: conn.uploadProofOfPlay,
         sendTouch: conn.uploadInteractions,
       );
+      if (_edgeAiQueue.isNotEmpty) {
+        final batch = List<Map<String, dynamic>>.from(_edgeAiQueue);
+        await conn.uploadEdgeAiEvents(batch);
+        _edgeAiQueue.removeRange(0, batch.length);
+      }
     } catch (_) {
       // Keep queued offline
     } finally {
@@ -243,6 +362,14 @@ class _WhySignageAppState extends State<WhySignageApp> {
     );
   }
 
+  Widget _wrapVideowallIfConfigured(Widget stage) {
+    final vw = widget.videowallLayout;
+    if (vw == null) return stage;
+    final viewport =
+        TileViewport.compute(vw, widget.videowallRow, widget.videowallCol);
+    return VideowallTileView(viewport: viewport, child: stage);
+  }
+
   Widget _buildHome() {
     if (_showPoc) {
       return LinuxMultizonePocScreen(
@@ -262,27 +389,69 @@ class _WhySignageAppState extends State<WhySignageApp> {
     if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
       final ctrl = _interactiveCtrl;
       if (ctrl == null) {
-        return MultizoneStage(
-          manifest: _manifest,
-          signedEnvelope: _envelope,
-          pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
-          gate: _gate,
-          clock: _clock,
-          enableMediaKit: widget.enableMediaKit,
+        return _wrapVideowallIfConfigured(
+          MultizoneStage(
+            manifest: _manifest,
+            signedEnvelope: _envelope,
+            pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+            gate: _gate,
+            clock: _clock,
+            enableMediaKit: widget.enableMediaKit,
+          ),
         );
       }
-      return ListenableBuilder(
-        listenable: ctrl,
-        builder: (context, _) => MultizoneStage(
-          manifest: _manifest,
-          signedEnvelope: _envelope,
-          pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
-          gate: _gate,
-          clock: _clock,
-          enableMediaKit: widget.enableMediaKit,
-          interactiveController: ctrl,
-          popRecorder: _popRecorder,
-          screenshotBoundaryKey: _screenshotKey,
+      return KeyboardListener(
+        focusNode: _hidFocusNode,
+        autofocus: true,
+        onKeyEvent: (event) {
+          if (event is KeyDownEvent) {
+            final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter;
+            _hidListener?.handleKey(
+              character: event.character,
+              isEnter: isEnter,
+            );
+          }
+        },
+        child: ListenableBuilder(
+          listenable: ctrl,
+          builder: (context, _) {
+            final wfId = ctrl.activeWayfinderBuildingId;
+            if (wfId != null) {
+              unawaited(_loadWayfinderIfNeeded(wfId));
+            }
+            final stage = _wrapVideowallIfConfigured(
+              MultizoneStage(
+                manifest: _manifest,
+                signedEnvelope: _envelope,
+                pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+                gate: _gate,
+                clock: _clock,
+                enableMediaKit: widget.enableMediaKit,
+                interactiveController: ctrl,
+                popRecorder: _popRecorder,
+                screenshotBoundaryKey: _screenshotKey,
+              ),
+            );
+            if (wfId == null) return stage;
+            final bldg = _activeWayfinderBuilding ?? _fallbackWayfinderBuilding;
+            final kioskNodeId =
+                bldg.nodes.isNotEmpty ? bldg.nodes.first.id : 'kiosk';
+            return Stack(
+              children: [
+                stage,
+                Positioned.fill(
+                  child: WayfinderView(
+                    building: bldg,
+                    kioskNodeId: kioskNodeId,
+                    pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
+                    locale: ctrl.activeLocale,
+                    onClose: ctrl.closeWayfinder,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       );
     }

@@ -1,4 +1,4 @@
-# WhySignage Player (`whysignage-player`)
+# WhySignage Player (`whysignage-player`) — v1.0.0
 
 Client Player multipiattaforma Store-First (**AGPLv3**) per **WhySignage — Open-Source Multi-Zone Digital Signage**.
 
@@ -6,15 +6,14 @@ Client Player multipiattaforma Store-First (**AGPLv3**) per **WhySignage — Ope
 - **Flatpak ID (Linux Desktop):** `com.whysignage.Player`
 - **Schema URI Deeplink:** `whysignage://`
 
-## Funzionalità Fase 1
-- **Onboarding Zero-Config & Zero-Trust Pairing:** connessione tramite `Server ID` (via Tunnel Relay E2E X25519+ChaCha20-Poly1305) o URL diretto, generazione locale Ed25519+X25519, codice di conferma fisico `XXXX-XXXX`, fingerprint SAS e pinning della chiave pubblica del server.
-- **Offline-First & Pre-Playback Integrity Gate:** cache CAS SHA-256 (`blobs/<prefix>/<hash>`); verifica della firma Ed25519 del manifest e dell'hash SHA-256 prima di ogni riproduzione, con quarantena automatica e invio `TAMPER_DETECTED` in caso di manomissione.
-- **Motore Multizona:** coordinate normalizzate/pixel, z-index, audio ON/OFF e volume indipendenti per zona, video hardware-accelerated (`media_kit` / `libmpv`), immagini/SVG, PDF (`pdfrx`) e WebView con allowlist `whysignage://`.
-- **Sincronizzazione Deterministica (Req. 15):** client SNTP v4 integrato (soglia drift 50 ms) + calcolo deterministico di elemento e seek offset basato su Epoch UTC senza traffico P2P.
-- **PoC Linux Desktop:** schermata dedicata (`LinuxMultizonePocScreen`) con 2 zone video simultanee e overlay WebView/ticker z-ordered.
+## Funzionalità v1.0.0 (Fasi 1–4)
+- **Onboarding Zero-Config & Zero-Trust Pairing:** `Server ID` via Tunnel Relay E2E (`X25519` + `ChaCha20-Poly1305`) o connessione diretta HTTP/HTTPS, chiave Ed25519 pinnata e `edgeCacheUrl` LAN opzionale.
+- **Offline-First & Pre-Playback Gate:** cache CAS SHA-256 con quarantena automatica e alert `TAMPER_DETECTED`.
+- **Motore Multizona & Videowall:** video `media_kit`/`libmpv`, immagini/SVG, PDF `pdfrx`, WebView sandboxate con allowlist `whysignage://`, sync NTP/Epoch e ritaglio **Videowall Bezel Compensation** (`VideowallTileView`).
+- **Wayfinder & QR PWA Handoff:** navigazione A\* multi-piano client-side con modalità accessibile PMR e generatore QR per trasferire il percorso sullo smartphone.
+- **Trigger Locali HID & AI Edge SDK GDPR-Safe:** `LocalTriggerListener` per lettori barcode/RFID e `EdgePluginRegistry` / `LocalVoiceIntentRouter` senza raccolta di dati biometrici.
 
-## Sviluppo Locale
-
+## Sviluppo & Verifica Locale
 ```bash
 flutter pub get
 flutter analyze
