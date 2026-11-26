@@ -30,6 +30,7 @@ class ZonePlayer extends StatefulWidget {
   final InteractiveController? interactiveController;
   final PopRecorder? popRecorder;
   final String deviceId;
+  final int masterVolume;
   final DeeplinkHandler? onDeeplink;
 
   const ZonePlayer({
@@ -46,6 +47,7 @@ class ZonePlayer extends StatefulWidget {
     this.interactiveController,
     this.popRecorder,
     this.deviceId = '',
+    this.masterVolume = 100,
     this.onDeeplink,
   });
 
@@ -95,7 +97,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
   void didUpdateWidget(covariant ZonePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.zone.audioEnabled != widget.zone.audioEnabled ||
-        oldWidget.zone.volume != widget.zone.volume) {
+        oldWidget.zone.volume != widget.zone.volume ||
+        oldWidget.masterVolume != widget.masterVolume) {
       _applyAudio();
     }
     if (oldWidget.playlist?.id != widget.playlist?.id ||
@@ -128,8 +131,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final mutedOverride = widget.interactiveController?.muteOverrideFor(widget.zone.id);
     final volOverride = widget.interactiveController?.volumeOverrideFor(widget.zone.id);
     final enabled = mutedOverride != null ? !mutedOverride : widget.zone.audioEnabled;
-    final rawVol = volOverride ?? widget.zone.volume;
-    final vol = enabled ? rawVol.toDouble().clamp(0.0, 100.0) : 0.0;
+    final rawVol = (volOverride ?? widget.zone.volume).toDouble().clamp(0.0, 100.0);
+    final masterFactor = widget.masterVolume.toDouble().clamp(0.0, 100.0) / 100.0;
+    final vol = enabled ? (rawVol * masterFactor) : 0.0;
     _videoPlayer?.setVolume(vol);
   }
 

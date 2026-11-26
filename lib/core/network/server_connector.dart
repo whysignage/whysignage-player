@@ -257,6 +257,17 @@ class ServerConnector {
     );
   }
 
+  Future<void> uploadLiveFrame(Map<String, dynamic> framePayload) async {
+    if (identity.deviceId == null || framePayload.isEmpty) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/live-frame',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(framePayload)),
+      signAsDevice: true,
+    );
+  }
+
   Future<Map<String, dynamic>?> fetchLatestOta({
     required String osType,
     required String arch,

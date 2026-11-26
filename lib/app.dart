@@ -128,6 +128,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Timer? _pollTimer;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
+  Timer? _previewTimer;
+  Timer? _liveStreamTimer;
+  Timer? _liveStreamStopTimer;
+  int _activePreviewIntervalSec = 300;
+  String? _activeStreamId;
+  int _liveFrameSeq = 0;
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -148,6 +154,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _pollTimer?.cancel();
     _analyticsTimer?.cancel();
     _telemetryTimer?.cancel();
+    _previewTimer?.cancel();
+    _stopLiveStream();
     if (_wsClient != null) {
       unawaited(_wsClient!.dispose());
     }
@@ -246,6 +254,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
       _telemetryTimer =
           Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
+      _configurePreviewTimer(_activePreviewIntervalSec);
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
     }
@@ -295,10 +304,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
   }
 
-  Future<void> captureAndUploadScreenshot() async {
+  Future<void> captureAndUploadScreenshot({double pixelRatio = 0.75}) async {
     final id = _identity;
     if (id == null || id.pairingState != PairingState.approved) return;
-    final b64 = await ScreenshotCapturer.captureBase64(_screenshotKey);
+    final b64 =
+        await ScreenshotCapturer.captureBase64(_screenshotKey, pixelRatio: pixelRatio);
     if (b64 == null) return;
     final conn = ServerConnector(identity: id);
     try {
@@ -306,6 +316,80 @@ class _WhySignageAppState extends State<WhySignageApp> {
     } finally {
       await conn.close();
     }
+  }
+
+  void _configurePreviewTimer(int intervalSec) {
+    _previewTimer?.cancel();
+    _previewTimer = null;
+    _activePreviewIntervalSec = intervalSec;
+    if (intervalSec < 30) return;
+    _previewTimer = Timer.periodic(
+      Duration(seconds: intervalSec),
+      (_) => unawaited(captureAndUploadScreenshot(pixelRatio: 0.75)),
+    );
+  }
+
+  void _startLiveStream({
+    required String streamId,
+    int fps = 2,
+    int maxDurationSec = 120,
+    String quality = 'medium',
+  }) {
+    _stopLiveStream();
+    _activeStreamId = streamId;
+    _liveFrameSeq = 0;
+    final clampedFps = fps.clamp(1, 5);
+    final periodMs = 1000 ~/ clampedFps;
+    final pixelRatio = quality == 'high'
+        ? 0.85
+        : quality == 'low'
+            ? 0.35
+            : 0.55;
+
+    _liveStreamTimer = Timer.periodic(Duration(milliseconds: periodMs), (_) async {
+      final id = _identity;
+      if (id == null || id.pairingState != PairingState.approved || _activeStreamId != streamId) {
+        return;
+      }
+      final b64 = await ScreenshotCapturer.captureBase64(
+        _screenshotKey,
+        pixelRatio: pixelRatio,
+      );
+      if (b64 == null || b64.isEmpty) return;
+      _liveFrameSeq++;
+      final frame = <String, dynamic>{
+        'stream_id': streamId,
+        'seq': _liveFrameSeq,
+        'captured_at': DateTime.now().toUtc().toIso8601String(),
+        'mime_type': 'image/png',
+        'frame_b64': b64,
+      };
+      if (_wsClient?.isConnected == true) {
+        _wsClient!.sendJson('live_frame', frame);
+      } else {
+        final conn = ServerConnector(identity: id);
+        try {
+          await conn.uploadLiveFrame(frame);
+        } catch (_) {
+          // Drop single live frame on transient network error
+        } finally {
+          await conn.close();
+        }
+      }
+    });
+
+    _liveStreamStopTimer = Timer(
+      Duration(seconds: maxDurationSec.clamp(15, 600)),
+      _stopLiveStream,
+    );
+  }
+
+  void _stopLiveStream() {
+    _liveStreamTimer?.cancel();
+    _liveStreamTimer = null;
+    _liveStreamStopTimer?.cancel();
+    _liveStreamStopTimer = null;
+    _activeStreamId = null;
   }
 
   void _startPairingPoller() {
@@ -326,6 +410,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
         _telemetryTimer ??=
             Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
+        _configurePreviewTimer(_activePreviewIntervalSec);
         unawaited(_sendTelemetry());
         await _syncManifestAndAssets();
       }
@@ -354,11 +439,22 @@ class _WhySignageAppState extends State<WhySignageApp> {
       case 'screenshot_request':
         unawaited(captureAndUploadScreenshot());
         break;
+      case 'live_stream_start':
+        _startLiveStream(
+          streamId: (payload['stream_id'] as String?) ?? 'live',
+          fps: (payload['fps'] as num?)?.toInt() ?? 2,
+          maxDurationSec: (payload['max_duration_sec'] as num?)?.toInt() ?? 120,
+          quality: (payload['quality'] as String?) ?? 'medium',
+        );
+        break;
+      case 'live_stream_stop':
+        _stopLiveStream();
+        break;
       case 'command':
         final cmd = (payload['command'] ?? payload['action']) as String?;
         if (cmd == 'refresh_manifest' || cmd == 'sync') {
           unawaited(_syncManifestAndAssets());
-        } else if (cmd == 'screenshot') {
+        } else if (cmd == 'screenshot' || cmd == 'screenshot_request') {
           unawaited(captureAndUploadScreenshot());
         } else if (cmd == 'reset_session') {
           final ctrl = _interactiveCtrl;
@@ -386,6 +482,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _analyticsTimer = null;
         _telemetryTimer?.cancel();
         _telemetryTimer = null;
+        _previewTimer?.cancel();
+        _previewTimer = null;
+        _stopLiveStream();
         final current = _identity;
         if (current != null && mounted) {
           final revoked = current.copyWith(pairingState: PairingState.revoked);
@@ -418,6 +517,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _envelope = env;
         _manifest = verified;
       });
+      final cfgInterval = verified.deviceConfig?.screenshotIntervalSec ?? 300;
+      if (cfgInterval != _activePreviewIntervalSec) {
+        _configurePreviewTimer(cfgInterval);
+      }
     } catch (_) {
       // Offline-First: retain last verified manifest
     } finally {

@@ -94,11 +94,13 @@ class DeviceConfigSpec {
   final int rotationDegrees;
   final int masterVolume;
   final int bandwidthKbps;
+  final int screenshotIntervalSec;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
     this.masterVolume = 100,
     this.bandwidthKbps = 0,
+    this.screenshotIntervalSec = 300,
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
@@ -106,6 +108,8 @@ class DeviceConfigSpec {
       rotationDegrees: (json['rotation_degrees'] as num?)?.toInt() ?? 0,
       masterVolume: (json['master_volume'] as num?)?.toInt() ?? 100,
       bandwidthKbps: (json['bandwidth_kbps'] as num?)?.toInt() ?? 0,
+      screenshotIntervalSec:
+          (json['screenshot_interval_sec'] as num?)?.toInt() ?? 300,
     );
   }
 
@@ -113,6 +117,7 @@ class DeviceConfigSpec {
         'rotation_degrees': rotationDegrees,
         'master_volume': masterVolume,
         'bandwidth_kbps': bandwidthKbps,
+        'screenshot_interval_sec': screenshotIntervalSec,
       };
 }
 
@@ -375,6 +380,42 @@ class PlaylistSpec {
       };
 }
 
+class ItemScheduleRule {
+  final String startDate;
+  final String endDate;
+  final List<int> daysOfWeek;
+  final String startHhmm;
+  final String endHhmm;
+
+  const ItemScheduleRule({
+    this.startDate = '',
+    this.endDate = '',
+    this.daysOfWeek = const [],
+    this.startHhmm = '',
+    this.endHhmm = '',
+  });
+
+  factory ItemScheduleRule.fromJson(Map<String, dynamic> json) {
+    return ItemScheduleRule(
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      daysOfWeek: ((json['days_of_week'] as List<dynamic>?) ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+      startHhmm: json['start_hhmm'] as String? ?? '',
+      endHhmm: json['end_hhmm'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (startDate.isNotEmpty) 'start_date': startDate,
+        if (endDate.isNotEmpty) 'end_date': endDate,
+        if (daysOfWeek.isNotEmpty) 'days_of_week': daysOfWeek,
+        if (startHhmm.isNotEmpty) 'start_hhmm': startHhmm,
+        if (endHhmm.isNotEmpty) 'end_hhmm': endHhmm,
+      };
+}
+
 class PlaylistItemSpec {
   final String id;
   final String? mediaId;
@@ -383,6 +424,7 @@ class PlaylistItemSpec {
   final int order;
   final bool? interactiveOverride;
   final String? url;
+  final ItemScheduleRule? scheduleRule;
 
   const PlaylistItemSpec({
     required this.id,
@@ -392,6 +434,7 @@ class PlaylistItemSpec {
     required this.order,
     this.interactiveOverride,
     this.url,
+    this.scheduleRule,
   });
 
   factory PlaylistItemSpec.fromJson(Map<String, dynamic> json) {
@@ -403,6 +446,11 @@ class PlaylistItemSpec {
       order: (json['order'] as num?)?.toInt() ?? 0,
       interactiveOverride: json['interactive_override'] as bool?,
       url: json['url'] as String?,
+      scheduleRule: json['schedule_rule'] != null
+          ? ItemScheduleRule.fromJson(
+              json['schedule_rule'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 
@@ -415,6 +463,7 @@ class PlaylistItemSpec {
         if (interactiveOverride != null)
           'interactive_override': interactiveOverride,
         if (url != null) 'url': url,
+        if (scheduleRule != null) 'schedule_rule': scheduleRule!.toJson(),
       };
 }
 

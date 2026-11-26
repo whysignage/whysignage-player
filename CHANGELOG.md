@@ -1,5 +1,10 @@
 # Changelog — WhySignage Player
 
+## v1.3.0 (2026-11-26)
+- **Anteprima Periodica Configurabile:** Scheduler automatico con frequenza remota dal manifest (`DeviceConfigSpec.screenshotIntervalSec`, default 300s, disabilitabile con `0`) verso `POST /api/v1/device/screenshot`.
+- **Streaming Schermo Real-Time On-Demand:** Gestione comandi WebSocket `live_stream_start` / `live_stream_stop` con cattura frame a 1–5 FPS e invio su WebSocket (`live_frame`) con fallback HTTP `POST /api/v1/device/live-frame` e timeout automatico.
+- **Playlist Dayparting Parity & WebView Bridge:** Supporto `ItemScheduleRule` (`start_date`, `end_date`, `days_of_week`, `start_hhmm`, `end_hhmm`) in `PlaybackPriorityEngine`, canale JS `WhySignageBridge` con allowlist in `SignageWebView` e applicazione `masterVolume` in `ZonePlayer`.
+
 ## v1.2.0 (2026-11-26)
 - Invio periodico telemetria hardware autenticata Ed25519 su `POST /api/v1/device/telemetry` (`uptime_sec`, `ntp_offset_ms`, `app_version`, `template_id`).
 - Parsing e applicazione dinamica della configurazione remota dal manifest firmato (`DeviceConfigSpec`: `rotationDegrees`, `masterVolume`, `bandwidthKbps`).

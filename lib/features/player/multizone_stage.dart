@@ -112,6 +112,7 @@ class MultizoneStage extends StatelessWidget {
                   interactiveController: interactiveController,
                   popRecorder: popRecorder,
                   deviceId: man.deviceId,
+                  masterVolume: man.deviceConfig?.masterVolume ?? 100,
                   onDeeplink: onDeeplink,
                 );
 

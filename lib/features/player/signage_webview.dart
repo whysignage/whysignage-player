@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +28,47 @@ class SignageWebView extends StatefulWidget {
   /// Evaluates whether a whysignage:// URI is permitted by the zone's allowlist.
   static bool isActionAllowed(Uri uri, List<String> allowedActions) {
     return InteractiveController.isActionAllowed(uri, allowedActions);
+  }
+
+  /// Parses postMessage / JavaScriptChannel JSON bridge payloads into whysignage:// URIs.
+  static Uri? parseBridgeMessage(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final rawUri = decoded['uri'] as String?;
+        if (rawUri != null && rawUri.startsWith('whysignage://')) {
+          return Uri.tryParse(rawUri);
+        }
+        final action = decoded['action'] as String?;
+        if (action != null && action.isNotEmpty) {
+          final cleanAction = action.replaceAll('.', '/').replaceFirst(RegExp(r'^/+'), '');
+          final paramsRaw = decoded['params'];
+          final qp = <String, String>{};
+          if (paramsRaw is Map) {
+            for (final entry in paramsRaw.entries) {
+              if (entry.value != null) {
+                qp[entry.key.toString()] = entry.value.toString();
+              }
+            }
+          }
+          final parts = cleanAction.split('/');
+          final host = parts.first;
+          final pathSegs = parts.length > 1 ? parts.sublist(1) : const <String>[];
+          return Uri(
+            scheme: 'whysignage',
+            host: host,
+            pathSegments: pathSegs,
+            queryParameters: qp.isEmpty ? null : qp,
+          );
+        }
+      }
+    } catch (_) {
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('whysignage://')) {
+        return Uri.tryParse(trimmed);
+      }
+    }
+    return null;
   }
 
   @override
@@ -59,6 +101,16 @@ class _SignageWebViewState extends State<SignageWebView> {
                 return NavigationDecision.navigate;
               },
             ),
+          )
+          ..addJavaScriptChannel(
+            'WhySignageBridge',
+            onMessageReceived: (JavaScriptMessage msg) {
+              final uri = SignageWebView.parseBridgeMessage(msg.message);
+              if (uri != null &&
+                  SignageWebView.isActionAllowed(uri, widget.allowedActions)) {
+                widget.onDeeplink?.call(uri);
+              }
+            },
           );
         final parsed = Uri.tryParse(widget.url);
         if (parsed != null) {

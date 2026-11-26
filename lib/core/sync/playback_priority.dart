@@ -51,30 +51,71 @@ class PlaybackPriorityEngine {
     }
 
     if (basePlaylist != null && basePlaylist.items.isNotEmpty) {
-      if (basePlaylist.syncEnabled) {
-        final syncItems = basePlaylist.items
-            .map((it) => SyncItem(id: it.id, durationMs: it.durationMs > 0 ? it.durationMs : 10000))
-            .toList();
-        final st = DeterministicSyncEngine.computePlaybackState(
-          nowUtcMs: utc.millisecondsSinceEpoch,
-          epochAnchorMs: basePlaylist.epochAnchorMs,
-          items: syncItems,
-        );
+      final activeItems = basePlaylist.items
+          .where((it) => isPlaylistItemActive(utc, it))
+          .toList();
+      if (activeItems.isNotEmpty) {
+        if (basePlaylist.syncEnabled) {
+          final syncItems = activeItems
+              .map((it) => SyncItem(id: it.id, durationMs: it.durationMs > 0 ? it.durationMs : 10000))
+              .toList();
+          final st = DeterministicSyncEngine.computePlaybackState(
+            nowUtcMs: utc.millisecondsSinceEpoch,
+            epochAnchorMs: basePlaylist.epochAnchorMs,
+            items: syncItems,
+          );
+          return PlaybackDecision(
+            priority: priorityBase,
+            source: 'playlist',
+            playlistItem: activeItems[st.itemIndex],
+            seekOffsetMs: st.seekOffsetMs,
+          );
+        }
         return PlaybackDecision(
           priority: priorityBase,
           source: 'playlist',
-          playlistItem: basePlaylist.items[st.itemIndex],
-          seekOffsetMs: st.seekOffsetMs,
+          playlistItem: activeItems.first,
         );
       }
-      return PlaybackDecision(
-        priority: priorityBase,
-        source: 'playlist',
-        playlistItem: basePlaylist.items.first,
-      );
     }
 
     return const PlaybackDecision(priority: priorityFallback, source: 'fallback');
+  }
+
+  static bool isPlaylistItemActive(DateTime utc, PlaylistItemSpec item) {
+    final rule = item.scheduleRule;
+    if (rule == null) return true;
+    final ymd =
+        '${utc.year.toString().padLeft(4, '0')}-${utc.month.toString().padLeft(2, '0')}-${utc.day.toString().padLeft(2, '0')}';
+    if (rule.startDate.isNotEmpty && ymd.compareTo(rule.startDate) < 0) {
+      return false;
+    }
+    if (rule.endDate.isNotEmpty && ymd.compareTo(rule.endDate) > 0) {
+      return false;
+    }
+    if (rule.daysOfWeek.isNotEmpty) {
+      // Go time.Weekday uses 0=Sunday..6=Saturday; Dart uses 1=Monday..7=Sunday
+      final goWeekday = utc.weekday == DateTime.sunday ? 0 : utc.weekday;
+      if (!rule.daysOfWeek.contains(goWeekday)) {
+        return false;
+      }
+    }
+    if (rule.startHhmm.isNotEmpty && rule.endHhmm.isNotEmpty) {
+      final hhmm =
+          '${utc.hour.toString().padLeft(2, '0')}:${utc.minute.toString().padLeft(2, '0')}';
+      if (rule.startHhmm.compareTo(rule.endHhmm) <= 0) {
+        if (hhmm.compareTo(rule.startHhmm) < 0 ||
+            hhmm.compareTo(rule.endHhmm) >= 0) {
+          return false;
+        }
+      } else {
+        if (hhmm.compareTo(rule.startHhmm) < 0 &&
+            hhmm.compareTo(rule.endHhmm) >= 0) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   static bool _isOverrideActive(DateTime utc, ZoneOverrideSpec ov) {
