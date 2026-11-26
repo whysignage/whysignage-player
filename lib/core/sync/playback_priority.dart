@@ -53,7 +53,8 @@ class PlaybackPriorityEngine {
     if (basePlaylist != null && basePlaylist.items.isNotEmpty) {
       final activeItems = basePlaylist.items
           .where((it) => isPlaylistItemActive(utc, it))
-          .toList();
+          .toList()
+        ..sort((a, b) => a.order.compareTo(b.order));
       if (activeItems.isNotEmpty) {
         if (basePlaylist.syncEnabled) {
           final syncItems = activeItems

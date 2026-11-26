@@ -133,6 +133,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _loadedBuildingId;
   DeviceWsClient? _wsClient;
   Timer? _pollTimer;
+  Timer? _manifestSyncTimer;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
   String _lastNtpServer = '';
@@ -169,6 +170,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _manifestSyncTimer?.cancel();
     _analyticsTimer?.cancel();
     _telemetryTimer?.cancel();
     _previewTimer?.cancel();
@@ -288,6 +290,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_syncManifestAndAssets());
       unawaited(_sendTelemetry());
       _startDeviceWs(id);
+      _manifestSyncTimer =
+          Timer.periodic(const Duration(seconds: 60), (_) => unawaited(_syncManifestAndAssets()));
       _analyticsTimer =
           Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
       _telemetryTimer =
@@ -304,6 +308,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final conn = ServerConnector(identity: id);
     try {
       final supTel = await _supervisor.fetchTelemetry();
+      if (supTel != null) {
+        _clock.applyExternalOffset(supTel.ntpOffsetMs);
+      } else {
+        final lastNtp = _clock.lastMeasuredAt;
+        if (lastNtp == null ||
+            DateTime.now().toUtc().difference(lastNtp) > const Duration(minutes: 5)) {
+          unawaited(_clock.sync().catchError((_) => 0));
+        }
+      }
       final uptimeSec = DateTime.now().toUtc().difference(_startedAt).inSeconds;
       final sw = Stopwatch()..start();
       await conn.uploadTelemetry({
@@ -450,6 +463,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       if (updated.pairingState == PairingState.approved) {
         _pollTimer?.cancel();
         _startDeviceWs(updated);
+        _manifestSyncTimer ??= Timer.periodic(
+          const Duration(seconds: 60),
+          (_) => unawaited(_syncManifestAndAssets()),
+        );
         _analyticsTimer ??=
             Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
         _telemetryTimer ??=
@@ -470,6 +487,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final client = DeviceWsClient(
       identity: id,
       onMessage: _handleWsMessage,
+      onConnected: () => unawaited(_syncManifestAndAssets()),
     );
     _wsClient = client;
     unawaited(client.connect());
@@ -538,6 +556,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
           unawaited(_wsClient!.dispose());
           _wsClient = null;
         }
+        _manifestSyncTimer?.cancel();
+        _manifestSyncTimer = null;
         _analyticsTimer?.cancel();
         _analyticsTimer = null;
         _telemetryTimer?.cancel();
@@ -602,8 +622,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
         defaultLocale: verified.locale,
         inactivityTimeoutSec: maxZoneTimeout > 0 ? maxZoneTimeout : 60,
       );
-    } catch (_) {
+    } catch (e) {
       // Offline-First: retain last verified manifest
+      debugPrint('Manifest sync failed: $e');
     } finally {
       await conn.close();
     }

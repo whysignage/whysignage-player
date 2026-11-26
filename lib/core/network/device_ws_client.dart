@@ -15,6 +15,7 @@ typedef DeviceWsMessageHandler = void Function(
 class DeviceWsClient {
   final DeviceIdentity identity;
   final DeviceWsMessageHandler onMessage;
+  final void Function()? onConnected;
 
   WebSocket? _ws;
   Timer? _heartbeatTimer;
@@ -25,6 +26,7 @@ class DeviceWsClient {
   DeviceWsClient({
     required this.identity,
     required this.onMessage,
+    this.onConnected,
   });
 
   bool get isConnected => _ws != null && _ws!.readyState == WebSocket.open;
@@ -86,6 +88,7 @@ class DeviceWsClient {
         onError: (_) => _scheduleReconnect(),
         cancelOnError: true,
       );
+      onConnected?.call();
     } catch (_) {
       _scheduleReconnect();
     }

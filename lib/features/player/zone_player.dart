@@ -63,6 +63,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   VideoController? _videoController;
   final PdfViewerController _pdfController = PdfViewerController();
   Timer? _tickTimer;
+  Timer? _boundaryTimer;
   Timer? _pdfPageTimer;
   StreamSubscription<bool>? _videoCompletedSub;
   int _localLoopIndex = 0;
@@ -130,6 +131,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
     if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
         oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
       _loadedKey = null;
       _localLoopIndex = 0;
       _localItemStartedAt = null;
@@ -142,6 +145,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     _flushActivePop();
     _videoCompletedSub?.cancel();
     _tickTimer?.cancel();
+    _boundaryTimer?.cancel();
     _pdfPageTimer?.cancel();
     _standbyPlayer?.dispose();
     _videoPlayer?.dispose();
@@ -187,6 +191,30 @@ class _ZonePlayerState extends State<ZonePlayer> {
     );
   }
 
+  void _scheduleExactSyncBoundary(
+    DateTime now,
+    PlaylistSpec pl,
+    List<PlaylistItemSpec> activeItems,
+  ) {
+    _boundaryTimer?.cancel();
+    _boundaryTimer = null;
+    if (!pl.syncEnabled || activeItems.length <= 1) return;
+
+    final syncItems = activeItems
+        .map((it) => SyncItem(id: it.id, durationMs: it.durationMs > 0 ? it.durationMs : 10000))
+        .toList();
+    final syncState = DeterministicSyncEngine.computePlaybackState(
+      nowUtcMs: now.millisecondsSinceEpoch,
+      epochAnchorMs: pl.epochAnchorMs,
+      items: syncItems,
+    );
+    final delayMs = syncState.remainingMs.clamp(16, 60000) + 5;
+    _boundaryTimer = Timer(Duration(milliseconds: delayMs), () {
+      _boundaryTimer = null;
+      if (mounted) unawaited(_syncSchedule());
+    });
+  }
+
   Future<void> _syncSchedule() async {
     final now = DateTime.fromMillisecondsSinceEpoch(widget.clock.nowUtcMs(), isUtc: true);
     final decision = PlaybackPriorityEngine.resolveZonePlayback(
@@ -196,7 +224,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
       basePlaylist: widget.playlist,
     );
 
-    if (decision.priority == PlaybackPriorityEngine.priorityFallback) return;
+    if (decision.priority == PlaybackPriorityEngine.priorityFallback) {
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
+      return;
+    }
 
     String itemKey;
     String? mediaId;
@@ -207,6 +239,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
     var seekMs = decision.seekOffsetMs;
 
     if (decision.override != null) {
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
       final ov = decision.override!;
       itemKey = 'ov:${ov.id}';
       mediaId = ov.mediaId;
@@ -218,12 +252,18 @@ class _ZonePlayerState extends State<ZonePlayer> {
           .where((it) => PlaybackPriorityEngine.isPlaylistItemActive(now, it))
           .toList()
         ..sort((a, b) => a.order.compareTo(b.order));
-      if (activeItems.isEmpty) return;
+      if (activeItems.isEmpty) {
+        _boundaryTimer?.cancel();
+        _boundaryTimer = null;
+        return;
+      }
 
       PlaylistItemSpec item;
       if (pl.syncEnabled) {
         item = decision.playlistItem ?? activeItems.first;
       } else {
+        _boundaryTimer?.cancel();
+        _boundaryTimer = null;
         _localLoopIndex = _localLoopIndex % activeItems.length;
         _localItemStartedAt ??= now;
         item = activeItems[_localLoopIndex];
@@ -253,6 +293,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
       url = item.url;
       transition = item.transition;
       interactive = item.interactiveOverride ?? widget.zone.interactive;
+
+      if (pl.syncEnabled &&
+          (_loadedKey != itemKey || _boundaryTimer == null || !_boundaryTimer!.isActive)) {
+        _scheduleExactSyncBoundary(now, pl, activeItems);
+      }
     }
     if (type == 'web' && (url == null || url.isEmpty) && mediaId != null) {
       final asset = widget.assetsById[mediaId];
@@ -267,6 +312,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     if (_loadedKey == itemKey) {
+      if (_activeTransition != transition && mounted) {
+        setState(() => _activeTransition = transition);
+      }
       // Ongoing deterministic video drift speed correction & K+1 pre-buffering
       final pl = widget.playlist;
       if (pl != null &&
@@ -408,32 +456,46 @@ class _ZonePlayerState extends State<ZonePlayer> {
         Widget imgContent;
         if (_verifiedFile != null) {
           if (_verifiedFile!.path.toLowerCase().endsWith('.svg')) {
-            imgContent = SvgPicture.file(_verifiedFile!, fit: BoxFit.contain);
+            imgContent = ColoredBox(
+              color: Colors.black,
+              child: SvgPicture.file(_verifiedFile!, fit: BoxFit.contain),
+            );
           } else {
             imgContent = Image.file(_verifiedFile!, fit: BoxFit.cover);
           }
         } else {
           imgContent = _ZonePlaceholder(title: widget.zone.name, subtitle: 'In attesa di cache media');
         }
+        final sizedContent = SizedBox.expand(child: imgContent);
+        final currentKey = ValueKey(_loadedKey ?? 'empty');
+        final switchDuration = _activeTransition == 'none'
+            ? Duration.zero
+            : _activeTransition == 'slide'
+                ? const Duration(milliseconds: 450)
+                : const Duration(milliseconds: 350);
         content = AnimatedSwitcher(
-          duration: _activeTransition == 'none'
-              ? Duration.zero
-              : const Duration(milliseconds: 350),
+          duration: switchDuration,
+          reverseDuration: switchDuration,
           transitionBuilder: (child, animation) {
+            if (_activeTransition == 'none') {
+              return child;
+            }
             if (_activeTransition == 'slide') {
+              final isIncoming = child.key == currentKey;
+              final curved = CurvedAnimation(parent: animation, curve: Curves.easeInOutCubic);
+              final tween = isIncoming
+                  ? Tween<Offset>(begin: const Offset(1.0, 0), end: Offset.zero)
+                  : Tween<Offset>(begin: const Offset(-1.0, 0), end: Offset.zero);
               return SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0.15, 0),
-                  end: Offset.zero,
-                ).animate(animation),
+                position: tween.animate(curved),
                 child: child,
               );
             }
             return FadeTransition(opacity: animation, child: child);
           },
           child: KeyedSubtree(
-            key: ValueKey(_loadedKey ?? 'empty'),
-            child: imgContent,
+            key: currentKey,
+            child: sizedContent,
           ),
         );
         break;
