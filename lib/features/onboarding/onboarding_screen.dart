@@ -36,6 +36,7 @@ class OnboardingScreen extends StatefulWidget {
   final VoidCallback? onCancelPairing;
   final VoidCallback onOpenLinuxPoc;
   final String localeCode;
+  final String profileName;
 
   const OnboardingScreen({
     super.key,
@@ -48,6 +49,7 @@ class OnboardingScreen extends StatefulWidget {
     this.onCancelPairing,
     required this.onOpenLinuxPoc,
     this.localeCode = 'it',
+    this.profileName = '',
   });
 
   static OnboardingQrPayload? parseOnboardingUri(String raw) {
@@ -233,19 +235,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           child: const Icon(Icons.tv, color: Color(0xFF818CF8)),
                         ),
                         const SizedBox(width: 12),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'WhySignage Player',
-                                style: TextStyle(
+                                widget.profileName.trim().isEmpty
+                                    ? 'WhySignage Player'
+                                    : 'WhySignage Player • ${widget.profileName.trim()}',
+                                style: const TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,
                                 ),
                               ),
-                              Text(
+                              const Text(
                                 'Zero-Config Store-First Digital Signage',
                                 style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                               ),

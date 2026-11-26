@@ -21,9 +21,16 @@ class PairingStartResult {
 class PairingService {
   static const String _identityStorageKey = 'whysignage_device_identity_v1';
 
+  final String profileName;
+
+  PairingService({this.profileName = ''});
+
+  String get storageKey =>
+      profileName.trim().isEmpty ? _identityStorageKey : '${_identityStorageKey}_${profileName.trim()}';
+
   Future<DeviceIdentity> loadOrCreateIdentity() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_identityStorageKey);
+    final raw = prefs.getString(storageKey);
     if (raw != null && raw.isNotEmpty) {
       return DeviceIdentity.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     }
@@ -34,7 +41,7 @@ class PairingService {
 
   Future<void> saveIdentity(DeviceIdentity identity) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_identityStorageKey, jsonEncode(identity.toJson()));
+    await prefs.setString(storageKey, jsonEncode(identity.toJson()));
   }
 
   Future<PairingStartResult> requestPairing({
@@ -68,7 +75,9 @@ class PairingService {
           'device_pub_ed25519': updated.ed25519PublicB64,
           'device_pub_x25519': updated.x25519PublicB64,
           'code_commitment': commitment,
-          'hostname': Platform.localHostname,
+          'hostname': profileName.trim().isEmpty
+              ? Platform.localHostname
+              : '${Platform.localHostname} (${profileName.trim()})',
           'os_type': Platform.operatingSystem,
           'resolution': resolution,
           'app_version': '0.1.0',

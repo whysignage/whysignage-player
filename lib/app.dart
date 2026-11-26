@@ -87,6 +87,7 @@ class WhySignageApp extends StatefulWidget {
   final int videowallCol;
   final int rotationDegrees;
   final Map<String, String> gpioPaths;
+  final String profileName;
 
   const WhySignageApp({
     super.key,
@@ -97,6 +98,7 @@ class WhySignageApp extends StatefulWidget {
     this.videowallCol = 0,
     this.rotationDegrees = 0,
     this.gpioPaths = const {},
+    this.profileName = '',
   });
 
   @override
@@ -104,7 +106,7 @@ class WhySignageApp extends StatefulWidget {
 }
 
 class _WhySignageAppState extends State<WhySignageApp> {
-  final PairingService _pairingService = PairingService();
+  late final PairingService _pairingService;
   final NtpClock _clock = NtpClock();
   final SupervisorBridge _supervisor = SupervisorBridge();
   final GlobalKey _screenshotKey = GlobalKey();
@@ -147,6 +149,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   @override
   void initState() {
     super.initState();
+    _pairingService = PairingService(profileName: widget.profileName);
     _showPoc = widget.startInPoc;
     _hidListener = LocalTriggerListener(
       onScan: (code) => unawaited(_handleHidScan(code)),
@@ -232,10 +235,14 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Future<void> _bootstrap() async {
     final id = await _pairingService.loadOrCreateIdentity();
     final appSupport = await getApplicationSupportDirectory();
-    final cache = OfflineCache(appSupport);
+    final trimmedProfile = widget.profileName.trim();
+    final storageDir = trimmedProfile.isEmpty
+        ? appSupport
+        : (Directory('${appSupport.path}/profiles/$trimmedProfile')..createSync(recursive: true));
+    final cache = OfflineCache(storageDir);
     await cache.init();
 
-    final recorder = PopRecorder(appSupport);
+    final recorder = PopRecorder(storageDir);
     await recorder.load();
 
     final supSync = await _supervisor.fetchSyncStatus();
@@ -717,8 +724,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   @override
   Widget build(BuildContext context) {
+    final trimmedProfile = widget.profileName.trim();
     return MaterialApp(
-      title: 'WhySignage Player',
+      title: trimmedProfile.isEmpty
+          ? 'WhySignage Player'
+          : 'WhySignage Player ($trimmedProfile)',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
       home: _buildHome(),
@@ -840,6 +850,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       confirmationCode: _confirmationCode,
       errorMessage: _errorMsg,
       busy: _busy,
+      profileName: widget.profileName,
       onPairSubmit: _handlePairSubmit,
       onPollNow: _pollNow,
       onCancelPairing: _handleCancelPairing,

@@ -1,12 +1,28 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app.dart';
 
 const bool _pocLinux = bool.fromEnvironment('POC_LINUX', defaultValue: false);
+const String _defineProfile = String.fromEnvironment('WHYSIGNAGE_PROFILE', defaultValue: '');
 
-void main() {
+String _resolveProfile(List<String> args) {
+  for (final arg in args) {
+    if (arg.startsWith('--profile=')) {
+      final value = arg.substring('--profile='.length).trim();
+      if (value.isNotEmpty) return value;
+    }
+  }
+  final env = (Platform.environment['WHYSIGNAGE_PROFILE'] ?? '').trim();
+  if (env.isNotEmpty) return env;
+  return _defineProfile.trim();
+}
+
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
-  runApp(const WhySignageApp(startInPoc: _pocLinux));
+  final profile = _resolveProfile(args);
+  runApp(WhySignageApp(startInPoc: _pocLinux, profileName: profile));
 }

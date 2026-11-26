@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:whysignage_player/core/models/device_identity.dart';
 import 'package:whysignage_player/core/models/manifest.dart';
+import 'package:whysignage_player/core/network/pairing_service.dart';
 import 'package:whysignage_player/core/sync/ntp_clock.dart';
 import 'package:whysignage_player/features/onboarding/onboarding_screen.dart';
 import 'package:whysignage_player/features/player/multizone_stage.dart';
@@ -167,5 +169,17 @@ void main() {
       ),
     );
     expect(find.text('STANDBY • Schermo OFF'), findsOneWidget);
+  });
+
+  test('PairingService isolates storageKey and Ed25519 identity per profileName', () async {
+    SharedPreferences.setMockInitialValues({});
+    final defaultSvc = PairingService();
+    final secondSvc = PairingService(profileName: 'display-2');
+    expect(defaultSvc.storageKey, isNot(equals(secondSvc.storageKey)));
+    expect(secondSvc.storageKey, endsWith('_display-2'));
+
+    final id1 = await defaultSvc.loadOrCreateIdentity();
+    final id2 = await secondSvc.loadOrCreateIdentity();
+    expect(id1.ed25519PublicB64, isNot(equals(id2.ed25519PublicB64)));
   });
 }
