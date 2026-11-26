@@ -1,5 +1,10 @@
 # Changelog — WhySignage Player
 
+## v1.6.0 (2026-11-26)
+- **OTA Client End-to-End (`ServerConnector`, `SupervisorBridge`, `app.dart`):** Fetch manifest firmato `/api/v1/device/ota/latest` con query OS/arch e firma path pulita, download binario SHA-256 e applicazione atomica A/B su `POST /local/v1/ota/apply` su comando WS `check_ota` / `ota_update`.
+- **Reconfigurazione Dinamica Kiosk (`InteractiveController.reconfigure`):** Aggiornamento automatico a runtime di `defaultLocale` e `inactivityTimeoutSec` dalle zone del manifest scaricato.
+- **Hardware Trigger Watcher Integrato (`app.dart`):** Collegamento di `HardwareTriggerWatcher` (GPIO sysfs) su `WhySignageApp(gpioPaths: ...)` verso `/api/v1/triggers/hid` + sync manifest immediato.
+
 ## v1.5.0 (2026-11-26)
 - **Politiche Bandwidth & Power Schedule Automatici (`Manifest`, `SupervisorBridge`, `app.dart`):** Ricezione `bandwidth_policy` e `power_schedule` dal manifest firmato con sincronizzazione automatica verso il Supervisor (`PUT /api/cache/policy`, `PUT /api/power/schedule`) e supporto comandi WS `display_on` / `display_off` (`POST /api/power/state`).
 - **Auto-Quarantena, Alert Tamper & Auto-Guarigione (`ZonePlayer`, `app.dart`):** Su `TamperDetectedException`, invio alert critico via WS + HTTP (`/api/v1/device/tamper-alert`), ri-download pulito in background e skip immediato al contenuto valido successivo in playlist.

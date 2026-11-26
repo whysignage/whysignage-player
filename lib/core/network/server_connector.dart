@@ -50,6 +50,7 @@ class ServerConnector {
   Future<ConnectorResponse> send({
     required String method,
     required String path,
+    Map<String, String>? queryParameters,
     Map<String, String> headers = const {},
     List<int> body = const [],
     bool signAsDevice = false,
@@ -71,7 +72,13 @@ class ServerConnector {
 
     if (usesDirectHttp) {
       final base = Uri.parse(identity.serverUrl!);
-      final uri = base.replace(path: path);
+      final uri = base.replace(
+        path: path,
+        queryParameters:
+            (queryParameters != null && queryParameters.isNotEmpty)
+                ? queryParameters
+                : null,
+      );
       late http.Response resp;
       switch (method.toUpperCase()) {
         case 'GET':
@@ -93,9 +100,14 @@ class ServerConnector {
     if (_tunnel == null) {
       throw StateError('Neither serverUrl nor relayUrl is configured');
     }
+    var tunnelPath = path;
+    if (queryParameters != null && queryParameters.isNotEmpty) {
+      final qs = Uri(queryParameters: queryParameters).query;
+      tunnelPath = '$path?$qs';
+    }
     final tResp = await _tunnel!.request(
       method: method,
-      path: path,
+      path: tunnelPath,
       headers: reqHeaders,
       body: body,
     );
@@ -268,17 +280,39 @@ class ServerConnector {
     );
   }
 
-  Future<Map<String, dynamic>?> fetchLatestOta({
-    required String osType,
-    required String arch,
+  Future<Map<String, dynamic>?> fetchLatestOtaEnvelope({
+    String? osType,
+    String? arch,
   }) async {
+    final qp = <String, String>{};
+    if (osType != null && osType.isNotEmpty) qp['os'] = osType;
+    if (arch != null && arch.isNotEmpty) qp['arch'] = arch;
     final resp = await send(
       method: 'GET',
-      path: '/api/v1/device/ota/latest?os=$osType&arch=$arch',
+      path: '/api/v1/device/ota/latest',
+      queryParameters: qp.isEmpty ? null : qp,
       signAsDevice: true,
     );
     if (resp.statusCode != 200) return null;
     return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>?> fetchLatestOta({
+    required String osType,
+    required String arch,
+  }) =>
+      fetchLatestOtaEnvelope(osType: osType, arch: arch);
+
+  Future<Uint8List> downloadBlobBytes(String downloadPath) async {
+    final resp = await send(
+      method: 'GET',
+      path: downloadPath,
+      signAsDevice: true,
+    );
+    if (resp.statusCode != 200) {
+      throw StateError('Blob download failed (${resp.statusCode})');
+    }
+    return resp.bodyBytes;
   }
 
   Future<void> close() async {

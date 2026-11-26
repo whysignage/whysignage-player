@@ -167,4 +167,42 @@ class SupervisorBridge {
       return false;
     }
   }
+
+  Future<Map<String, dynamic>?> fetchOtaStatus() async {
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .get(baseUri.replace(path: '/local/v1/ota/status'))
+          .timeout(const Duration(seconds: 2));
+      if (resp.statusCode != 200) return null;
+      return jsonDecode(resp.body) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> applyOtaUpdate({
+    required Map<String, dynamic> envelope,
+    required String pinnedServerPubB64,
+    required List<int> binaryBytes,
+  }) async {
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/ota/apply'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'envelope': envelope,
+              'pinned_server_pub_b64': pinnedServerPubB64,
+              'binary_b64': base64Encode(binaryBytes),
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (resp.statusCode != 200) return null;
+      return jsonDecode(resp.body) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
 }

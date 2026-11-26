@@ -8,8 +8,8 @@ typedef SessionResetCallback = Future<void> Function();
 
 /// Manages interactive whysignage:// deeplink actions, locale switching, and inactivity auto-reset.
 class InteractiveController extends ChangeNotifier {
-  final String defaultLocale;
-  final int inactivityTimeoutSec;
+  String defaultLocale;
+  int inactivityTimeoutSec;
   final PopRecorder? recorder;
   final String deviceId;
   final SessionResetCallback? onSessionReset;
@@ -36,6 +36,26 @@ class InteractiveController extends ChangeNotifier {
   String? get activeTemplateOverrideId => _activeTemplateOverrideId;
   String? get activeWayfinderBuildingId => _activeWayfinderBuildingId;
   int get sessionResetVersion => _sessionResetVersion;
+
+  void reconfigure({String? defaultLocale, int? inactivityTimeoutSec}) {
+    var changed = false;
+    if (defaultLocale != null &&
+        defaultLocale.isNotEmpty &&
+        defaultLocale != this.defaultLocale) {
+      this.defaultLocale = defaultLocale;
+      if (_sessionStartedAt == null) {
+        _activeLocale = this.defaultLocale;
+      }
+      changed = true;
+    }
+    if (inactivityTimeoutSec != null &&
+        inactivityTimeoutSec >= 0 &&
+        inactivityTimeoutSec != this.inactivityTimeoutSec) {
+      this.inactivityTimeoutSec = inactivityTimeoutSec;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
 
   void closeWayfinder() {
     _activeWayfinderBuildingId = null;

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +17,7 @@ import 'core/network/pairing_service.dart';
 import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
+import 'core/triggers/hardware_trigger_watcher.dart';
 import 'core/triggers/local_trigger_listener.dart';
 import 'core/videowall/bezel_viewport.dart';
 import 'core/wayfinder/wayfinder_models.dart';
@@ -84,6 +86,7 @@ class WhySignageApp extends StatefulWidget {
   final int videowallRow;
   final int videowallCol;
   final int rotationDegrees;
+  final Map<String, String> gpioPaths;
 
   const WhySignageApp({
     super.key,
@@ -93,6 +96,7 @@ class WhySignageApp extends StatefulWidget {
     this.videowallRow = 0,
     this.videowallCol = 0,
     this.rotationDegrees = 0,
+    this.gpioPaths = const {},
   });
 
   @override
@@ -121,6 +125,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   PopRecorder? _popRecorder;
   InteractiveController? _interactiveCtrl;
   LocalTriggerListener? _hidListener;
+  HardwareTriggerWatcher? _hwWatcher;
   StreamSubscription<AnonymousEdgeEvent>? _edgeSub;
   WayfinderBuilding? _activeWayfinderBuilding;
   String? _loadedBuildingId;
@@ -145,6 +150,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _hidListener = LocalTriggerListener(
       onScan: (code) => unawaited(_handleHidScan(code)),
     );
+    if (widget.gpioPaths.isNotEmpty) {
+      _hwWatcher = HardwareTriggerWatcher(
+        gpioPaths: widget.gpioPaths,
+        onTrigger: (ev) => unawaited(_handleHardwareTrigger(ev)),
+      )..start();
+    }
     _edgeSub = _edgeRegistry.events.listen((ev) {
       _edgeAiQueue.add(ev.toJson());
     });
@@ -158,6 +169,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _telemetryTimer?.cancel();
     _previewTimer?.cancel();
     _stopLiveStream();
+    if (_hwWatcher != null) {
+      unawaited(_hwWatcher!.dispose());
+    }
     if (_wsClient != null) {
       unawaited(_wsClient!.dispose());
     }
@@ -177,6 +191,20 @@ class _WhySignageAppState extends State<WhySignageApp> {
       await _syncManifestAndAssets();
     } catch (_) {
       // Ignore transient network errors for local HID triggers
+    } finally {
+      await conn.close();
+    }
+  }
+
+  Future<void> _handleHardwareTrigger(HardwareTriggerEvent ev) async {
+    final id = _identity;
+    if (id == null || id.pairingState != PairingState.approved) return;
+    final conn = ServerConnector(identity: id);
+    try {
+      await conn.reportHidTrigger('${ev.channel}:${ev.value}', kind: ev.source);
+      await _syncManifestAndAssets();
+    } catch (_) {
+      // Ignore transient network errors for local GPIO/serial triggers
     } finally {
       await conn.close();
     }
@@ -279,7 +307,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec':
             supTel != null ? supTel.uptimeSec : (uptimeSec < 0 ? 0 : uptimeSec),
-        'app_version': '1.5.0',
+        'app_version': '1.6.0',
         'template_id': _manifest?.template.id ?? '',
       });
       _lastNetLatencyMs = sw.elapsedMilliseconds;
@@ -469,6 +497,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
             cmd == 'display_on',
             input: payload['input'] as String?,
           ));
+        } else if (cmd == 'check_ota' || cmd == 'ota_update') {
+          unawaited(_checkAndApplyOta());
         } else if (cmd == 'reset_session') {
           final ctrl = _interactiveCtrl;
           if (ctrl != null) unawaited(ctrl.resetSession());
@@ -545,8 +575,49 @@ class _WhySignageAppState extends State<WhySignageApp> {
       if (verified.powerSchedule != null) {
         unawaited(_supervisor.updatePowerSchedule(verified.powerSchedule!));
       }
+      var maxZoneTimeout = 0;
+      for (final z in verified.template.zones) {
+        if (z.inactivityTimeoutSec > maxZoneTimeout) {
+          maxZoneTimeout = z.inactivityTimeoutSec;
+        }
+      }
+      _interactiveCtrl?.reconfigure(
+        defaultLocale: verified.locale,
+        inactivityTimeoutSec: maxZoneTimeout > 0 ? maxZoneTimeout : 60,
+      );
     } catch (_) {
       // Offline-First: retain last verified manifest
+    } finally {
+      await conn.close();
+    }
+  }
+
+  Future<void> _checkAndApplyOta() async {
+    final id = _identity;
+    if (id == null ||
+        id.pairingState != PairingState.approved ||
+        id.pinnedServerPubEd25519B64 == null) {
+      return;
+    }
+    final conn = ServerConnector(identity: id);
+    try {
+      final env = await conn.fetchLatestOtaEnvelope(
+        osType: Platform.operatingSystem,
+        arch: 'amd64',
+      );
+      if (env == null) return;
+      final manRaw = base64Decode(env['manifest_bytes_b64'] as String? ?? '');
+      final man = jsonDecode(utf8.decode(manRaw)) as Map<String, dynamic>;
+      final dlPath = man['download_path'] as String? ?? '';
+      if (dlPath.isEmpty) return;
+      final binBytes = await conn.downloadBlobBytes(dlPath);
+      await _supervisor.applyOtaUpdate(
+        envelope: env,
+        pinnedServerPubB64: id.pinnedServerPubEd25519B64!,
+        binaryBytes: binBytes,
+      );
+    } catch (_) {
+      // Non-fatal OTA check failure
     } finally {
       await conn.close();
     }
