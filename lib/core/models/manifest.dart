@@ -90,6 +90,32 @@ class ZoneOverrideSpec {
       };
 }
 
+class DeviceConfigSpec {
+  final int rotationDegrees;
+  final int masterVolume;
+  final int bandwidthKbps;
+
+  const DeviceConfigSpec({
+    this.rotationDegrees = 0,
+    this.masterVolume = 100,
+    this.bandwidthKbps = 0,
+  });
+
+  factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
+    return DeviceConfigSpec(
+      rotationDegrees: (json['rotation_degrees'] as num?)?.toInt() ?? 0,
+      masterVolume: (json['master_volume'] as num?)?.toInt() ?? 100,
+      bandwidthKbps: (json['bandwidth_kbps'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'rotation_degrees': rotationDegrees,
+        'master_volume': masterVolume,
+        'bandwidth_kbps': bandwidthKbps,
+      };
+}
+
 class Manifest {
   final int version;
   final String manifestId;
@@ -101,6 +127,7 @@ class Manifest {
   final List<PlaylistSpec> playlists;
   final List<AssetSpec> assets;
   final List<ZoneOverrideSpec> zoneOverrides;
+  final DeviceConfigSpec? deviceConfig;
   final FallbackSpec? fallback;
   final List<String> allowedActions;
 
@@ -115,6 +142,7 @@ class Manifest {
     required this.playlists,
     required this.assets,
     this.zoneOverrides = const [],
+    this.deviceConfig,
     this.fallback,
     this.allowedActions = const [],
   });
@@ -139,6 +167,11 @@ class Manifest {
       zoneOverrides: ((json['zone_overrides'] as List<dynamic>?) ?? const [])
           .map((e) => ZoneOverrideSpec.fromJson(e as Map<String, dynamic>))
           .toList(),
+      deviceConfig: json['device_config'] != null
+          ? DeviceConfigSpec.fromJson(
+              json['device_config'] as Map<String, dynamic>,
+            )
+          : null,
       fallback: json['fallback'] != null
           ? FallbackSpec.fromJson(json['fallback'] as Map<String, dynamic>)
           : null,
@@ -160,6 +193,7 @@ class Manifest {
         'assets': assets.map((a) => a.toJson()).toList(),
         if (zoneOverrides.isNotEmpty)
           'zone_overrides': zoneOverrides.map((z) => z.toJson()).toList(),
+        if (deviceConfig != null) 'device_config': deviceConfig!.toJson(),
         if (fallback != null) 'fallback': fallback!.toJson(),
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
       };

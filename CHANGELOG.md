@@ -1,5 +1,10 @@
 # Changelog — WhySignage Player
 
+## v1.2.0 (2026-11-26)
+- Invio periodico telemetria hardware autenticata Ed25519 su `POST /api/v1/device/telemetry` (`uptime_sec`, `ntp_offset_ms`, `app_version`, `template_id`).
+- Parsing e applicazione dinamica della configurazione remota dal manifest firmato (`DeviceConfigSpec`: `rotationDegrees`, `masterVolume`, `bandwidthKbps`).
+- Firma release Android configurabile via `KEYSTORE_PATH`/`KEYSTORE_PASSWORD`/`KEY_ALIAS`/`KEY_PASSWORD` e script di packaging nativo `.deb` ([build-deb.sh](packaging/deb/build-deb.sh)) e `.dmg` ([build-dmg.sh](packaging/macos/build-dmg.sh)).
+
 ## v1.1.0 (2026-11-26)
 - Client WebSocket persistente `/api/v1/ws/device` (`DeviceWsClient`) con autenticazione Ed25519, heartbeat e reconnect backoff per push immediato di `manifest_update`, `screenshot_request`, `command` e `device_revoked`.
 - Dual-player video pre-buffering (clip `k+1`) e micro-correzione dinamica velocità playback (`0.995x–1.005x`) su drift > 40 ms in `ZonePlayer`.

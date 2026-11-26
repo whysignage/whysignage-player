@@ -127,6 +127,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   DeviceWsClient? _wsClient;
   Timer? _pollTimer;
   Timer? _analyticsTimer;
+  Timer? _telemetryTimer;
+  final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
   void initState() {
@@ -145,6 +147,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   void dispose() {
     _pollTimer?.cancel();
     _analyticsTimer?.cancel();
+    _telemetryTimer?.cancel();
     if (_wsClient != null) {
       unawaited(_wsClient!.dispose());
     }
@@ -237,11 +240,36 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
     if (id.pairingState == PairingState.approved) {
       unawaited(_syncManifestAndAssets());
+      unawaited(_sendTelemetry());
       _startDeviceWs(id);
       _analyticsTimer =
           Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
+      _telemetryTimer =
+          Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
+    }
+  }
+
+  Future<void> _sendTelemetry() async {
+    final id = _identity;
+    if (id == null || id.pairingState != PairingState.approved) return;
+    final conn = ServerConnector(identity: id);
+    try {
+      final uptimeSec = DateTime.now().toUtc().difference(_startedAt).inSeconds;
+      await conn.uploadTelemetry({
+        'cpu_percent': 0.0,
+        'memory_free_mb': 0,
+        'disk_free_mb': 0,
+        'ntp_offset_ms': _clock.offsetMs,
+        'uptime_sec': uptimeSec < 0 ? 0 : uptimeSec,
+        'app_version': '1.2.0',
+        'template_id': _manifest?.template.id ?? '',
+      });
+    } catch (_) {
+      // Telemetry upload failures never disrupt offline playback
+    } finally {
+      await conn.close();
     }
   }
 
@@ -296,6 +324,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _startDeviceWs(updated);
         _analyticsTimer ??=
             Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
+        _telemetryTimer ??=
+            Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
+        unawaited(_sendTelemetry());
         await _syncManifestAndAssets();
       }
     } catch (_) {
@@ -353,6 +384,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         }
         _analyticsTimer?.cancel();
         _analyticsTimer = null;
+        _telemetryTimer?.cancel();
+        _telemetryTimer = null;
         final current = _identity;
         if (current != null && mounted) {
           final revoked = current.copyWith(pairingState: PairingState.revoked);
@@ -445,9 +478,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
           TileViewport.compute(vw, widget.videowallRow, widget.videowallCol);
       current = VideowallTileView(viewport: viewport, child: current);
     }
-    if (widget.rotationDegrees % 360 != 0) {
+    final effectiveRotation =
+        _manifest?.deviceConfig?.rotationDegrees ?? widget.rotationDegrees;
+    if (effectiveRotation % 360 != 0) {
       current = RotatedBox(
-        quarterTurns: (widget.rotationDegrees ~/ 90) % 4,
+        quarterTurns: (effectiveRotation ~/ 90) % 4,
         child: current,
       );
     }

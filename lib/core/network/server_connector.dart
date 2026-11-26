@@ -183,6 +183,17 @@ class ServerConnector {
     );
   }
 
+  Future<void> uploadTelemetry(Map<String, dynamic> payload) async {
+    if (identity.deviceId == null) return;
+    await send(
+      method: 'POST',
+      path: '/api/v1/device/telemetry',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(payload)),
+      signAsDevice: true,
+    );
+  }
+
   Future<WayfinderBuilding?> fetchWayfinderBuilding(String buildingId) async {
     final resp = await send(
       method: 'GET',
