@@ -153,6 +153,9 @@ class DeviceConfigSpec {
   final int screenshotIntervalSec;
   final String resolution;
   final String ntpServer;
+  final bool fullscreen;
+  final bool alwaysOnTop;
+  final bool kioskMode;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
@@ -161,6 +164,9 @@ class DeviceConfigSpec {
     this.screenshotIntervalSec = 300,
     this.resolution = '',
     this.ntpServer = '',
+    this.fullscreen = false,
+    this.alwaysOnTop = false,
+    this.kioskMode = false,
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
@@ -172,6 +178,9 @@ class DeviceConfigSpec {
           (json['screenshot_interval_sec'] as num?)?.toInt() ?? 300,
       resolution: json['resolution'] as String? ?? '',
       ntpServer: json['ntp_server'] as String? ?? '',
+      fullscreen: json['fullscreen'] as bool? ?? false,
+      alwaysOnTop: json['always_on_top'] as bool? ?? false,
+      kioskMode: json['kiosk_mode'] as bool? ?? false,
     );
   }
 
@@ -182,6 +191,9 @@ class DeviceConfigSpec {
         'screenshot_interval_sec': screenshotIntervalSec,
         if (resolution.isNotEmpty) 'resolution': resolution,
         if (ntpServer.isNotEmpty) 'ntp_server': ntpServer,
+        if (fullscreen) 'fullscreen': fullscreen,
+        if (alwaysOnTop) 'always_on_top': alwaysOnTop,
+        if (kioskMode) 'kiosk_mode': kioskMode,
       };
 }
 

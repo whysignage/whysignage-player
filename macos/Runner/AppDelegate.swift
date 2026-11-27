@@ -10,4 +10,9 @@ class AppDelegate: FlutterAppDelegate {
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }
+
+  override func applicationWillTerminate(_ notification: Notification) {
+    NSApp.presentationOptions = []
+    super.applicationWillTerminate(notification)
+  }
 }

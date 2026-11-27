@@ -10,6 +10,7 @@ import 'core/analytics/pop_recorder.dart';
 import 'core/cache/offline_cache.dart';
 import 'core/crypto/signage_crypto.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
+import 'core/kiosk/kiosk_window_controller.dart';
 import 'core/models/device_identity.dart';
 import 'core/models/manifest.dart';
 import 'core/network/device_ws_client.dart';
@@ -113,6 +114,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final FocusNode _hidFocusNode = FocusNode();
   final EdgePluginRegistry _edgeRegistry = EdgePluginRegistry();
   final List<Map<String, dynamic>> _edgeAiQueue = [];
+  final WindowControlBridge _windowControl = const WindowControlBridge();
+  final KioskEscapeDetector _escapeDetector = KioskEscapeDetector();
 
   DeviceIdentity? _identity;
   String? _confirmationCode;
@@ -146,6 +149,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
   int _liveFrameSeq = 0;
   bool _displayStandby = false;
   int _cacheRevision = 0;
+  WindowModeState _activeWindowMode = WindowModeState.normal;
+  String _lastRemoteWindowSig = WindowModeState.normal.signature;
+  bool _localKioskEscapeActive = false;
+  int _escapeHudCount = 0;
+  String? _windowStatusBanner;
+  Timer? _escapeHudTimer;
+  Timer? _statusBannerTimer;
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -153,6 +163,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     super.initState();
     _pairingService = PairingService(profileName: widget.profileName);
     _showPoc = widget.startInPoc;
+    HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _hidListener = LocalTriggerListener(
       onScan: (code) => unawaited(_handleHidScan(code)),
     );
@@ -170,6 +181,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
+    _escapeHudTimer?.cancel();
+    _statusBannerTimer?.cancel();
+    if (_activeWindowMode.isLocked) {
+      unawaited(_windowControl.exitKioskMode());
+    }
     _pollTimer?.cancel();
     _manifestSyncTimer?.cancel();
     _analyticsTimer?.cancel();
@@ -494,10 +511,87 @@ class _WhySignageAppState extends State<WhySignageApp> {
     unawaited(client.connect());
   }
 
+  bool _handleGlobalKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (!_activeWindowMode.isLocked) return false;
+    if (!isLocalServerUrl(_identity?.serverUrl)) return false;
+
+    final isEsc = event.logicalKey == LogicalKeyboardKey.escape;
+    final res = _escapeDetector.recordKeyPress(isEscapeKey: isEsc);
+    if (res.triggered) {
+      _escapeHudTimer?.cancel();
+      _statusBannerTimer?.cancel();
+      unawaited(_windowControl.exitKioskMode());
+      if (mounted) {
+        setState(() {
+          _localKioskEscapeActive = true;
+          _activeWindowMode = WindowModeState.normal;
+          _escapeHudCount = 0;
+          _windowStatusBanner =
+              'Modalità Kiosk / Fullscreen disattivata localmente (ESC ×10)';
+        });
+      }
+      _statusBannerTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) {
+          setState(() => _windowStatusBanner = null);
+        }
+      });
+      return true;
+    }
+
+    if (isEsc && res.consecutiveCount >= 3) {
+      _escapeHudTimer?.cancel();
+      if (mounted) {
+        setState(() => _escapeHudCount = res.consecutiveCount);
+      }
+      _escapeHudTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) {
+          setState(() => _escapeHudCount = 0);
+        }
+      });
+    } else if (!isEsc && _escapeHudCount != 0 && mounted) {
+      _escapeHudTimer?.cancel();
+      setState(() => _escapeHudCount = 0);
+    }
+    return false;
+  }
+
+  Future<void> _applyRemoteWindowConfig(
+    DeviceConfigSpec? cfg, {
+    bool forceReapply = false,
+  }) async {
+    final desired = WindowModeState(
+      fullscreen: cfg?.fullscreen ?? false,
+      alwaysOnTop: cfg?.alwaysOnTop ?? false,
+      kioskMode: cfg?.kioskMode ?? false,
+    );
+    final sig = desired.signature;
+    if (!desired.isLocked || forceReapply || sig != _lastRemoteWindowSig) {
+      _localKioskEscapeActive = false;
+    }
+    _lastRemoteWindowSig = sig;
+    if (_localKioskEscapeActive) {
+      return;
+    }
+    if (desired != _activeWindowMode || forceReapply) {
+      _activeWindowMode = desired;
+      _escapeDetector.reset();
+      if (_escapeHudCount != 0 && mounted) {
+        setState(() => _escapeHudCount = 0);
+      }
+      await _windowControl.applyWindowMode(
+        desired,
+        allowLocalEscape: isLocalServerUrl(_identity?.serverUrl),
+      );
+    }
+  }
+
   void _handleWsMessage(String type, Map<String, dynamic> payload) {
     switch (type) {
       case 'manifest_update':
-        unawaited(_syncManifestAndAssets());
+        unawaited(_syncManifestAndAssets(
+          forceReapplyWindowMode: payload['reason'] == 'device_config_updated',
+        ));
         break;
       case 'cache_purge':
         final rawHashes = (payload['sha256_hashes'] as List<dynamic>?) ?? const [];
@@ -580,6 +674,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _previewTimer?.cancel();
         _previewTimer = null;
         _stopLiveStream();
+        _localKioskEscapeActive = false;
+        _activeWindowMode = WindowModeState.normal;
+        _lastRemoteWindowSig = WindowModeState.normal.signature;
+        _escapeDetector.reset();
+        unawaited(_windowControl.exitKioskMode());
         final current = _identity;
         if (current != null && mounted) {
           final revoked = current.copyWith(pairingState: PairingState.revoked);
@@ -588,13 +687,17 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _identity = revoked;
             _manifest = null;
             _envelope = null;
+            _escapeHudCount = 0;
+            _windowStatusBanner = null;
           });
         }
         break;
     }
   }
 
-  Future<void> _syncManifestAndAssets() async {
+  Future<void> _syncManifestAndAssets({
+    bool forceReapplyWindowMode = false,
+  }) async {
     final id = _identity;
     final cache = _cache;
     if (id == null || cache == null || id.pinnedServerPubEd25519B64 == null) return;
@@ -635,6 +738,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       if (cfgInterval != _activePreviewIntervalSec) {
         _configurePreviewTimer(cfgInterval);
       }
+      unawaited(_applyRemoteWindowConfig(
+        verified.deviceConfig,
+        forceReapply: forceReapplyWindowMode,
+      ));
       final ntpSrv = verified.deviceConfig?.ntpServer ?? '';
       if (ntpSrv.isNotEmpty && ntpSrv != _lastNtpServer) {
         _lastNtpServer = ntpSrv;
@@ -812,6 +919,57 @@ class _WhySignageAppState extends State<WhySignageApp> {
     return current;
   }
 
+  Widget _withWindowOverlays(Widget child) {
+    final bannerText = _escapeHudCount >= 3
+        ? 'Premi ESC ($_escapeHudCount/10) entro 10s per uscire da Kiosk'
+        : _windowStatusBanner;
+    if (bannerText == null) return child;
+    final isExitNotice = _escapeHudCount < 3;
+    return Stack(
+      children: [
+        child,
+        Positioned(
+          top: 18,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Center(
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (isExitNotice
+                            ? const Color(0xFF065F46)
+                            : const Color(0xFF0F172A))
+                        .withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: isExitNotice
+                          ? const Color(0xFF34D399)
+                          : const Color(0xFF38BDF8),
+                    ),
+                  ),
+                  child: Text(
+                    bannerText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildHome() {
     if (_showPoc) {
       return LinuxMultizonePocScreen(
@@ -831,21 +989,24 @@ class _WhySignageAppState extends State<WhySignageApp> {
     if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
       final ctrl = _interactiveCtrl;
       if (ctrl == null) {
-        return _wrapVideowallIfConfigured(
-          MultizoneStage(
-            manifest: _manifest,
-            signedEnvelope: _envelope,
-            pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
-            gate: _gate,
-            clock: _clock,
-            enableMediaKit: widget.enableMediaKit,
-            displayStandby: _displayStandby,
-            cacheRevision: _cacheRevision,
-            onTamperDetected: _handleTamperDetected,
+        return _withWindowOverlays(
+          _wrapVideowallIfConfigured(
+            MultizoneStage(
+              manifest: _manifest,
+              signedEnvelope: _envelope,
+              pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+              gate: _gate,
+              clock: _clock,
+              enableMediaKit: widget.enableMediaKit,
+              displayStandby: _displayStandby,
+              cacheRevision: _cacheRevision,
+              onTamperDetected: _handleTamperDetected,
+            ),
           ),
         );
       }
-      return KeyboardListener(
+      return _withWindowOverlays(
+        KeyboardListener(
         focusNode: _hidFocusNode,
         autofocus: true,
         onKeyEvent: (event) {
@@ -902,6 +1063,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             );
           },
         ),
+      ),
       );
     }
 

@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:whysignage_player/core/cache/offline_cache.dart';
 import 'package:whysignage_player/core/crypto/signage_crypto.dart';
+import 'package:whysignage_player/core/kiosk/kiosk_window_controller.dart';
 import 'package:whysignage_player/core/models/device_identity.dart';
 import 'package:whysignage_player/core/models/manifest.dart';
 import 'package:whysignage_player/core/network/device_ws_client.dart';
@@ -858,5 +860,115 @@ void main() {
     } finally {
       await tmpDir.delete(recursive: true);
     }
+  });
+
+  test('isLocalServerUrl detects localhost and loopback addresses accurately', () {
+    expect(isLocalServerUrl('http://localhost:8090'), isTrue);
+    expect(isLocalServerUrl('http://127.0.0.1:8090'), isTrue);
+    expect(isLocalServerUrl('https://[::1]:8090'), isTrue);
+    expect(isLocalServerUrl('http://127.0.0.2:8090'), isTrue);
+    expect(isLocalServerUrl('http://dev.localhost:8090'), isTrue);
+
+    expect(isLocalServerUrl('https://cms.whysignage.example'), isFalse);
+    expect(isLocalServerUrl('http://192.168.1.50:8090'), isFalse);
+    expect(isLocalServerUrl('http://10.0.0.12:8090'), isFalse);
+    expect(isLocalServerUrl(null), isFalse);
+    expect(isLocalServerUrl(''), isFalse);
+  });
+
+  test('KioskEscapeDetector triggers on 10 consecutive ESC presses within 10s and resets on other keys or timeout', () {
+    var clock = DateTime.utc(2026, 11, 27, 10, 0, 0);
+    final detector = KioskEscapeDetector(now: () => clock);
+
+    // 9 ESC presses do not trigger
+    for (var i = 1; i <= 9; i++) {
+      final res = detector.recordKeyPress(isEscapeKey: true);
+      expect(res.triggered, isFalse);
+      expect(res.consecutiveCount, equals(i));
+      clock = clock.add(const Duration(milliseconds: 500));
+    }
+
+    // Any non-ESC key breaks the consecutive streak
+    final breakRes = detector.recordKeyPress(isEscapeKey: false);
+    expect(breakRes.triggered, isFalse);
+    expect(breakRes.consecutiveCount, equals(0));
+    expect(detector.currentStreak, equals(0));
+
+    // Start fresh: 5 ESC presses at t=0..2s, then wait >10s -> old presses expire
+    clock = DateTime.utc(2026, 11, 27, 10, 1, 0);
+    for (var i = 0; i < 5; i++) {
+      expect(detector.recordKeyPress(isEscapeKey: true).triggered, isFalse);
+      clock = clock.add(const Duration(milliseconds: 500));
+    }
+    clock = clock.add(const Duration(seconds: 12));
+    final afterTimeout = detector.recordKeyPress(isEscapeKey: true);
+    expect(afterTimeout.consecutiveCount, equals(1));
+    expect(afterTimeout.triggered, isFalse);
+
+    // Next 9 ESC presses within window reach 10 and trigger escape
+    for (var i = 2; i <= 9; i++) {
+      clock = clock.add(const Duration(milliseconds: 400));
+      final step = detector.recordKeyPress(isEscapeKey: true);
+      expect(step.consecutiveCount, equals(i));
+      expect(step.triggered, isFalse);
+    }
+    clock = clock.add(const Duration(milliseconds: 400));
+    final triggered = detector.recordKeyPress(isEscapeKey: true);
+    expect(triggered.triggered, isTrue);
+    expect(triggered.consecutiveCount, equals(10));
+    expect(detector.currentStreak, equals(0));
+  });
+
+  test('DeviceConfigSpec JSON round-trip and WindowControlBridge channel invocation', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    const spec = DeviceConfigSpec(
+      rotationDegrees: 90,
+      masterVolume: 80,
+      bandwidthKbps: 2048,
+      screenshotIntervalSec: 120,
+      fullscreen: true,
+      alwaysOnTop: true,
+      kioskMode: true,
+    );
+    final decoded = DeviceConfigSpec.fromJson(spec.toJson());
+    expect(decoded.fullscreen, isTrue);
+    expect(decoded.alwaysOnTop, isTrue);
+    expect(decoded.kioskMode, isTrue);
+    expect(decoded.rotationDegrees, equals(90));
+
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('whysignage/window_control_test');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+
+    const bridge = WindowControlBridge(channel);
+    final applied = await bridge.applyWindowMode(
+      const WindowModeState(kioskMode: true),
+      allowLocalEscape: true,
+    );
+    expect(applied, isTrue);
+    await bridge.exitKioskMode();
+
+    expect(calls, hasLength(2));
+    expect(calls[0].method, equals('setWindowMode'));
+    expect(calls[0].arguments, equals({
+      'fullscreen': true,
+      'always_on_top': true,
+      'kiosk_mode': true,
+      'allow_local_escape': true,
+    }));
+    expect(calls[1].arguments, equals({
+      'fullscreen': false,
+      'always_on_top': false,
+      'kiosk_mode': false,
+      'allow_local_escape': true,
+    }));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
   });
 }
