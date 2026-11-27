@@ -518,21 +518,6 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final nextSlot =
         (_players.length > 1 && isNextVideoLike && wasVideoLike) ? (1 - previousSlot) : previousSlot;
 
-    if (!mounted) return;
-    setState(() {
-      _verifiedFile = resolvedFile;
-      _tamperNotice = tamperErr;
-      _activeType = type;
-      _currentItem = resolvedItem;
-      _activeAsset = asset;
-      _activeItemAudioOverride = resolvedItem?.audioEnabled;
-      _activeTransitionType = resolvedTransition.type;
-      _activeTransitionDirection = resolvedTransition.direction;
-      _activeUrl = url;
-      _activeInteractive = interactive;
-      _activeVideoSlot = nextSlot;
-    });
-
     final animMs = zoneTransitionDuration(resolvedTransition.type).inMilliseconds;
     _outgoingPauseTimer?.cancel();
     if (_players.isNotEmpty && wasVideoLike) {
@@ -553,12 +538,34 @@ class _ZonePlayerState extends State<ZonePlayer> {
       if (mediaTarget != null && mediaTarget.isNotEmpty) {
         _applyMpvChromaFallback(targetPlayer, asset?.chromaKey);
         await targetPlayer.open(Media(mediaTarget), play: true);
-        _applyAudio();
         if (seekMs > 250) {
           await targetPlayer.seek(Duration(milliseconds: seekMs));
         }
+        if (type != 'audio' && (targetPlayer.state.width ?? 0) <= 0) {
+          try {
+            await targetPlayer.stream.width
+                .firstWhere((w) => w != null && w > 0)
+                .timeout(const Duration(milliseconds: 250));
+          } catch (_) {}
+        }
       }
     }
+
+    if (!mounted) return;
+    setState(() {
+      _verifiedFile = resolvedFile;
+      _tamperNotice = tamperErr;
+      _activeType = type;
+      _currentItem = resolvedItem;
+      _activeAsset = asset;
+      _activeItemAudioOverride = resolvedItem?.audioEnabled;
+      _activeTransitionType = resolvedTransition.type;
+      _activeTransitionDirection = resolvedTransition.direction;
+      _activeUrl = url;
+      _activeInteractive = interactive;
+      _activeVideoSlot = nextSlot;
+    });
+    _applyAudio();
   }
 
   BoxFit _resolveBoxFit() {

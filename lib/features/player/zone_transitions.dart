@@ -71,6 +71,7 @@ Duration zoneTransitionDuration(ZoneTransitionType type) {
     case ZoneTransitionType.zoom:
       return const Duration(milliseconds: 450);
     case ZoneTransitionType.wipe:
+      return const Duration(milliseconds: 800);
     case ZoneTransitionType.flip:
       return const Duration(milliseconds: 500);
   }
@@ -220,23 +221,12 @@ Widget buildZoneTransitionWidget({
       return AnimatedBuilder(
         animation: curved,
         builder: (context, inner) {
-          final v = curved.value.clamp(0.0, 1.0);
-          final isHorizontal =
-              direction == TransitionDirection.left || direction == TransitionDirection.right;
-          final align = direction == TransitionDirection.left
-              ? Alignment.centerRight
-              : direction == TransitionDirection.right
-                  ? Alignment.centerLeft
-                  : direction == TransitionDirection.up
-                      ? Alignment.bottomCenter
-                      : Alignment.topCenter;
           return ClipRect(
-            child: Align(
-              alignment: align,
-              widthFactor: isHorizontal ? math.max(0.0001, v) : 1.0,
-              heightFactor: isHorizontal ? 1.0 : math.max(0.0001, v),
-              child: inner,
+            clipper: WipeClipper(
+              progress: curved.value,
+              direction: direction,
             ),
+            child: inner,
           );
         },
         child: child,
@@ -292,4 +282,36 @@ Widget buildZoneTransitionWidget({
         child: child,
       );
   }
+}
+
+/// Progressive rectangular clipper used by [ZoneTransitionType.wipe] inside tight Stack constraints.
+class WipeClipper extends CustomClipper<Rect> {
+  final double progress;
+  final TransitionDirection direction;
+
+  const WipeClipper({
+    required this.progress,
+    required this.direction,
+  });
+
+  @override
+  Rect getClip(Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    switch (direction) {
+      case TransitionDirection.left:
+        final w = size.width * p;
+        return Rect.fromLTWH(size.width - w, 0, w, size.height);
+      case TransitionDirection.right:
+        return Rect.fromLTWH(0, 0, size.width * p, size.height);
+      case TransitionDirection.up:
+        final h = size.height * p;
+        return Rect.fromLTWH(0, size.height - h, size.width, h);
+      case TransitionDirection.down:
+        return Rect.fromLTWH(0, 0, size.width, size.height * p);
+    }
+  }
+
+  @override
+  bool shouldReclip(covariant WipeClipper oldClipper) =>
+      oldClipper.progress != progress || oldClipper.direction != direction;
 }

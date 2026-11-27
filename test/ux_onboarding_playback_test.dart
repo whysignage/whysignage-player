@@ -691,4 +691,89 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 700));
   });
+
+  test('WipeClipper computes progressive clip rects across all 4 directions', () {
+    const size = Size(1000, 500);
+
+    expect(
+      const WipeClipper(progress: 0.5, direction: TransitionDirection.left).getClip(size),
+      equals(const Rect.fromLTWH(500, 0, 500, 500)),
+    );
+    expect(
+      const WipeClipper(progress: 0.5, direction: TransitionDirection.right).getClip(size),
+      equals(const Rect.fromLTWH(0, 0, 500, 500)),
+    );
+    expect(
+      const WipeClipper(progress: 0.4, direction: TransitionDirection.up).getClip(size),
+      equals(const Rect.fromLTWH(0, 300, 1000, 200)),
+    );
+    expect(
+      const WipeClipper(progress: 0.4, direction: TransitionDirection.down).getClip(size),
+      equals(const Rect.fromLTWH(0, 0, 1000, 200)),
+    );
+  });
+
+  testWidgets('ZonePlayer uses 800ms WipeClipper inside AnimatedSwitcher for wipe transitions',
+      (tester) async {
+    final clock = _FakeNtpClock()..fakeNowMs = 1700000000900;
+    const zone = ZoneSpec(
+      id: 'main',
+      name: 'Main',
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      zIndex: 1,
+      audioEnabled: false,
+      volume: 0,
+      interactive: false,
+      playlistId: 'pl-wipe',
+    );
+    const wipePlaylist = PlaylistSpec(
+      id: 'pl-wipe',
+      name: 'Wipe Playlist',
+      syncEnabled: true,
+      epochAnchorMs: 1700000000000,
+      defaultTransition: 'wipe',
+      defaultTransitionDirection: 'right',
+      items: [
+        PlaylistItemSpec(id: 'w1', mediaId: 'm1', type: 'image', durationMs: 1000, order: 0),
+        PlaylistItemSpec(id: 'w2', mediaId: 'm2', type: 'image', durationMs: 1000, order: 1),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ZonePlayer(
+          zone: zone,
+          playlist: wipePlaylist,
+          assetsById: const {},
+          signedEnvelope: null,
+          pinnedServerPubKey: null,
+          gate: null,
+          clock: clock,
+          enableMediaKit: false,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    clock.fakeNowMs = 1700000001020;
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    expect(switcher.duration, equals(const Duration(milliseconds: 800)));
+
+    final clipRects = tester
+        .widgetList<ClipRect>(
+          find.descendant(of: find.byType(AnimatedSwitcher), matching: find.byType(ClipRect)),
+        )
+        .where((cr) => cr.clipper is WipeClipper)
+        .toList();
+    expect(clipRects, isNotEmpty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 900));
+  });
 }
