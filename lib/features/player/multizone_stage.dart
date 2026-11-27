@@ -24,6 +24,7 @@ class MultizoneStage extends StatelessWidget {
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final bool displayStandby;
+  final int cacheRevision;
 
   const MultizoneStage({
     super.key,
@@ -39,6 +40,7 @@ class MultizoneStage extends StatelessWidget {
     this.onDeeplink,
     this.onTamperDetected,
     this.displayStandby = false,
+    this.cacheRevision = 0,
   });
 
   @override
@@ -170,6 +172,7 @@ class MultizoneStage extends StatelessWidget {
                   popRecorder: popRecorder,
                   deviceId: man.deviceId,
                   masterVolume: man.deviceConfig?.masterVolume ?? 100,
+                  cacheRevision: cacheRevision,
                   onDeeplink: onDeeplink,
                   onTamperDetected: onTamperDetected,
                 );

@@ -330,6 +330,7 @@ class Manifest {
   final PowerScheduleSpec? powerSchedule;
   final FallbackSpec? fallback;
   final List<String> allowedActions;
+  final List<String> purgedAssetHashes;
 
   const Manifest({
     required this.version,
@@ -349,6 +350,7 @@ class Manifest {
     this.powerSchedule,
     this.fallback,
     this.allowedActions = const [],
+    this.purgedAssetHashes = const [],
   });
 
   factory Manifest.fromJson(Map<String, dynamic> json) {
@@ -400,6 +402,10 @@ class Manifest {
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+      purgedAssetHashes:
+          ((json['purged_asset_hashes'] as List<dynamic>?) ?? const [])
+              .map((e) => e.toString())
+              .toList(),
     );
   }
 
@@ -426,6 +432,8 @@ class Manifest {
         if (powerSchedule != null) 'power_schedule': powerSchedule!.toJson(),
         if (fallback != null) 'fallback': fallback!.toJson(),
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
+        if (purgedAssetHashes.isNotEmpty)
+          'purged_asset_hashes': purgedAssetHashes,
       };
 }
 

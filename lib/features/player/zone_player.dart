@@ -19,6 +19,30 @@ import 'interactive_controller.dart';
 import 'signage_webview.dart';
 import 'zone_transitions.dart';
 
+/// Computes target audio volume [0.0 .. 100.0] for the currently active zone item.
+/// Non-video/non-audio items strictly return 0.0 so outgoing muted or paused videos
+/// never leak audio during cross-content transitions.
+double computeEffectiveZoneAudioVolume({
+  required String itemType,
+  required bool? itemAudioOverride,
+  required bool zoneAudioEnabled,
+  required int zoneVolume,
+  required int masterVolume,
+  bool? interactiveMutedOverride,
+  int? interactiveVolumeOverride,
+}) {
+  if (itemType != 'video' && itemType != 'stream' && itemType != 'audio') {
+    return 0.0;
+  }
+  final baseEnabled = itemAudioOverride ?? zoneAudioEnabled;
+  final enabled =
+      interactiveMutedOverride != null ? !interactiveMutedOverride : baseEnabled;
+  final rawVol =
+      (interactiveVolumeOverride ?? zoneVolume).toDouble().clamp(0.0, 100.0);
+  final masterFactor = masterVolume.toDouble().clamp(0.0, 100.0) / 100.0;
+  return enabled ? (rawVol * masterFactor) : 0.0;
+}
+
 /// Plays a single Zone with Priority 1..5 resolution, Pre-Playback Integrity Gate,
 /// unified cross-content transitions, dual video slots, per-slot audio, chroma-keying, and PoP logging.
 class ZonePlayer extends StatefulWidget {
@@ -35,6 +59,7 @@ class ZonePlayer extends StatefulWidget {
   final PopRecorder? popRecorder;
   final String deviceId;
   final int masterVolume;
+  final int cacheRevision;
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
 
@@ -53,6 +78,7 @@ class ZonePlayer extends StatefulWidget {
     this.popRecorder,
     this.deviceId = '',
     this.masterVolume = 100,
+    this.cacheRevision = 0,
     this.onDeeplink,
     this.onTamperDetected,
   });
@@ -173,6 +199,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
+    if (oldWidget.cacheRevision != widget.cacheRevision) {
+      _quarantinedMediaIds.clear();
+      _tamperNotice = null;
+      _loadedKey = null;
+      _syncSchedule();
+    }
+
     if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
         oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
       _boundaryTimer?.cancel();
@@ -210,15 +243,29 @@ class _ZonePlayerState extends State<ZonePlayer> {
     unawaited(_pdfController.goToPage(pageNumber: next));
   }
 
+  double _computeTargetVolume({
+    required String type,
+    required bool? itemAudioOverride,
+  }) {
+    return computeEffectiveZoneAudioVolume(
+      itemType: type,
+      itemAudioOverride: itemAudioOverride,
+      zoneAudioEnabled: widget.zone.audioEnabled,
+      zoneVolume: widget.zone.volume,
+      masterVolume: widget.masterVolume,
+      interactiveMutedOverride:
+          widget.interactiveController?.muteOverrideFor(widget.zone.id),
+      interactiveVolumeOverride:
+          widget.interactiveController?.volumeOverrideFor(widget.zone.id),
+    );
+  }
+
   void _applyAudio() {
     if (_players.isEmpty) return;
-    final mutedOverride = widget.interactiveController?.muteOverrideFor(widget.zone.id);
-    final volOverride = widget.interactiveController?.volumeOverrideFor(widget.zone.id);
-    final baseEnabled = _activeItemAudioOverride ?? widget.zone.audioEnabled;
-    final enabled = mutedOverride != null ? !mutedOverride : baseEnabled;
-    final rawVol = (volOverride ?? widget.zone.volume).toDouble().clamp(0.0, 100.0);
-    final masterFactor = widget.masterVolume.toDouble().clamp(0.0, 100.0) / 100.0;
-    final vol = enabled ? (rawVol * masterFactor) : 0.0;
+    final vol = _computeTargetVolume(
+      type: _activeType,
+      itemAudioOverride: _activeItemAudioOverride,
+    );
 
     for (var i = 0; i < _players.length; i++) {
       unawaited(_players[i].setVolume(i == _activeVideoSlot ? vol : 0.0));
@@ -536,6 +583,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
       final targetPlayer = _players[nextSlot];
       final mediaTarget = resolvedFile?.path ?? url;
       if (mediaTarget != null && mediaTarget.isNotEmpty) {
+        final incomingVol = _computeTargetVolume(
+          type: type,
+          itemAudioOverride: resolvedItem?.audioEnabled,
+        );
+        await targetPlayer.setVolume(incomingVol);
         _applyMpvChromaFallback(targetPlayer, asset?.chromaKey);
         await targetPlayer.open(Media(mediaTarget), play: true);
         if (seekMs > 250) {

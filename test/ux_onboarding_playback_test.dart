@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:whysignage_player/core/cache/offline_cache.dart';
 import 'package:whysignage_player/core/crypto/signage_crypto.dart';
 import 'package:whysignage_player/core/models/device_identity.dart';
 import 'package:whysignage_player/core/models/manifest.dart';
@@ -775,5 +777,86 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 900));
+  });
+
+  test('computeEffectiveZoneAudioVolume mutes all non-video items cleanly during cross-transitions', () {
+    expect(
+      computeEffectiveZoneAudioVolume(
+        itemType: 'image',
+        itemAudioOverride: null,
+        zoneAudioEnabled: true,
+        zoneVolume: 80,
+        masterVolume: 100,
+      ),
+      equals(0.0),
+    );
+    expect(
+      computeEffectiveZoneAudioVolume(
+        itemType: 'video',
+        itemAudioOverride: false,
+        zoneAudioEnabled: true,
+        zoneVolume: 80,
+        masterVolume: 100,
+      ),
+      equals(0.0),
+    );
+    expect(
+      computeEffectiveZoneAudioVolume(
+        itemType: 'video',
+        itemAudioOverride: true,
+        zoneAudioEnabled: false,
+        zoneVolume: 80,
+        masterVolume: 50,
+      ),
+      equals(40.0),
+    );
+  });
+
+  test('OfflineCache handles checksum deduplication, atomic tamper replacement, smart LRU eviction, and tombstone purge', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('ws-smart-cache-');
+    try {
+      final cache = OfflineCache(tmpDir, maxCacheBytes: 100);
+      await cache.init();
+
+      final bytesA = List<int>.filled(40, 65);
+      final bytesB = List<int>.filled(40, 66);
+      final shaA = SignageCrypto.sha256Hex(bytesA);
+      final shaB = SignageCrypto.sha256Hex(bytesB);
+
+      await cache.storeVerifiedBytes(shaA, bytesA);
+      await cache.touchBlob(shaA, sizeBytes: 40, nowMs: 1000);
+      await cache.storeVerifiedBytes(shaB, bytesB);
+      await cache.touchBlob(shaB, sizeBytes: 40, nowMs: 2000);
+
+      expect(await cache.hasVerifiedBlob(shaA), isTrue);
+      await cache.touchBlob(shaA, sizeBytes: 40, nowMs: 1000); // make A older than B again
+
+      // Tamper local file A -> hasVerifiedBlob becomes false, storeVerifiedBytes atomically replaces corrupted bytes
+      await cache.blobFileFor(shaA).writeAsBytes(utf8.encode('corrupted-local'));
+      expect(await cache.hasVerifiedBlob(shaA), isFalse);
+      await cache.storeVerifiedBytes(shaA, bytesA);
+      await cache.touchBlob(shaA, sizeBytes: 40, nowMs: 1000);
+      expect(await cache.hasVerifiedBlob(shaA), isTrue);
+      await cache.touchBlob(shaA, sizeBytes: 40, nowMs: 1000); // keep A oldest unpinned
+
+      // Under budget: keeping both unpinned A and B warm without eviction when incoming fits (20 + 80 <= 100)
+      final keepReport = await cache.enforceSpaceBudget(pinnedHashes: const {}, incomingBytes: 20);
+      expect(keepReport.evictedHashes, isEmpty);
+      expect(await cache.blobFileFor(shaA).exists(), isTrue);
+
+      // Over budget: incoming 40 bytes exceeds 100-byte budget (40 + 40 + 40 = 120) -> evicts oldest unpinned (A), never pinned (none here, B stays!)
+      final evictReport = await cache.enforceSpaceBudget(pinnedHashes: {shaB}, incomingBytes: 40);
+      expect(evictReport.evictedHashes, equals([shaA]));
+      expect(await cache.blobFileFor(shaA).exists(), isFalse);
+      expect(await cache.blobFileFor(shaB).exists(), isTrue);
+
+      // Server deletion tombstone purges active blob & quarantine remnants for B
+      await cache.quarantineBlob(shaB, reason: 'test');
+      await cache.storeVerifiedBytes(shaB, bytesB);
+      await cache.purgeHashes([shaB]);
+      expect(await cache.blobFileFor(shaB).exists(), isFalse);
+    } finally {
+      await tmpDir.delete(recursive: true);
+    }
   });
 }

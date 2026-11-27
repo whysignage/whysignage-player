@@ -145,6 +145,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _activeStreamId;
   int _liveFrameSeq = 0;
   bool _displayStandby = false;
+  int _cacheRevision = 0;
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -498,6 +499,20 @@ class _WhySignageAppState extends State<WhySignageApp> {
       case 'manifest_update':
         unawaited(_syncManifestAndAssets());
         break;
+      case 'cache_purge':
+        final rawHashes = (payload['sha256_hashes'] as List<dynamic>?) ?? const [];
+        final hashes = rawHashes.map((e) => e.toString().trim().toLowerCase()).where((e) => e.isNotEmpty).toList();
+        if (hashes.isNotEmpty) {
+          unawaited(() async {
+            await _cache?.purgeHashes(hashes);
+            final current = _manifest;
+            if (current != null &&
+                current.assets.any((a) => hashes.contains(a.sha256Hash.trim().toLowerCase()))) {
+              await _syncManifestAndAssets();
+            }
+          }());
+        }
+        break;
       case 'screenshot_request':
         unawaited(captureAndUploadScreenshot());
         break;
@@ -589,9 +604,28 @@ class _WhySignageAppState extends State<WhySignageApp> {
       final env = await conn.fetchSignedManifest();
       final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
       final verified = await SignageCrypto.verifySignedManifest(env, pinnedPub);
+
+      if (verified.purgedAssetHashes.isNotEmpty) {
+        await cache.purgeHashes(verified.purgedAssetHashes);
+      }
+
+      final pinnedHashes =
+          verified.assets.map((a) => a.sha256Hash.trim().toLowerCase()).toSet();
+      var incomingBytes = 0;
+      for (final asset in verified.assets) {
+        if (!await cache.hasVerifiedBlob(asset.sha256Hash)) {
+          incomingBytes += asset.sizeBytes > 0 ? asset.sizeBytes : 0;
+        }
+      }
+      await cache.enforceSpaceBudget(
+        pinnedHashes: pinnedHashes,
+        incomingBytes: incomingBytes,
+      );
+
       for (final asset in verified.assets) {
         await conn.downloadAssetToCache(asset, cache);
       }
+      await cache.enforceSpaceBudget(pinnedHashes: pinnedHashes);
       if (!mounted) return;
       setState(() {
         _envelope = env;
@@ -678,6 +712,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
       await conn.reportTamperAlert(event);
       if (cache != null) {
         await conn.downloadAssetToCache(asset, cache);
+        if (await cache.hasVerifiedBlob(asset.sha256Hash) && mounted) {
+          setState(() => _cacheRevision++);
+        }
       }
     } catch (_) {
       // Retry on next manifest sync if offline
@@ -803,6 +840,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             clock: _clock,
             enableMediaKit: widget.enableMediaKit,
             displayStandby: _displayStandby,
+            cacheRevision: _cacheRevision,
             onTamperDetected: _handleTamperDetected,
           ),
         );
@@ -839,6 +877,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 popRecorder: _popRecorder,
                 screenshotBoundaryKey: _screenshotKey,
                 displayStandby: _displayStandby,
+                cacheRevision: _cacheRevision,
                 onTamperDetected: _handleTamperDetected,
               ),
             );

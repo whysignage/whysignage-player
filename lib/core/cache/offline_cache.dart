@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -32,44 +34,147 @@ class TamperDetectedException implements Exception {
 
 typedef TamperReporter = Future<void> Function(TamperEvent event);
 
-/// Offline-First Content-Addressable Storage with Pre-Playback Integrity Gate.
+class CacheEvictionReport {
+  final List<String> evictedHashes;
+  final int freedBytes;
+  final int remainingBytes;
+
+  const CacheEvictionReport({
+    required this.evictedHashes,
+    required this.freedBytes,
+    required this.remainingBytes,
+  });
+}
+
+class _CacheEntry {
+  final int sizeBytes;
+  int lastUsedAtMs;
+
+  _CacheEntry({required this.sizeBytes, required this.lastUsedAtMs});
+
+  factory _CacheEntry.fromJson(Map<String, dynamic> json) {
+    return _CacheEntry(
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      lastUsedAtMs: (json['last_used_at_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'size_bytes': sizeBytes,
+        'last_used_at_ms': lastUsedAtMs,
+      };
+}
+
+/// Offline-First Content-Addressable Storage with Pre-Playback Integrity Gate,
+/// LRU smart space management, atomic tamper replacement, and server tombstone purging.
 class OfflineCache {
+  static const int defaultMaxCacheBytes = 2 * 1024 * 1024 * 1024; // 2 GiB
+
   final Directory rootDir;
+  final int maxCacheBytes;
   late final Directory _blobsDir;
   late final Directory _tmpDir;
   late final Directory _quarantineDir;
+  late final File _indexFile;
+  final Map<String, _CacheEntry> _entries = {};
+  bool _indexLoaded = false;
 
-  OfflineCache(this.rootDir) {
+  OfflineCache(this.rootDir, {this.maxCacheBytes = defaultMaxCacheBytes}) {
     _blobsDir = Directory(p.join(rootDir.path, 'blobs'));
     _tmpDir = Directory(p.join(rootDir.path, 'tmp'));
     _quarantineDir = Directory(p.join(rootDir.path, 'quarantine'));
+    _indexFile = File(p.join(rootDir.path, 'cache_index.json'));
   }
 
   Future<void> init() async {
     await _blobsDir.create(recursive: true);
     await _tmpDir.create(recursive: true);
     await _quarantineDir.create(recursive: true);
+    await _ensureIndexLoaded();
   }
 
+  String _normHash(String sha256Hex) => sha256Hex.trim().toLowerCase();
+
   File blobFileFor(String sha256Hex) {
-    final norm = sha256Hex.trim().toLowerCase();
+    final norm = _normHash(sha256Hex);
     return File(p.join(_blobsDir.path, norm.substring(0, 2), norm));
   }
 
+  Future<void> _ensureIndexLoaded() async {
+    if (_indexLoaded) return;
+    _indexLoaded = true;
+    try {
+      if (await _indexFile.exists()) {
+        final raw = jsonDecode(await _indexFile.readAsString());
+        if (raw is Map<String, dynamic>) {
+          for (final entry in raw.entries) {
+            if (entry.value is Map<String, dynamic>) {
+              _entries[entry.key] =
+                  _CacheEntry.fromJson(entry.value as Map<String, dynamic>);
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Rebuild cleanly from disk on corrupt index
+      _entries.clear();
+    }
+  }
+
+  Future<void> _saveIndex() async {
+    try {
+      final encoded = jsonEncode({
+        for (final e in _entries.entries) e.key: e.value.toJson(),
+      });
+      await _tmpDir.create(recursive: true);
+      final tmpIdx = File(
+        p.join(_tmpDir.path, 'idx_${DateTime.now().microsecondsSinceEpoch}.json'),
+      );
+      await tmpIdx.writeAsString(encoded, flush: true);
+      if (await _indexFile.exists()) {
+        await _indexFile.delete();
+      }
+      await tmpIdx.rename(_indexFile.path);
+    } catch (_) {
+      // Non-fatal index persistence failure
+    }
+  }
+
+  Future<void> touchBlob(String sha256Hex, {int? sizeBytes, int? nowMs}) async {
+    await init();
+    final norm = _normHash(sha256Hex);
+    if (norm.length < 2) return;
+    final f = blobFileFor(norm);
+    final sz = sizeBytes ?? (await f.exists() ? await f.length() : 0);
+    if (sz <= 0 && !await f.exists()) return;
+    final ts = nowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+    _entries[norm] = _CacheEntry(sizeBytes: sz, lastUsedAtMs: ts);
+    await _saveIndex();
+  }
+
   Future<bool> hasVerifiedBlob(String sha256Hex) async {
-    final f = blobFileFor(sha256Hex);
+    final norm = _normHash(sha256Hex);
+    if (norm.length < 2) return false;
+    final f = blobFileFor(norm);
     if (!await f.exists()) return false;
     final actual = await SignageCrypto.sha256File(f);
-    return actual == sha256Hex.trim().toLowerCase();
+    if (actual != norm) {
+      return false;
+    }
+    await touchBlob(norm, sizeBytes: await f.length());
+    return true;
   }
 
   Future<File> storeVerifiedBytes(String expectedSha256, List<int> bytes) async {
     await init();
-    final norm = expectedSha256.trim().toLowerCase();
+    final norm = _normHash(expectedSha256);
     final actual = SignageCrypto.sha256Hex(bytes);
     if (actual != norm) {
       final qFile = File(
-        p.join(_quarantineDir.path, '${DateTime.now().toUtc().millisecondsSinceEpoch}_${norm.substring(0, 12)}_dl'),
+        p.join(
+          _quarantineDir.path,
+          '${DateTime.now().toUtc().millisecondsSinceEpoch}_${norm.substring(0, 12)}_dl',
+        ),
       );
       await qFile.writeAsBytes(bytes, flush: true);
       throw TamperDetectedException(
@@ -87,16 +192,188 @@ class OfflineCache {
     await dst.parent.create(recursive: true);
     final tmp = File(p.join(_tmpDir.path, '${DateTime.now().microsecondsSinceEpoch}_$norm'));
     await tmp.writeAsBytes(bytes, flush: true);
+
     if (await dst.exists()) {
-      await tmp.delete();
-      return dst;
+      final existingHash = await SignageCrypto.sha256File(dst);
+      if (existingHash == norm) {
+        await tmp.delete();
+        await touchBlob(norm, sizeBytes: bytes.length);
+        return dst;
+      }
+      // Replace corrupted/tampered file atomically with freshly verified original
+      await dst.delete();
     }
-    return tmp.rename(dst.path);
+
+    final saved = await tmp.rename(dst.path);
+    await touchBlob(norm, sizeBytes: bytes.length);
+    return saved;
+  }
+
+  Future<bool> deleteBlob(String sha256Hex) async {
+    await init();
+    final norm = _normHash(sha256Hex);
+    if (norm.length < 2) return false;
+    final target = blobFileFor(norm);
+    var removed = false;
+    if (await target.exists()) {
+      await target.delete();
+      removed = true;
+      try {
+        final parent = target.parent;
+        if (await parent.list().isEmpty) {
+          await parent.delete();
+        }
+      } catch (_) {}
+    }
+    _entries.remove(norm);
+    await _saveIndex();
+    return removed;
+  }
+
+  /// Removes deleted-on-server assets (active blobs + matching quarantine artifacts) from player disk.
+  Future<int> purgeHashes(Iterable<String> sha256Hashes) async {
+    await init();
+    final normalized = sha256Hashes
+        .map(_normHash)
+        .where((h) => h.length >= 12)
+        .toSet();
+    if (normalized.isEmpty) return 0;
+
+    var removedCount = 0;
+    for (final hash in normalized) {
+      if (hash.length >= 2) {
+        final f = blobFileFor(hash);
+        if (await f.exists()) {
+          await f.delete();
+          removedCount++;
+          try {
+            final parent = f.parent;
+            if (await parent.list().isEmpty) {
+              await parent.delete();
+            }
+          } catch (_) {}
+        }
+      }
+      _entries.remove(hash);
+    }
+
+    // Clean any quarantined remnants sharing those hash prefixes
+    if (await _quarantineDir.exists()) {
+      await for (final entity in _quarantineDir.list()) {
+        if (entity is File) {
+          final base = p.basename(entity.path).toLowerCase();
+          for (final h in normalized) {
+            if (base.contains(h.substring(0, 12))) {
+              try {
+                await entity.delete();
+              } catch (_) {}
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    await _saveIndex();
+    return removedCount;
+  }
+
+  /// Intelligent LRU cache eviction:
+  /// - Retains unused blobs warm in cache while `totalBytes + incomingBytes <= limit`.
+  /// - Evicts oldest unused blobs first whenever space is needed for active/incoming playback.
+  /// - Never evicts blobs currently pinned in [pinnedHashes].
+  Future<CacheEvictionReport> enforceSpaceBudget({
+    required Set<String> pinnedHashes,
+    int incomingBytes = 0,
+    int? maxBytesOverride,
+  }) async {
+    await init();
+    final limit = maxBytesOverride ?? maxCacheBytes;
+    final pinned = pinnedHashes.map(_normHash).toSet();
+
+    // Synchronize index against actual files on disk
+    final diskHashes = <String>{};
+    var totalBytes = 0;
+    if (await _blobsDir.exists()) {
+      await for (final entity in _blobsDir.list(recursive: true)) {
+        if (entity is File) {
+          final hash = _normHash(p.basename(entity.path));
+          diskHashes.add(hash);
+          final stat = await entity.stat();
+          totalBytes += stat.size;
+          final existing = _entries[hash];
+          if (existing == null) {
+            _entries[hash] = _CacheEntry(
+              sizeBytes: stat.size,
+              lastUsedAtMs: stat.modified.toUtc().millisecondsSinceEpoch,
+            );
+          } else if (existing.sizeBytes != stat.size) {
+            _entries[hash] = _CacheEntry(
+              sizeBytes: stat.size,
+              lastUsedAtMs: existing.lastUsedAtMs,
+            );
+          }
+        }
+      }
+    }
+    _entries.removeWhere((k, _) => !diskHashes.contains(k));
+
+    // Prune stale temp files (>1h)
+    if (await _tmpDir.exists()) {
+      final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+      await for (final entity in _tmpDir.list()) {
+        if (entity is File) {
+          try {
+            final st = await entity.stat();
+            if (st.modified.toUtc().isBefore(cutoff)) {
+              await entity.delete();
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    final evictedHashes = <String>[];
+    var freedBytes = 0;
+
+    if (totalBytes + incomingBytes > limit) {
+      final candidates = _entries.entries
+          .where((e) => !pinned.contains(e.key))
+          .toList()
+        ..sort((a, b) {
+          final cmp = a.value.lastUsedAtMs.compareTo(b.value.lastUsedAtMs);
+          return cmp != 0 ? cmp : a.key.compareTo(b.key);
+        });
+
+      for (final cand in candidates) {
+        if (totalBytes + incomingBytes <= limit) break;
+        final f = blobFileFor(cand.key);
+        if (await f.exists()) {
+          await f.delete();
+          try {
+            if (await f.parent.list().isEmpty) {
+              await f.parent.delete();
+            }
+          } catch (_) {}
+        }
+        _entries.remove(cand.key);
+        totalBytes = (totalBytes - cand.value.sizeBytes).clamp(0, totalBytes);
+        freedBytes += cand.value.sizeBytes;
+        evictedHashes.add(cand.key);
+      }
+    }
+
+    await _saveIndex();
+    return CacheEvictionReport(
+      evictedHashes: evictedHashes,
+      freedBytes: freedBytes,
+      remainingBytes: totalBytes,
+    );
   }
 
   Future<String> quarantineBlob(String sha256Hex, {String reason = 'tamper'}) async {
     await init();
-    final norm = sha256Hex.trim().toLowerCase();
+    final norm = _normHash(sha256Hex);
     final src = blobFileFor(norm);
     final dstPath = p.join(
       _quarantineDir.path,
@@ -105,6 +382,8 @@ class OfflineCache {
     if (await src.exists()) {
       await src.rename(dstPath);
     }
+    _entries.remove(norm);
+    await _saveIndex();
     return dstPath;
   }
 }
@@ -146,6 +425,7 @@ class PrePlaybackGate {
       throw TamperDetectedException(event);
     }
 
+    await cache.touchBlob(expected, sizeBytes: await file.length());
     return file;
   }
 }
