@@ -519,9 +519,6 @@ Widget buildZoneTransitionWidget({
           if (v >= 0.999) {
             return safeInner;
           }
-          if (v <= 0.001) {
-            return const SizedBox.shrink();
-          }
           final sigma = (1.0 - v) * 12.0;
           return Opacity(
             opacity: v,
@@ -533,6 +530,120 @@ Widget buildZoneTransitionWidget({
         },
         child: child,
       );
+  }
+}
+
+/// Synchronized two-slot transition container driving both outgoing (1 -> 0) and
+/// incoming (0 -> 1) animations from a single AnimationController with identical duration.
+class ZoneTransitionSwitcher extends StatefulWidget {
+  final Widget child;
+  final ZoneTransitionType transitionType;
+  final TransitionDirection transitionDirection;
+
+  const ZoneTransitionSwitcher({
+    super.key,
+    required this.child,
+    required this.transitionType,
+    required this.transitionDirection,
+  });
+
+  Duration get duration => zoneTransitionDuration(transitionType);
+
+  @override
+  State<ZoneTransitionSwitcher> createState() => _ZoneTransitionSwitcherState();
+}
+
+class _ZoneTransitionSwitcherState extends State<ZoneTransitionSwitcher>
+    with SingleTickerProviderStateMixin {
+  Widget? _outgoingChild;
+  late Widget _currentChild;
+  late ZoneTransitionType _activeType;
+  late TransitionDirection _activeDirection;
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentChild = widget.child;
+    _activeType = widget.transitionType;
+    _activeDirection = widget.transitionDirection;
+    _controller = AnimationController(vsync: this, value: 1.0);
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed &&
+          mounted &&
+          _outgoingChild != null) {
+        setState(() {
+          _outgoingChild = null;
+        });
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ZoneTransitionSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.child.key != _currentChild.key) {
+      _outgoingChild = _currentChild;
+      _currentChild = widget.child;
+      _activeType = widget.transitionType;
+      _activeDirection = widget.transitionDirection;
+      final dur = zoneTransitionDuration(_activeType);
+      if (dur == Duration.zero) {
+        _outgoingChild = null;
+        _controller.stop();
+        _controller.value = 1.0;
+      } else {
+        _controller.duration = dur;
+        _controller.forward(from: 0.0);
+      }
+    } else {
+      _currentChild = widget.child;
+      if (!_controller.isAnimating) {
+        _activeType = widget.transitionType;
+        _activeDirection = widget.transitionDirection;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final outgoing = _outgoingChild;
+    final incomingWidget = KeyedSubtree(
+      key: ValueKey<Object?>(_currentChild.key ?? 'current'),
+      child: buildZoneTransitionWidget(
+        type: _activeType,
+        direction: _activeDirection,
+        isIncoming: true,
+        child: _currentChild,
+        animation: _controller,
+      ),
+    );
+    if (outgoing == null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [incomingWidget],
+      );
+    }
+    final outgoingWidget = KeyedSubtree(
+      key: ValueKey<Object?>(outgoing.key ?? 'outgoing'),
+      child: buildZoneTransitionWidget(
+        type: _activeType,
+        direction: _activeDirection,
+        isIncoming: false,
+        child: outgoing,
+        animation: ReverseAnimation(_controller),
+      ),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [outgoingWidget, incomingWidget],
+    );
   }
 }
 

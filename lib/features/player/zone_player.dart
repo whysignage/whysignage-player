@@ -106,19 +106,21 @@ class _ZonePlayerState extends State<ZonePlayer> {
   DateTime? _localItemStartedAt;
   File? _verifiedFile;
   String? _tamperNotice;
-  String? _loadedKey;
+  String? _displayedKey;
+  String? _loadingKey;
   String? _prebufferedKey;
   String _activeType = 'image';
-  PlaylistItemSpec? _currentItem;
+  PlaylistItemSpec? _displayedItem;
   AssetSpec? _activeAsset;
   bool? _activeItemAudioOverride;
-  ZoneTransitionType _activeTransitionType = ZoneTransitionType.fade;
+  ZoneTransitionType _activeTransitionType = ZoneTransitionType.none;
   TransitionDirection _activeTransitionDirection = TransitionDirection.left;
   String? _activeUrl;
   bool _activeInteractive = false;
   DateTime? _itemStartedAt;
   String? _activeMediaId;
   String _activeFilename = '';
+  int _syncGeneration = 0;
   final Set<String> _quarantinedMediaIds = {};
 
   @override
@@ -206,19 +208,18 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (oldWidget.cacheRevision != widget.cacheRevision) {
       _quarantinedMediaIds.clear();
       _tamperNotice = null;
-      _loadedKey = null;
-      _syncSchedule();
+      _loadingKey = null;
+      unawaited(_syncSchedule());
     }
 
     if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
         oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
       _boundaryTimer?.cancel();
       _boundaryTimer = null;
-      _loadedKey = null;
-      _currentItem = null;
+      _loadingKey = null;
       _localLoopIndex = 0;
       _localItemStartedAt = null;
-      _syncSchedule();
+      unawaited(_syncSchedule(fromPlaylistUpdate: true));
     }
   }
 
@@ -337,7 +338,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     });
   }
 
-  Future<void> _syncSchedule() async {
+  Future<void> _syncSchedule({bool fromPlaylistUpdate = false}) async {
     final now = DateTime.fromMillisecondsSinceEpoch(widget.clock.nowUtcMs(), isUtc: true);
     final decision = PlaybackPriorityEngine.resolveZonePlayback(
       nowUtc: now,
@@ -417,7 +418,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       interactive = item.interactiveOverride ?? widget.zone.interactive;
 
       if (pl.syncEnabled &&
-          (_loadedKey != itemKey || _boundaryTimer == null || !_boundaryTimer!.isActive)) {
+          (_displayedKey != itemKey || _boundaryTimer == null || !_boundaryTimer!.isActive)) {
         _scheduleExactSyncBoundary(now, pl, activeItems);
       }
     }
@@ -434,21 +435,30 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
-    final resolvedTransition = resolveTransitionBetween(
-      playlist: widget.playlist,
-      previousItem: _currentItem ?? resolvedItem,
-      nextItem: resolvedItem,
-    );
-
-    if (_loadedKey == itemKey) {
-      // Never overwrite _activeTransitionType / _activeTransitionDirection while an item is
-      // already active: doing so aborts an in-flight transition (e.g. 3D flip) mid-animation!
-      if (resolvedItem != null &&
-          (_currentItem?.transition != resolvedItem.transition ||
-              _currentItem?.transitionDirection != resolvedItem.transitionDirection ||
-              _currentItem?.transitionOverride != resolvedItem.transitionOverride ||
+    if (_displayedKey == itemKey) {
+      if (fromPlaylistUpdate && resolvedItem != null) {
+        final editedTransition = resolveTransitionBetween(
+          playlist: widget.playlist,
+          previousItem: resolvedItem,
+          nextItem: resolvedItem,
+        );
+        _displayedItem = resolvedItem;
+        _activeItemAudioOverride = resolvedItem.audioEnabled;
+        _applyAudio();
+        if (mounted &&
+            (_activeTransitionType != editedTransition.type ||
+                _activeTransitionDirection != editedTransition.direction)) {
+          setState(() {
+            _activeTransitionType = editedTransition.type;
+            _activeTransitionDirection = editedTransition.direction;
+          });
+        }
+      } else if (resolvedItem != null &&
+          (_displayedItem?.transition != resolvedItem.transition ||
+              _displayedItem?.transitionDirection != resolvedItem.transitionDirection ||
+              _displayedItem?.transitionOverride != resolvedItem.transitionOverride ||
               _activeItemAudioOverride != resolvedItem.audioEnabled)) {
-        _currentItem = resolvedItem;
+        _displayedItem = resolvedItem;
         _activeItemAudioOverride = resolvedItem.audioEnabled;
         _applyAudio();
       }
@@ -502,11 +512,25 @@ class _ZonePlayerState extends State<ZonePlayer> {
       return;
     }
 
+    if (_loadingKey == itemKey && !fromPlaylistUpdate) {
+      return;
+    }
+
+    final gen = ++_syncGeneration;
+    _loadingKey = itemKey;
+    final previousDisplayedItem = _displayedItem;
+    final resolvedTransition = previousDisplayedItem == null
+        ? (type: ZoneTransitionType.none, direction: TransitionDirection.left)
+        : resolveTransitionBetween(
+            playlist: widget.playlist,
+            previousItem: previousDisplayedItem,
+            nextItem: resolvedItem,
+          );
+
     final previousType = _activeType;
     final previousSlot = _activeVideoSlot;
 
     _flushActivePop();
-    _loadedKey = itemKey;
     _itemStartedAt = DateTime.now().toUtc();
     _activeMediaId = mediaId;
     _activeFilename = '';
@@ -533,8 +557,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
               widget.playlist!.items.any((it) =>
                   it.mediaId == null || !_quarantinedMediaIds.contains(it.mediaId));
           if (hasAlternative) {
-            _loadedKey = null;
-            if (mounted) {
+            _loadingKey = null;
+            if (mounted && gen == _syncGeneration) {
               unawaited(_syncSchedule());
             }
             return;
@@ -546,6 +570,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
         }
       }
     }
+
+    if (!mounted || gen != _syncGeneration) return;
 
     final isNextVideoLike = type == 'video' || type == 'stream' || type == 'audio';
     final wasVideoLike = previousType == 'video' || previousType == 'stream' || previousType == 'audio';
@@ -577,9 +603,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
         await targetPlayer.setVolume(incomingVol);
         _applyMpvChromaFallback(targetPlayer, asset?.chromaKey);
         await targetPlayer.open(Media(mediaTarget), play: true);
-        if (seekMs > 250) {
-          await targetPlayer.seek(Duration(milliseconds: seekMs));
-        }
+        if (!mounted || gen != _syncGeneration) return;
+        await targetPlayer.seek(Duration(milliseconds: seekMs > 250 ? seekMs : 0));
         if (type != 'audio' && (targetPlayer.state.width ?? 0) <= 0) {
           try {
             await targetPlayer.stream.width
@@ -590,12 +615,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
-    if (!mounted) return;
+    if (!mounted || gen != _syncGeneration) return;
     setState(() {
+      _loadingKey = null;
+      _displayedKey = itemKey;
       _verifiedFile = resolvedFile;
       _tamperNotice = tamperErr;
       _activeType = type;
-      _currentItem = resolvedItem;
+      _displayedItem = resolvedItem;
       _activeAsset = asset;
       _activeItemAudioOverride = resolvedItem?.audioEnabled;
       _activeTransitionType = resolvedTransition.type;
@@ -644,7 +671,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   Widget _buildActiveChild(BoxFit boxFit) {
     final pl = widget.playlist;
     final hasOverrides = widget.zoneOverrides.isNotEmpty;
-    if ((pl == null || pl.items.isEmpty) && !hasOverrides && _loadedKey == null) {
+    if ((pl == null || pl.items.isEmpty) && !hasOverrides && _displayedKey == null) {
       return _ZonePlaceholder(
         title: widget.zone.name,
         subtitle: widget.zone.audioEnabled ? 'Audio ${widget.zone.volume}%' : 'Muto',
@@ -666,13 +693,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
             _videoControllers.length > _activeVideoSlot ? _videoControllers[_activeVideoSlot] : null;
         final videoWidget = controller != null
             ? Video(
-                key: ValueKey('video-slot-$_activeVideoSlot-${_loadedKey ?? ''}'),
+                key: ValueKey('video-slot-$_activeVideoSlot-${_displayedKey ?? ''}'),
                 controller: controller,
                 fit: boxFit,
                 fill: Colors.transparent,
                 controls: NoVideoControls,
               )
-            : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${_loadedKey ?? ''}');
+            : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${_displayedKey ?? ''}');
         return ChromaKeyFilter(
           chromaKey: _activeAsset?.chromaKey,
           fit: boxFit,
@@ -704,7 +731,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
             : _ZonePlaceholder(
                 title: widget.zone.name,
                 subtitle:
-                    'Audio: ${_activeFilename.isNotEmpty ? _activeFilename : (_loadedKey ?? '')}',
+                    'Audio: ${_activeFilename.isNotEmpty ? _activeFilename : (_displayedKey ?? '')}',
               );
       case 'pdf':
         return _verifiedFile != null
@@ -734,33 +761,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
   Widget build(BuildContext context) {
     final boxFit = _resolveBoxFit();
     final zoneBg = _resolveZoneBackground();
-    final currentKey = ValueKey(_loadedKey ?? 'empty');
-    final switchDuration = zoneTransitionDuration(_activeTransitionType);
+    final currentKey = ValueKey(_displayedKey ?? 'empty');
 
     final Widget activeChild = SizedBox.expand(
       key: currentKey,
       child: _buildActiveChild(boxFit),
     );
 
-    final Widget transitioned = AnimatedSwitcher(
-      duration: switchDuration,
-      reverseDuration: switchDuration,
-      layoutBuilder: (currentChild, previousChildren) {
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ...previousChildren,
-            if (currentChild != null) currentChild,
-          ],
-        );
-      },
-      transitionBuilder: (child, animation) => buildZoneTransitionWidget(
-        type: _activeTransitionType,
-        direction: _activeTransitionDirection,
-        isIncoming: child.key == currentKey,
-        child: child,
-        animation: animation,
-      ),
+    final Widget transitioned = ZoneTransitionSwitcher(
+      transitionType: _activeTransitionType,
+      transitionDirection: _activeTransitionDirection,
       child: activeChild,
     );
 

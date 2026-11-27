@@ -306,10 +306,10 @@ void main() {
     expect(find.byKey(const ValueKey('pl:pl-sync:item-2:med-2:1000')), findsOneWidget);
     expect(find.byType(SlideTransition), findsWidgets);
 
-    final switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    final switcher = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
     expect(switcher.duration, const Duration(milliseconds: 450));
 
-    // Updating transition to 'none' switches AnimatedSwitcher duration to Duration.zero
+    // Updating transition to 'none' switches ZoneTransitionSwitcher duration to Duration.zero
     const nonePlaylist = PlaylistSpec(
       id: 'pl-sync',
       name: 'Synced None',
@@ -349,7 +349,7 @@ void main() {
       ),
     );
     await tester.pump();
-    final noneSwitcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    final noneSwitcher = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
     expect(noneSwitcher.duration, Duration.zero);
   });
 
@@ -634,7 +634,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('pl:pl-cross:img-2:m-img:1000')), findsOneWidget);
-    final switcherFinder = find.byType(AnimatedSwitcher);
+    final switcherFinder = find.byType(ZoneTransitionSwitcher);
     expect(
       find.descendant(of: switcherFinder, matching: find.byType(FadeTransition)),
       findsWidgets,
@@ -718,7 +718,7 @@ void main() {
     );
   });
 
-  testWidgets('ZonePlayer uses 800ms WipeClipper inside AnimatedSwitcher for wipe transitions',
+  testWidgets('ZonePlayer uses 800ms WipeClipper inside ZoneTransitionSwitcher for wipe transitions',
       (tester) async {
     final clock = _FakeNtpClock()..fakeNowMs = 1700000000900;
     const zone = ZoneSpec(
@@ -767,12 +767,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 200));
 
-    final switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    final switcher = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
     expect(switcher.duration, equals(const Duration(milliseconds: 800)));
 
     final clipRects = tester
         .widgetList<ClipRect>(
-          find.descendant(of: find.byType(AnimatedSwitcher), matching: find.byType(ClipRect)),
+          find.descendant(of: find.byType(ZoneTransitionSwitcher), matching: find.byType(ClipRect)),
         )
         .where((cr) => cr.clipper is WipeClipper)
         .toList();
@@ -1280,14 +1280,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 100));
 
-    var switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    var switcher = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
     expect(switcher.duration, equals(zoneTransitionDuration(ZoneTransitionType.flip)));
 
     // Simulate tickTimer firing 400ms later (total 620ms, so 500ms tick has fired while STILL mid-flip):
     // duration MUST remain flip (700ms), NOT overwritten to fadeBlack (800ms)!
     clock.fakeNowMs = 1700000001420;
     await tester.pump(const Duration(milliseconds: 400));
-    switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    switcher = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
     expect(switcher.duration, equals(zoneTransitionDuration(ZoneTransitionType.flip)));
     expect(
       find.byKey(const ValueKey('pl:pl-flip-no-abort:item-fb:m-fb:1000')),
@@ -1341,5 +1341,122 @@ void main() {
         );
       }
     }
+  });
+
+  testWidgets('ZonePlayer applies exact transition in playlist order and keeps outgoing lockstep with incoming',
+      (tester) async {
+    final clock = _FakeNtpClock()..fakeNowMs = 1700000000900;
+    const zone = ZoneSpec(
+      id: 'main',
+      name: 'Main',
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      zIndex: 1,
+      audioEnabled: false,
+      volume: 0,
+      interactive: false,
+      playlistId: 'pl-ordered-seq',
+    );
+    // Sequence: #1 (zoom 450ms) -> #2 (cube up 750ms) -> #3 (blur 700ms) -> #1
+    const playlist = PlaylistSpec(
+      id: 'pl-ordered-seq',
+      name: 'Ordered Transitions',
+      syncEnabled: true,
+      epochAnchorMs: 1700000000000,
+      defaultTransition: 'fade',
+      defaultTransitionDirection: 'left',
+      items: [
+        PlaylistItemSpec(
+          id: 's1',
+          mediaId: 'm1',
+          type: 'image',
+          durationMs: 1000,
+          order: 0,
+          transition: 'zoom',
+          transitionDirection: 'left',
+          transitionOverride: true,
+        ),
+        PlaylistItemSpec(
+          id: 's2',
+          mediaId: 'm2',
+          type: 'image',
+          durationMs: 1000,
+          order: 1,
+          transition: 'cube',
+          transitionDirection: 'up',
+          transitionOverride: true,
+        ),
+        PlaylistItemSpec(
+          id: 's3',
+          mediaId: 'm3',
+          type: 'image',
+          durationMs: 1000,
+          order: 2,
+          transition: 'blur',
+          transitionDirection: 'left',
+          transitionOverride: true,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ZonePlayer(
+          zone: zone,
+          playlist: playlist,
+          assetsById: const {},
+          signedEnvelope: null,
+          pinnedServerPubKey: null,
+          gate: null,
+          clock: clock,
+          enableMediaKit: false,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Initial mount of #1 has no phantom outgoing->incoming transition (none / 0ms)
+    var sw = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
+    expect(sw.transitionType, equals(ZoneTransitionType.none));
+    expect(find.byKey(const ValueKey('pl:pl-ordered-seq:s1:m1:1000')), findsOneWidget);
+
+    // #1 -> #2 MUST apply #1's zoom (450ms)
+    clock.fakeNowMs = 1700000001020;
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    sw = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
+    expect(sw.transitionType, equals(ZoneTransitionType.zoom));
+    expect(find.byKey(const ValueKey('pl:pl-ordered-seq:s2:m2:1000')), findsOneWidget);
+
+    // Finish zoom before crossing into #3
+    clock.fakeNowMs = 1700000001900;
+    await tester.pump(const Duration(milliseconds: 800));
+
+    // #2 -> #3 MUST apply #2's cube up (750ms) AND keep #2 outgoing alive lockstep past 450ms (e.g. at 600ms)
+    clock.fakeNowMs = 1700000002020;
+    await tester.pump(const Duration(milliseconds: 120));
+    sw = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
+    expect(sw.transitionType, equals(ZoneTransitionType.cube));
+    expect(sw.transitionDirection, equals(TransitionDirection.up));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byKey(const ValueKey('pl:pl-ordered-seq:s2:m2:1000')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pl:pl-ordered-seq:s3:m3:1000')), findsOneWidget);
+
+    // Finish cube before crossing back into #1
+    clock.fakeNowMs = 1700000002900;
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // #3 -> #1 MUST apply #3's blur (700ms)
+    clock.fakeNowMs = 1700000003020;
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+    sw = tester.widget<ZoneTransitionSwitcher>(find.byType(ZoneTransitionSwitcher));
+    expect(sw.transitionType, equals(ZoneTransitionType.blur));
+    expect(find.byKey(const ValueKey('pl:pl-ordered-seq:s1:m1:1000')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 900));
   });
 }
