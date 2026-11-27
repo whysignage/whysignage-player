@@ -15,6 +15,8 @@ import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
 import 'chroma_key_filter.dart';
+import 'data_bound_widget.dart';
+import 'emergency_alert_banner.dart';
 import 'interactive_controller.dart';
 import 'signage_webview.dart';
 import 'zone_transitions.dart';
@@ -50,6 +52,8 @@ class ZonePlayer extends StatefulWidget {
   final PlaylistSpec? playlist;
   final List<ZoneOverrideSpec> zoneOverrides;
   final Map<String, AssetSpec> assetsById;
+  final Map<String, DataSourceSnapshotSpec> dataSourcesById;
+  final Color accentColor;
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
   final PrePlaybackGate? gate;
@@ -71,6 +75,8 @@ class ZonePlayer extends StatefulWidget {
     required this.playlist,
     this.zoneOverrides = const [],
     required this.assetsById,
+    this.dataSourcesById = const {},
+    this.accentColor = const Color(0xFF2563EB),
     required this.signedEnvelope,
     required this.pinnedServerPubKey,
     required this.gate,
@@ -116,6 +122,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
   ZoneTransitionType _activeTransitionType = ZoneTransitionType.none;
   TransitionDirection _activeTransitionDirection = TransitionDirection.left;
   String? _activeUrl;
+  String? _activeDataSourceId;
+  String _activeWidgetLayout = 'table';
+  String _activeWidgetTitle = '';
+  ZoneOverrideSpec? _activeOverride;
   bool _activeInteractive = false;
   DateTime? _itemStartedAt;
   String? _activeMediaId;
@@ -173,7 +183,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (pl == null) return '';
     final itemsSig = pl.items
         .map((it) =>
-            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.durationMs}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
+            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.durationMs}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
         .join(',');
     return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }
@@ -213,7 +223,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
-        oldWidget.zoneOverrides.length != widget.zoneOverrides.length) {
+        oldWidget.zoneOverrides.length != widget.zoneOverrides.length ||
+        oldWidget.dataSourcesById.length != widget.dataSourcesById.length ||
+        (_activeDataSourceId != null &&
+            oldWidget.dataSourcesById[_activeDataSourceId]?.syncedAt !=
+                widget.dataSourcesById[_activeDataSourceId]?.syncedAt)) {
       _boundaryTimer?.cancel();
       _boundaryTimer = null;
       _loadingKey = null;
@@ -357,6 +371,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
     String? mediaId;
     String type;
     String? url;
+    String? dataSourceId;
+    String widgetLayout = 'table';
+    String widgetTitle = '';
+    ZoneOverrideSpec? activeOverride;
     PlaylistItemSpec? resolvedItem;
     bool interactive = widget.zone.interactive;
     var seekMs = decision.seekOffsetMs;
@@ -365,6 +383,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _boundaryTimer?.cancel();
       _boundaryTimer = null;
       final ov = decision.override!;
+      activeOverride = ov;
       itemKey = 'ov:${ov.id}';
       mediaId = ov.mediaId;
       type = ov.type;
@@ -411,10 +430,15 @@ class _ZonePlayerState extends State<ZonePlayer> {
         }
       }
       resolvedItem = item;
-      itemKey = 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
+      itemKey = item.type == 'databound'
+          ? 'pl:${pl.id}:${item.id}:${item.dataSourceId ?? ''}:${item.widgetLayout}:${item.durationMs}'
+          : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
+      dataSourceId = item.dataSourceId;
+      widgetLayout = item.widgetLayout;
+      widgetTitle = item.widgetTitle ?? '';
       interactive = item.interactiveOverride ?? widget.zone.interactive;
 
       if (pl.syncEnabled &&
@@ -628,6 +652,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _activeTransitionType = resolvedTransition.type;
       _activeTransitionDirection = resolvedTransition.direction;
       _activeUrl = url;
+      _activeDataSourceId = dataSourceId;
+      _activeWidgetLayout = widgetLayout;
+      _activeWidgetTitle = widgetTitle;
+      _activeOverride = activeOverride;
       _activeInteractive = interactive;
       _activeVideoSlot = nextSlot;
     });
@@ -751,6 +779,25 @@ class _ZonePlayerState extends State<ZonePlayer> {
             );
             widget.onDeeplink?.call(uri);
           },
+        );
+      case 'databound':
+        final ds = _activeDataSourceId != null
+            ? widget.dataSourcesById[_activeDataSourceId!]
+            : null;
+        return DataBoundWidget(
+          source: ds,
+          layout: _activeWidgetLayout,
+          title: _activeWidgetTitle,
+          accentColor: widget.accentColor,
+        );
+      case 'emergency':
+        if (_activeOverride != null) {
+          return EmergencyAlertBanner(alertOverride: _activeOverride!);
+        }
+        return _ZonePlaceholder(
+          title: 'ALLERTA EMERGENZA',
+          subtitle: _activeUrl ?? 'Avviso prioritario',
+          isWarning: true,
         );
       default:
         return _ZonePlaceholder(title: widget.zone.name, subtitle: _activeType);

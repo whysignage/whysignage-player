@@ -176,6 +176,7 @@ class MainFlutterWindow: NSWindow {
   private var savedNormalCollectionBehavior: NSWindow.CollectionBehavior?
   private var savedDisplayMode: CGDisplayMode?
   private var savedDisplayID: CGDirectDisplayID?
+  private var prevCpuTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
 
   // Allow borderless fullscreen / kiosk windows to stay key & receive ESC/K bursts.
   override var canBecomeKey: Bool {
@@ -257,6 +258,13 @@ class MainFlutterWindow: NSWindow {
         DispatchQueue.main.async {
           result(self.currentDisplayInfo())
         }
+      } else if call.method == "getSystemTelemetry" {
+        DispatchQueue.global(qos: .utility).async {
+          let payload = self.collectSystemTelemetry()
+          DispatchQueue.main.async {
+            result(payload)
+          }
+        }
       } else if call.method == "setCursorVisible" {
         let args = call.arguments as? [String: Any] ?? [:]
         let visible = args["visible"] as? Bool ?? true
@@ -300,6 +308,86 @@ class MainFlutterWindow: NSWindow {
       }
     }
     self.geolocationChannel = geoChannel
+  }
+
+  private func collectSystemTelemetry() -> [String: Any] {
+    var cpuPercent: Double = 0.0
+    var numCPUs: natural_t = 0
+    var cpuInfo: processor_info_array_t?
+    var numCpuInfo: mach_msg_type_number_t = 0
+    let cpuRes = host_processor_info(
+      mach_host_self(),
+      PROCESSOR_CPU_LOAD_INFO,
+      &numCPUs,
+      &cpuInfo,
+      &numCpuInfo
+    )
+    if cpuRes == KERN_SUCCESS, let info = cpuInfo {
+      defer {
+        vm_deallocate(
+          mach_task_self_,
+          vm_address_t(bitPattern: info),
+          vm_size_t(numCpuInfo) * vm_size_t(MemoryLayout<integer_t>.stride)
+        )
+      }
+      var user: UInt64 = 0
+      var system: UInt64 = 0
+      var idle: UInt64 = 0
+      var nice: UInt64 = 0
+      for i in 0..<Int(numCPUs) {
+        let base = i * Int(CPU_STATE_MAX)
+        user += UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_USER)]))
+        system += UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_SYSTEM)]))
+        idle += UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_IDLE)]))
+        nice += UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_NICE)]))
+      }
+      if let prev = prevCpuTicks {
+        let du = user >= prev.user ? user - prev.user : 0
+        let ds = system >= prev.system ? system - prev.system : 0
+        let di = idle >= prev.idle ? idle - prev.idle : 0
+        let dn = nice >= prev.nice ? nice - prev.nice : 0
+        let total = du + ds + di + dn
+        if total > 0 {
+          cpuPercent = (Double(du + ds + dn) / Double(total)) * 100.0
+        }
+      } else {
+        var loadAvg = [Double](repeating: 0.0, count: 3)
+        if getloadavg(&loadAvg, 3) > 0 {
+          cpuPercent = (loadAvg[0] / Double(max(1, Int(numCPUs)))) * 100.0
+        }
+      }
+      prevCpuTicks = (user: user, system: system, idle: idle, nice: nice)
+    }
+    cpuPercent = (min(100.0, max(0.0, cpuPercent)) * 10.0).rounded() / 10.0
+
+    var memoryFreeMb = 0
+    var vmStats = vm_statistics64()
+    var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
+    let vmRes = withUnsafeMutablePointer(to: &vmStats) { ptr in
+      ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+        host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &count)
+      }
+    }
+    if vmRes == KERN_SUCCESS {
+      var pageSize: vm_size_t = 0
+      host_page_size(mach_host_self(), &pageSize)
+      let freePages = UInt64(vmStats.free_count) + UInt64(vmStats.inactive_count) + UInt64(vmStats.speculative_count)
+      memoryFreeMb = Int((freePages * UInt64(pageSize)) / (1024 * 1024))
+    }
+
+    var diskFreeMb = 0
+    if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
+       let freeNum = attrs[.systemFreeSize] as? NSNumber {
+      diskFreeMb = Int(freeNum.uint64Value / (1024 * 1024))
+    }
+
+    let uptimeSec = max(0, Int(ProcessInfo.processInfo.systemUptime))
+    return [
+      "cpu_percent": cpuPercent,
+      "memory_free_mb": memoryFreeMb,
+      "disk_free_mb": diskFreeMb,
+      "uptime_sec": uptimeSec,
+    ]
   }
 
   private func currentDisplayInfo() -> [String: Any] {

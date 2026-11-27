@@ -19,6 +19,7 @@ import 'core/network/pairing_service.dart';
 import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
+import 'core/system/system_telemetry.dart';
 import 'core/triggers/hardware_trigger_watcher.dart';
 import 'core/triggers/local_trigger_listener.dart';
 import 'core/videowall/bezel_viewport.dart';
@@ -164,6 +165,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _kioskUnlockError;
   final TextEditingController _kioskPasswordCtrl = TextEditingController();
   final FocusNode _kioskPasswordFocus = FocusNode();
+  final SystemTelemetryCollector _sysTelemetry = SystemTelemetryCollector();
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -338,6 +340,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final conn = ServerConnector(identity: id);
     try {
       final supTel = await _supervisor.fetchTelemetry();
+      final localTel = await _sysTelemetry.collect();
       if (supTel != null) {
         _clock.applyExternalOffset(supTel.ntpOffsetMs);
       } else {
@@ -351,17 +354,32 @@ class _WhySignageAppState extends State<WhySignageApp> {
       if (freshRes != null && freshRes.isNotEmpty) {
         _detectedResolution = freshRes;
       }
-      final uptimeSec = DateTime.now().toUtc().difference(_startedAt).inSeconds;
+      final fallbackUptime = DateTime.now().toUtc().difference(_startedAt).inSeconds;
+      final cpuPct = (supTel != null && supTel.cpuPercent > 0)
+          ? supTel.cpuPercent
+          : localTel.cpuPercent;
+      final memFreeMb = (supTel != null && supTel.memoryFreeMb > 0)
+          ? supTel.memoryFreeMb
+          : localTel.memoryFreeMb;
+      final diskFreeMb = (supTel != null && supTel.diskFreeMb > 0)
+          ? supTel.diskFreeMb
+          : localTel.diskFreeMb;
+      final socTempC = (supTel != null && supTel.socTempC > 0)
+          ? supTel.socTempC
+          : localTel.socTempC;
+      final uptimeSec = supTel != null
+          ? supTel.uptimeSec
+          : (localTel.uptimeSec > 0 ? localTel.uptimeSec : (fallbackUptime < 0 ? 0 : fallbackUptime));
+
       final sw = Stopwatch()..start();
       await conn.uploadTelemetry({
-        'cpu_percent': 0.0,
-        'memory_free_mb': supTel?.memoryFreeMb ?? 0,
-        'disk_free_mb': supTel?.diskFreeMb ?? 0,
-        'soc_temp_c': supTel?.socTempC ?? 0.0,
+        'cpu_percent': cpuPct,
+        'memory_free_mb': memFreeMb,
+        'disk_free_mb': diskFreeMb,
+        'soc_temp_c': socTempC,
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
-        'uptime_sec':
-            supTel != null ? supTel.uptimeSec : (uptimeSec < 0 ? 0 : uptimeSec),
+        'uptime_sec': uptimeSec,
         'app_version': '1.6.0',
         'template_id': _manifest?.template.id ?? '',
         if (_detectedResolution.isNotEmpty)

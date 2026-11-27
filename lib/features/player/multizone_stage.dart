@@ -9,6 +9,8 @@ import '../../core/models/manifest.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
 import 'interactive_controller.dart';
+import 'data_bound_widget.dart';
+import 'emergency_alert_banner.dart';
 import 'signage_webview.dart';
 import 'zone_player.dart';
 
@@ -113,6 +115,18 @@ Color parseLetterboxColor(String? raw) {
   return Color(parsed);
 }
 
+Color parseAccentColorHex(String? raw, {Color fallback = const Color(0xFF2563EB)}) {
+  final clean = raw?.trim().toLowerCase() ?? '';
+  if (clean.isEmpty || clean == '#6366f1') return fallback;
+  var hex = clean.startsWith('#') ? clean.substring(1) : clean;
+  if (hex.length == 6) {
+    hex = 'ff$hex';
+  }
+  final parsed = int.tryParse(hex, radix: 16);
+  if (parsed == null) return fallback;
+  return Color(parsed);
+}
+
 /// Renders a verified Manifest's multizone template or a built-in safe fallback screen.
 class MultizoneStage extends StatelessWidget {
   final Manifest? manifest;
@@ -186,6 +200,30 @@ class MultizoneStage extends StatelessWidget {
       }
       return standby;
     }
+    final nowUtc = DateTime.fromMillisecondsSinceEpoch(clock.nowUtcMs(), isUtc: true);
+    if (man != null && man.zoneOverrides.isNotEmpty) {
+      final globalDecision = PlaybackPriorityEngine.resolveZonePlayback(
+        nowUtc: nowUtc,
+        zoneId: '*',
+        overrides: man.zoneOverrides,
+      );
+      if (globalDecision.override != null &&
+          globalDecision.override!.priority == 1 &&
+          globalDecision.override!.type == 'emergency') {
+        Widget alert = Directionality(
+          textDirection: l10n.textDirection,
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            body: EmergencyAlertBanner(alertOverride: globalDecision.override!),
+          ),
+        );
+        if (screenshotBoundaryKey != null) {
+          alert = RepaintBoundary(key: screenshotBoundaryKey, child: alert);
+        }
+        return alert;
+      }
+    }
+
     TemplateSpec? activeTemplate;
     if (man != null) {
       final overrideId = interactiveController?.activeTemplateOverrideId;
@@ -198,37 +236,76 @@ class MultizoneStage extends StatelessWidget {
         }
       }
       activeTemplate ??= PlaybackPriorityEngine.resolveActiveTemplate(
-        nowUtc: DateTime.fromMillisecondsSinceEpoch(clock.nowUtcMs(), isUtc: true),
+        nowUtc: nowUtc,
         manifest: man,
       );
     }
 
+    final fallbackSpec = man?.fallback;
+    final brandAccent = parseAccentColorHex(fallbackSpec?.primaryColor);
+
     if (man == null || activeTemplate == null || activeTemplate.zones.isEmpty) {
+      final brandLabel = (fallbackSpec?.label.trim().isNotEmpty == true)
+          ? fallbackSpec!.label.trim()
+          : 'WhySignage';
+      final brandSubtitle = (fallbackSpec?.subtitle.trim().isNotEmpty == true)
+          ? fallbackSpec!.subtitle.trim()
+          : l10n.tr('waiting_content');
+      final logoUrl = fallbackSpec?.logoUrl.trim() ?? '';
+      final hidePowered = fallbackSpec?.hidePoweredBy ?? false;
+
       return Directionality(
         textDirection: l10n.textDirection,
         child: Scaffold(
-          backgroundColor: const Color(0xFF020617),
-          body: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.tv, size: 64, color: Color(0xFF6366F1)),
-                const SizedBox(height: 16),
-                Text(
-                  man?.fallback?.label ?? 'WhySignage',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
+          backgroundColor: const Color(0xFF0A0C10),
+          body: Stack(
+            children: [
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (logoUrl.isNotEmpty)
+                        Image.network(
+                          logoUrl,
+                          height: 72,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) =>
+                              Icon(Icons.tv, size: 64, color: brandAccent),
+                        )
+                      else
+                        Icon(Icons.tv, size: 64, color: brandAccent),
+                      const SizedBox(height: 16),
+                      Text(
+                        brandLabel,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        brandSubtitle,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  l10n.tr('waiting_content'),
-                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+              ),
+              if (!hidePowered)
+                const Positioned(
+                  right: 16,
+                  bottom: 12,
+                  child: Text(
+                    'Powered by WhySignage',
+                    style: TextStyle(color: Color(0xFF475569), fontSize: 11),
+                  ),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
       );
@@ -237,6 +314,7 @@ class MultizoneStage extends StatelessWidget {
     final resolvedTemplate = activeTemplate;
     final playlistsById = {for (final p in man.playlists) p.id: p};
     final assetsById = {for (final a in man.assets) a.id: a};
+    final dataSourcesById = {for (final d in man.dataSources) d.id: d};
     final sortedZones = [...resolvedTemplate.zones]
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
@@ -296,6 +374,8 @@ class MultizoneStage extends StatelessWidget {
                           playlist: playlistsById[activePlaylistId],
                           zoneOverrides: man.zoneOverrides,
                           assetsById: assetsById,
+                          dataSourcesById: dataSourcesById,
+                          accentColor: brandAccent,
                           signedEnvelope: signedEnvelope,
                           pinnedServerPubKey: pinnedServerPubKey,
                           gate: gate,

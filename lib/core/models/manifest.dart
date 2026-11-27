@@ -365,6 +365,7 @@ class Manifest {
   final BandwidthPolicySpec? bandwidthPolicy;
   final PowerScheduleSpec? powerSchedule;
   final FallbackSpec? fallback;
+  final List<DataSourceSnapshotSpec> dataSources;
   final List<String> allowedActions;
   final List<String> purgedAssetHashes;
   final bool hasLocation;
@@ -386,6 +387,7 @@ class Manifest {
     this.bandwidthPolicy,
     this.powerSchedule,
     this.fallback,
+    this.dataSources = const [],
     this.allowedActions = const [],
     this.purgedAssetHashes = const [],
     this.hasLocation = false,
@@ -437,6 +439,9 @@ class Manifest {
       fallback: json['fallback'] != null
           ? FallbackSpec.fromJson(json['fallback'] as Map<String, dynamic>)
           : null,
+      dataSources: ((json['data_sources'] as List<dynamic>?) ?? const [])
+          .map((e) => DataSourceSnapshotSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -470,6 +475,8 @@ class Manifest {
           'bandwidth_policy': bandwidthPolicy!.toJson(),
         if (powerSchedule != null) 'power_schedule': powerSchedule!.toJson(),
         if (fallback != null) 'fallback': fallback!.toJson(),
+        if (dataSources.isNotEmpty)
+          'data_sources': dataSources.map((d) => d.toJson()).toList(),
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
         if (purgedAssetHashes.isNotEmpty)
           'purged_asset_hashes': purgedAssetHashes,
@@ -477,20 +484,80 @@ class Manifest {
       };
 }
 
+class DataSourceSnapshotSpec {
+  final String id;
+  final String name;
+  final String kind;
+  final List<Map<String, dynamic>> cachedRows;
+  final String syncedAt;
+
+  const DataSourceSnapshotSpec({
+    required this.id,
+    this.name = '',
+    this.kind = 'manual',
+    this.cachedRows = const [],
+    this.syncedAt = '',
+  });
+
+  factory DataSourceSnapshotSpec.fromJson(Map<String, dynamic> json) {
+    final rawRows = (json['cached_rows'] as List<dynamic>?) ?? const [];
+    return DataSourceSnapshotSpec(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      kind: json['kind'] as String? ?? 'manual',
+      cachedRows: rawRows
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList(),
+      syncedAt: json['synced_at'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        if (name.isNotEmpty) 'name': name,
+        if (kind.isNotEmpty) 'kind': kind,
+        'cached_rows': cachedRows,
+        if (syncedAt.isNotEmpty) 'synced_at': syncedAt,
+      };
+}
+
 class FallbackSpec {
   final String mode;
   final String label;
+  final String subtitle;
+  final String logoUrl;
+  final String primaryColor;
+  final bool hidePoweredBy;
 
-  const FallbackSpec({required this.mode, required this.label});
+  const FallbackSpec({
+    required this.mode,
+    required this.label,
+    this.subtitle = '',
+    this.logoUrl = '',
+    this.primaryColor = '',
+    this.hidePoweredBy = false,
+  });
 
   factory FallbackSpec.fromJson(Map<String, dynamic> json) {
     return FallbackSpec(
       mode: json['mode'] as String? ?? 'built_in_brand',
       label: json['label'] as String? ?? 'WhySignage',
+      subtitle: json['subtitle'] as String? ?? '',
+      logoUrl: json['logo_url'] as String? ?? '',
+      primaryColor: json['primary_color'] as String? ?? '',
+      hidePoweredBy: json['hide_powered_by'] as bool? ?? false,
     );
   }
 
-  Map<String, dynamic> toJson() => {'mode': mode, 'label': label};
+  Map<String, dynamic> toJson() => {
+        'mode': mode,
+        'label': label,
+        if (subtitle.isNotEmpty) 'subtitle': subtitle,
+        if (logoUrl.isNotEmpty) 'logo_url': logoUrl,
+        if (primaryColor.isNotEmpty) 'primary_color': primaryColor,
+        if (hidePoweredBy) 'hide_powered_by': hidePoweredBy,
+      };
 }
 
 class TemplateSpec {
@@ -727,6 +794,9 @@ class PlaylistItemSpec {
   final bool? audioEnabled;
   final bool? interactiveOverride;
   final String? url;
+  final String? dataSourceId;
+  final String widgetLayout;
+  final String? widgetTitle;
   final ItemScheduleRule? scheduleRule;
 
   const PlaylistItemSpec({
@@ -741,10 +811,14 @@ class PlaylistItemSpec {
     this.audioEnabled,
     this.interactiveOverride,
     this.url,
+    this.dataSourceId,
+    this.widgetLayout = 'table',
+    this.widgetTitle,
     this.scheduleRule,
   });
 
   factory PlaylistItemSpec.fromJson(Map<String, dynamic> json) {
+    final rawLayout = (json['widget_layout'] as String?)?.trim() ?? '';
     return PlaylistItemSpec(
       id: json['id'] as String? ?? '',
       mediaId: json['media_id'] as String?,
@@ -757,6 +831,9 @@ class PlaylistItemSpec {
       audioEnabled: json['audio_enabled'] as bool?,
       interactiveOverride: json['interactive_override'] as bool?,
       url: json['url'] as String?,
+      dataSourceId: json['data_source_id'] as String?,
+      widgetLayout: rawLayout.isNotEmpty ? rawLayout : 'table',
+      widgetTitle: json['widget_title'] as String?,
       scheduleRule: json['schedule_rule'] != null
           ? ItemScheduleRule.fromJson(
               json['schedule_rule'] as Map<String, dynamic>,
@@ -779,6 +856,12 @@ class PlaylistItemSpec {
         if (interactiveOverride != null)
           'interactive_override': interactiveOverride,
         if (url != null) 'url': url,
+        if (dataSourceId != null && dataSourceId!.isNotEmpty)
+          'data_source_id': dataSourceId,
+        if (widgetLayout.isNotEmpty && widgetLayout != 'table')
+          'widget_layout': widgetLayout,
+        if (widgetTitle != null && widgetTitle!.isNotEmpty)
+          'widget_title': widgetTitle,
         if (scheduleRule != null) 'schedule_rule': scheduleRule!.toJson(),
       };
 }

@@ -16,6 +16,7 @@ class SupervisorSyncStatus {
 }
 
 class SupervisorTelemetry {
+  final double cpuPercent;
   final int memoryFreeMb;
   final int diskFreeMb;
   final double socTempC;
@@ -24,6 +25,7 @@ class SupervisorTelemetry {
   final String ntpServer;
 
   const SupervisorTelemetry({
+    this.cpuPercent = 0.0,
     required this.memoryFreeMb,
     required this.diskFreeMb,
     required this.socTempC,
@@ -88,6 +90,7 @@ class SupervisorBridge {
       if (resp.statusCode != 200) return null;
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
       return SupervisorTelemetry(
+        cpuPercent: (data['cpu_percent'] as num?)?.toDouble() ?? 0.0,
         memoryFreeMb: (data['memory_free_mb'] as num?)?.toInt() ?? 0,
         diskFreeMb: (data['disk_free_mb'] as num?)?.toInt() ?? 0,
         socTempC: (data['soc_temp_c'] as num?)?.toDouble() ?? 0.0,
