@@ -39,5 +39,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSLocationUsageDescription</key>
+	<string>WhySignage Player utilizza la posizione del dispositivo per posizionare automaticamente il display sulla mappa della flotta quando richiesto.</string>
 </dict>
 </plist>

@@ -343,6 +343,7 @@ class Manifest {
   final FallbackSpec? fallback;
   final List<String> allowedActions;
   final List<String> purgedAssetHashes;
+  final bool hasLocation;
 
   const Manifest({
     required this.version,
@@ -363,6 +364,7 @@ class Manifest {
     this.fallback,
     this.allowedActions = const [],
     this.purgedAssetHashes = const [],
+    this.hasLocation = false,
   });
 
   factory Manifest.fromJson(Map<String, dynamic> json) {
@@ -418,6 +420,7 @@ class Manifest {
           ((json['purged_asset_hashes'] as List<dynamic>?) ?? const [])
               .map((e) => e.toString())
               .toList(),
+      hasLocation: json['has_location'] as bool? ?? false,
     );
   }
 
@@ -446,6 +449,7 @@ class Manifest {
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
         if (purgedAssetHashes.isNotEmpty)
           'purged_asset_hashes': purgedAssetHashes,
+        if (hasLocation) 'has_location': hasLocation,
       };
 }
 

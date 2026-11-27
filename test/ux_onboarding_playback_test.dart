@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:whysignage_player/core/cache/offline_cache.dart';
 import 'package:whysignage_player/core/crypto/signage_crypto.dart';
 import 'package:whysignage_player/core/kiosk/kiosk_window_controller.dart';
+import 'package:whysignage_player/core/location/device_geolocation.dart';
 import 'package:whysignage_player/core/models/device_identity.dart';
 import 'package:whysignage_player/core/models/manifest.dart';
 import 'package:whysignage_player/core/network/device_ws_client.dart';
@@ -970,5 +971,95 @@ void main() {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  test('DeviceLocationFix enforces 150m precision threshold and DeviceGeolocationBridge handles OS channels', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    const preciseFix = DeviceLocationFix(
+      status: GeolocationStatus.ok,
+      lat: 45.4642,
+      lng: 9.19,
+      accuracyMeters: 25.0,
+      source: 'macos_corelocation',
+    );
+    expect(preciseFix.isPrecise(), isTrue);
+    expect(preciseFix.toReportPayload(force: false)['force'], isFalse);
+
+    const impreciseFix = DeviceLocationFix(
+      status: GeolocationStatus.ok,
+      lat: 45.4642,
+      lng: 9.19,
+      accuracyMeters: 250.0,
+      source: 'macos_corelocation',
+    );
+    expect(impreciseFix.isPrecise(), isFalse);
+
+    const zeroAccuracy = DeviceLocationFix(
+      status: GeolocationStatus.ok,
+      lat: 45.4642,
+      lng: 9.19,
+      accuracyMeters: 0.0,
+    );
+    expect(zeroAccuracy.isPrecise(), isFalse);
+
+    const nullIsland = DeviceLocationFix(
+      status: GeolocationStatus.ok,
+      lat: 0.0,
+      lng: 0.0,
+      accuracyMeters: 10.0,
+    );
+    expect(nullIsland.isPrecise(), isFalse);
+
+    const deniedFix = DeviceLocationFix(
+      status: GeolocationStatus.denied,
+      lat: 45.4642,
+      lng: 9.19,
+      accuracyMeters: 10.0,
+    );
+    expect(deniedFix.isPrecise(), isFalse);
+
+    final manifest = Manifest.fromJson({
+      'version': 1,
+      'manifest_id': 'm-loc',
+      'workspace_id': 'ws-1',
+      'device_id': 'dev-1',
+      'issued_at_utc': '2026-11-27T12:00:00Z',
+      'template': {'id': 'tpl-1', 'name': 'Main', 'width': 1920, 'height': 1080, 'zones': []},
+      'playlists': [],
+      'assets': [],
+      'has_location': true,
+    });
+    expect(manifest.hasLocation, isTrue);
+    expect(manifest.toJson()['has_location'], isTrue);
+
+    // Bridge with mock channel
+    const geoChannel = MethodChannel('whysignage/geolocation_test');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(geoChannel, (call) async {
+      expect(call.method, equals('getCurrentLocation'));
+      return <Object?, Object?>{
+        'status': 'ok',
+        'lat': 45.4642,
+        'lng': 9.19,
+        'accuracy_meters': 19.5,
+        'source': 'macos_corelocation',
+      };
+    });
+
+    const bridge = DeviceGeolocationBridge(geoChannel);
+    final fix = await bridge.getCurrentLocation();
+    expect(fix.isPrecise(), isTrue);
+    expect(fix.lat, equals(45.4642));
+    expect(fix.accuracyMeters, equals(19.5));
+
+    // MissingPluginException falls back cleanly to unavailable
+    const missingBridge = DeviceGeolocationBridge(MethodChannel('whysignage/missing_geo'));
+    final fallbackFix = await missingBridge.getCurrentLocation();
+    expect(fallbackFix.status, equals(GeolocationStatus.unavailable));
+    expect(fallbackFix.isPrecise(), isFalse);
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(geoChannel, null);
   });
 }

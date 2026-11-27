@@ -11,6 +11,7 @@ import 'core/cache/offline_cache.dart';
 import 'core/crypto/signage_crypto.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
 import 'core/kiosk/kiosk_window_controller.dart';
+import 'core/location/device_geolocation.dart';
 import 'core/models/device_identity.dart';
 import 'core/models/manifest.dart';
 import 'core/network/device_ws_client.dart';
@@ -115,6 +116,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final EdgePluginRegistry _edgeRegistry = EdgePluginRegistry();
   final List<Map<String, dynamic>> _edgeAiQueue = [];
   final WindowControlBridge _windowControl = const WindowControlBridge();
+  final DeviceGeolocationBridge _geolocation = const DeviceGeolocationBridge();
   final KioskEscapeDetector _escapeDetector = KioskEscapeDetector();
 
   DeviceIdentity? _identity;
@@ -122,6 +124,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _errorMsg;
   bool _busy = false;
   bool _showPoc = false;
+  bool _initialLocationAttempted = false;
+  bool _locatingInFlight = false;
 
   SignedManifestEnvelope? _envelope;
   Manifest? _manifest;
@@ -643,6 +647,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
           }
         } else if (cmd == 'check_ota' || cmd == 'ota_update') {
           unawaited(_checkAndApplyOta());
+        } else if (cmd == 'locate_device') {
+          unawaited(_performGeolocation(force: true));
         } else if (cmd == 'reset_session') {
           final ctrl = _interactiveCtrl;
           if (ctrl != null) unawaited(ctrl.resetSession());
@@ -675,6 +681,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _previewTimer = null;
         _stopLiveStream();
         _localKioskEscapeActive = false;
+        _initialLocationAttempted = false;
         _activeWindowMode = WindowModeState.normal;
         _lastRemoteWindowSig = WindowModeState.normal.signature;
         _escapeDetector.reset();
@@ -742,6 +749,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
         verified.deviceConfig,
         forceReapply: forceReapplyWindowMode,
       ));
+      if (verified.hasLocation) {
+        _initialLocationAttempted = true;
+      } else if (!_initialLocationAttempted) {
+        _initialLocationAttempted = true;
+        unawaited(_performGeolocation(force: false));
+      }
       final ntpSrv = verified.deviceConfig?.ntpServer ?? '';
       if (ntpSrv.isNotEmpty && ntpSrv != _lastNtpServer) {
         _lastNtpServer = ntpSrv;
@@ -767,6 +780,28 @@ class _WhySignageAppState extends State<WhySignageApp> {
       // Offline-First: retain last verified manifest
       debugPrint('Manifest sync failed: $e');
     } finally {
+      await conn.close();
+    }
+  }
+
+  Future<void> _performGeolocation({required bool force}) async {
+    if (_locatingInFlight) return;
+    final id = _identity;
+    if (id == null || id.pairingState != PairingState.approved) return;
+    _locatingInFlight = true;
+    final conn = ServerConnector(identity: id);
+    try {
+      final fix = await _geolocation.getCurrentLocation();
+      // Automatic initial check updates server only when OS fix is precise (<= 150m);
+      // on-demand server requests always report status/accuracy back so the UI can notify.
+      if (!force && !fix.isPrecise()) {
+        return;
+      }
+      await conn.reportDeviceLocation(fix, force: force);
+    } catch (_) {
+      // Non-fatal geolocation failure never disrupts signage playback
+    } finally {
+      _locatingInFlight = false;
       await conn.close();
     }
   }

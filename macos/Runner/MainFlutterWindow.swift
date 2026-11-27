@@ -1,8 +1,168 @@
 import Cocoa
+import CoreLocation
 import FlutterMacOS
+
+private final class MacGeolocationProvider: NSObject, CLLocationManagerDelegate {
+  private var manager: CLLocationManager?
+  private var pendingCompletions: [([String: Any]) -> Void] = []
+  private var bestLocation: CLLocation?
+  private var targetAccuracyMeters: Double = 150.0
+  private var timeoutTimer: Timer?
+  private var isRunning = false
+
+  func requestCurrentLocation(
+    maxAccuracyMeters: Double,
+    timeoutSeconds: Double,
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    DispatchQueue.main.async {
+      self.targetAccuracyMeters = maxAccuracyMeters > 0 ? maxAccuracyMeters : 150.0
+      self.pendingCompletions.append(completion)
+
+      if !CLLocationManager.locationServicesEnabled() {
+        self.finish(with: [
+          "status": "disabled",
+          "source": "macos_corelocation",
+        ])
+        return
+      }
+
+      let mgr = self.manager ?? CLLocationManager()
+      mgr.delegate = self
+      mgr.desiredAccuracy = kCLLocationAccuracyBest
+      mgr.distanceFilter = kCLDistanceFilterNone
+      self.manager = mgr
+
+      let status = mgr.authorizationStatus
+      if status == .denied || status == .restricted {
+        self.finish(with: [
+          "status": "denied",
+          "source": "macos_corelocation",
+        ])
+        return
+      }
+
+      if self.isRunning {
+        return
+      }
+      self.isRunning = true
+      self.bestLocation = nil
+
+      let effectiveTimeout = status == .notDetermined ? max(timeoutSeconds, 18.0) : max(timeoutSeconds, 4.0)
+      self.timeoutTimer?.invalidate()
+      self.timeoutTimer = Timer.scheduledTimer(withTimeInterval: effectiveTimeout, repeats: false) { [weak self] _ in
+        self?.handleTimeout()
+      }
+
+      mgr.startUpdatingLocation()
+    }
+  }
+
+  private func finish(with payload: [String: Any]) {
+    timeoutTimer?.invalidate()
+    timeoutTimer = nil
+    isRunning = false
+    manager?.stopUpdatingLocation()
+    bestLocation = nil
+    let completions = pendingCompletions
+    pendingCompletions.removeAll()
+    for cb in completions {
+      cb(payload)
+    }
+  }
+
+  private func payloadForLocation(_ loc: CLLocation) -> [String: Any] {
+    return [
+      "status": "ok",
+      "lat": loc.coordinate.latitude,
+      "lng": loc.coordinate.longitude,
+      "accuracy_meters": loc.horizontalAccuracy,
+      "source": "macos_corelocation",
+    ]
+  }
+
+  private func handleTimeout() {
+    if let best = bestLocation {
+      finish(with: payloadForLocation(best))
+      return
+    }
+    let status = manager?.authorizationStatus ?? .notDetermined
+    if status == .denied || status == .restricted {
+      finish(with: [
+        "status": "denied",
+        "source": "macos_corelocation",
+      ])
+    } else {
+      finish(with: [
+        "status": "timeout",
+        "source": "macos_corelocation",
+      ])
+    }
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    guard isRunning else { return }
+    let status = manager.authorizationStatus
+    if status == .denied || status == .restricted {
+      finish(with: [
+        "status": "denied",
+        "source": "macos_corelocation",
+      ])
+    } else if status == .authorizedAlways {
+      manager.startUpdatingLocation()
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard isRunning else { return }
+    for loc in locations {
+      if loc.horizontalAccuracy <= 0 {
+        continue
+      }
+      if abs(loc.timestamp.timeIntervalSinceNow) > 60 {
+        continue
+      }
+      if bestLocation == nil || loc.horizontalAccuracy < bestLocation!.horizontalAccuracy {
+        bestLocation = loc
+      }
+      if loc.horizontalAccuracy <= targetAccuracyMeters {
+        finish(with: payloadForLocation(loc))
+        return
+      }
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    guard isRunning else { return }
+    let nsErr = error as NSError
+    if nsErr.domain == kCLErrorDomain {
+      if nsErr.code == CLError.denied.rawValue {
+        finish(with: [
+          "status": "denied",
+          "source": "macos_corelocation",
+        ])
+        return
+      }
+      if nsErr.code == CLError.locationUnknown.rawValue {
+        return
+      }
+    }
+    if let best = bestLocation {
+      finish(with: payloadForLocation(best))
+    } else {
+      finish(with: [
+        "status": "unavailable",
+        "error": error.localizedDescription,
+        "source": "macos_corelocation",
+      ])
+    }
+  }
+}
 
 class MainFlutterWindow: NSWindow {
   private var windowControlChannel: FlutterMethodChannel?
+  private var geolocationChannel: FlutterMethodChannel?
+  private let geolocationProvider = MacGeolocationProvider()
   private var baseWindowTitle: String = "WhySignage Player"
   private var isBorderlessFullscreen = false
   private var isKioskActive = false
@@ -78,6 +238,31 @@ class MainFlutterWindow: NSWindow {
       }
     }
     self.windowControlChannel = channel
+
+    let geoChannel = FlutterMethodChannel(
+      name: "whysignage/geolocation",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    geoChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(["status": "unavailable", "source": "macos_corelocation"])
+        return
+      }
+      if call.method == "getCurrentLocation" {
+        let args = call.arguments as? [String: Any] ?? [:]
+        let maxAcc = (args["max_accuracy_meters"] as? NSNumber)?.doubleValue ?? 150.0
+        let timeoutSec = (args["timeout_sec"] as? NSNumber)?.doubleValue ?? 10.0
+        self.geolocationProvider.requestCurrentLocation(
+          maxAccuracyMeters: maxAcc,
+          timeoutSeconds: timeoutSec
+        ) { payload in
+          result(payload)
+        }
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.geolocationChannel = geoChannel
   }
 
   private func applyWindowMode(

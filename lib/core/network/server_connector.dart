@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../analytics/pop_recorder.dart';
 import '../cache/offline_cache.dart';
 import '../crypto/signage_crypto.dart';
+import '../location/device_geolocation.dart';
 import '../models/device_identity.dart';
 import '../models/manifest.dart';
 import '../wayfinder/wayfinder_models.dart';
@@ -278,6 +279,22 @@ class ServerConnector {
       body: utf8.encode(jsonEncode(framePayload)),
       signAsDevice: true,
     );
+  }
+
+  Future<Map<String, dynamic>?> reportDeviceLocation(
+    DeviceLocationFix fix, {
+    required bool force,
+  }) async {
+    if (identity.deviceId == null) return null;
+    final resp = await send(
+      method: 'POST',
+      path: '/api/v1/device/location',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(fix.toReportPayload(force: force))),
+      signAsDevice: true,
+    );
+    if (resp.statusCode != 200 || resp.body.isEmpty) return null;
+    return jsonDecode(resp.body) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>?> fetchLatestOtaEnvelope({
