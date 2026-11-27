@@ -247,6 +247,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Future<void> _loadWayfinderIfNeeded(String buildingId) async {
     if (_loadedBuildingId == buildingId) return;
     _loadedBuildingId = buildingId;
+    final inManifest = _manifest?.wayfinderBuildings
+        .where((b) => b.id == buildingId)
+        .firstOrNull;
+    if (inManifest != null) {
+      if (mounted) {
+        setState(() => _activeWayfinderBuilding = inManifest);
+      }
+      return;
+    }
     final id = _identity;
     if (id == null || id.pairingState != PairingState.approved) return;
     final conn = ServerConnector(identity: id);
@@ -1109,9 +1118,24 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Widget _wrapVideowallIfConfigured(Widget stage) {
     Widget current = stage;
     final vw = widget.videowallLayout;
+    final manifestTile = _manifest?.videowallTile;
     if (vw != null) {
       final viewport =
           TileViewport.compute(vw, widget.videowallRow, widget.videowallCol);
+      current = VideowallTileView(viewport: viewport, child: current);
+    } else if (manifestTile != null &&
+        manifestTile.cropW > 0 &&
+        manifestTile.cropH > 0) {
+      final viewport = TileViewport(
+        row: manifestTile.row,
+        col: manifestTile.col,
+        cropX: manifestTile.cropX,
+        cropY: manifestTile.cropY,
+        cropW: manifestTile.cropW,
+        cropH: manifestTile.cropH,
+        totalCanvasWidthMm: manifestTile.cols * 100.0,
+        totalCanvasHeightMm: manifestTile.rows * 100.0,
+      );
       current = VideowallTileView(viewport: viewport, child: current);
     }
     final effectiveRotation =
@@ -1266,6 +1290,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               enableMediaKit: widget.enableMediaKit,
               displayStandby: _displayStandby,
               cacheRevision: _cacheRevision,
+              pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
               onTamperDetected: _handleTamperDetected,
             ),
           ),
@@ -1306,11 +1331,17 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 screenshotBoundaryKey: _screenshotKey,
                 displayStandby: _displayStandby,
                 cacheRevision: _cacheRevision,
+                pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                 onTamperDetected: _handleTamperDetected,
               ),
             );
             if (wfId == null) return stage;
-            final bldg = _activeWayfinderBuilding ?? _fallbackWayfinderBuilding;
+            final manifestBuilding = _manifest?.wayfinderBuildings
+                .where((b) => b.id == wfId)
+                .firstOrNull;
+            final bldg = _activeWayfinderBuilding ??
+                manifestBuilding ??
+                _fallbackWayfinderBuilding;
             final kioskNodeId =
                 bldg.nodes.isNotEmpty ? bldg.nodes.first.id : 'kiosk';
             return Stack(

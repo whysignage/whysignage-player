@@ -195,6 +195,16 @@ class WayfinderBuilding {
             .map((e) => WayfinderPoi.fromJson(e as Map<String, dynamic>))
             .toList(),
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'default_locale': defaultLocale,
+        'floors': floors.map((f) => f.toJson()).toList(),
+        'nodes': nodes.map((n) => n.toJson()).toList(),
+        'edges': edges.map((e) => e.toJson()).toList(),
+        'pois': pois.map((p) => p.toJson()).toList(),
+      };
 }
 
 class WayfinderRouteStep {

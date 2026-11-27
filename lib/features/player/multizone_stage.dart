@@ -142,6 +142,7 @@ class MultizoneStage extends StatelessWidget {
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final bool displayStandby;
   final int cacheRevision;
+  final String pwaBaseUrl;
 
   const MultizoneStage({
     super.key,
@@ -158,6 +159,7 @@ class MultizoneStage extends StatelessWidget {
     this.onTamperDetected,
     this.displayStandby = false,
     this.cacheRevision = 0,
+    this.pwaBaseUrl = 'https://signage.local',
   });
 
   @override
@@ -315,6 +317,9 @@ class MultizoneStage extends StatelessWidget {
     final playlistsById = {for (final p in man.playlists) p.id: p};
     final assetsById = {for (final a in man.assets) a.id: a};
     final dataSourcesById = {for (final d in man.dataSources) d.id: d};
+    final wayfinderBuildingsById = {
+      for (final b in man.wayfinderBuildings) b.id: b,
+    };
     final sortedZones = [...resolvedTemplate.zones]
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
@@ -375,6 +380,9 @@ class MultizoneStage extends StatelessWidget {
                           zoneOverrides: man.zoneOverrides,
                           assetsById: assetsById,
                           dataSourcesById: dataSourcesById,
+                          wayfinderBuildingsById: wayfinderBuildingsById,
+                          pwaBaseUrl: pwaBaseUrl,
+                          locale: localeCode,
                           accentColor: brandAccent,
                           signedEnvelope: signedEnvelope,
                           pinnedServerPubKey: pinnedServerPubKey,

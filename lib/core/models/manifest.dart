@@ -1,5 +1,7 @@
 import 'dart:ui' show Color;
 
+import '../wayfinder/wayfinder_models.dart';
+
 class ChromaKeySpec {
   final bool enabled;
   final String color;
@@ -366,6 +368,8 @@ class Manifest {
   final PowerScheduleSpec? powerSchedule;
   final FallbackSpec? fallback;
   final List<DataSourceSnapshotSpec> dataSources;
+  final VideowallTileSpec? videowallTile;
+  final List<WayfinderBuilding> wayfinderBuildings;
   final List<String> allowedActions;
   final List<String> purgedAssetHashes;
   final bool hasLocation;
@@ -388,6 +392,8 @@ class Manifest {
     this.powerSchedule,
     this.fallback,
     this.dataSources = const [],
+    this.videowallTile,
+    this.wayfinderBuildings = const [],
     this.allowedActions = const [],
     this.purgedAssetHashes = const [],
     this.hasLocation = false,
@@ -442,6 +448,15 @@ class Manifest {
       dataSources: ((json['data_sources'] as List<dynamic>?) ?? const [])
           .map((e) => DataSourceSnapshotSpec.fromJson(e as Map<String, dynamic>))
           .toList(),
+      videowallTile: json['videowall_tile'] != null
+          ? VideowallTileSpec.fromJson(
+              json['videowall_tile'] as Map<String, dynamic>,
+            )
+          : null,
+      wayfinderBuildings:
+          ((json['wayfinder_buildings'] as List<dynamic>?) ?? const [])
+              .map((e) => WayfinderBuilding.fromJson(e as Map<String, dynamic>))
+              .toList(),
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -477,10 +492,68 @@ class Manifest {
         if (fallback != null) 'fallback': fallback!.toJson(),
         if (dataSources.isNotEmpty)
           'data_sources': dataSources.map((d) => d.toJson()).toList(),
+        if (videowallTile != null) 'videowall_tile': videowallTile!.toJson(),
+        if (wayfinderBuildings.isNotEmpty)
+          'wayfinder_buildings':
+              wayfinderBuildings.map((b) => b.toJson()).toList(),
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
         if (purgedAssetHashes.isNotEmpty)
           'purged_asset_hashes': purgedAssetHashes,
         if (hasLocation) 'has_location': hasLocation,
+      };
+}
+
+class VideowallTileSpec {
+  final String wallId;
+  final String wallName;
+  final int row;
+  final int col;
+  final int rows;
+  final int cols;
+  final double cropX;
+  final double cropY;
+  final double cropW;
+  final double cropH;
+
+  const VideowallTileSpec({
+    required this.wallId,
+    this.wallName = '',
+    required this.row,
+    required this.col,
+    this.rows = 1,
+    this.cols = 1,
+    required this.cropX,
+    required this.cropY,
+    required this.cropW,
+    required this.cropH,
+  });
+
+  factory VideowallTileSpec.fromJson(Map<String, dynamic> json) {
+    return VideowallTileSpec(
+      wallId: json['wall_id'] as String? ?? '',
+      wallName: json['wall_name'] as String? ?? '',
+      row: (json['row'] as num?)?.toInt() ?? 0,
+      col: (json['col'] as num?)?.toInt() ?? 0,
+      rows: (json['rows'] as num?)?.toInt() ?? 1,
+      cols: (json['cols'] as num?)?.toInt() ?? 1,
+      cropX: (json['crop_x'] as num?)?.toDouble() ?? 0.0,
+      cropY: (json['crop_y'] as num?)?.toDouble() ?? 0.0,
+      cropW: (json['crop_w'] as num?)?.toDouble() ?? 1.0,
+      cropH: (json['crop_h'] as num?)?.toDouble() ?? 1.0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'wall_id': wallId,
+        if (wallName.isNotEmpty) 'wall_name': wallName,
+        'row': row,
+        'col': col,
+        'rows': rows,
+        'cols': cols,
+        'crop_x': cropX,
+        'crop_y': cropY,
+        'crop_w': cropW,
+        'crop_h': cropH,
       };
 }
 
@@ -797,6 +870,7 @@ class PlaylistItemSpec {
   final String? dataSourceId;
   final String widgetLayout;
   final String? widgetTitle;
+  final String? wayfinderBuildingId;
   final ItemScheduleRule? scheduleRule;
 
   const PlaylistItemSpec({
@@ -814,6 +888,7 @@ class PlaylistItemSpec {
     this.dataSourceId,
     this.widgetLayout = 'table',
     this.widgetTitle,
+    this.wayfinderBuildingId,
     this.scheduleRule,
   });
 
@@ -834,6 +909,7 @@ class PlaylistItemSpec {
       dataSourceId: json['data_source_id'] as String?,
       widgetLayout: rawLayout.isNotEmpty ? rawLayout : 'table',
       widgetTitle: json['widget_title'] as String?,
+      wayfinderBuildingId: json['wayfinder_building_id'] as String?,
       scheduleRule: json['schedule_rule'] != null
           ? ItemScheduleRule.fromJson(
               json['schedule_rule'] as Map<String, dynamic>,
@@ -862,6 +938,8 @@ class PlaylistItemSpec {
           'widget_layout': widgetLayout,
         if (widgetTitle != null && widgetTitle!.isNotEmpty)
           'widget_title': widgetTitle,
+        if (wayfinderBuildingId != null && wayfinderBuildingId!.isNotEmpty)
+          'wayfinder_building_id': wayfinderBuildingId,
         if (scheduleRule != null) 'schedule_rule': scheduleRule!.toJson(),
       };
 }

@@ -14,6 +14,8 @@ import '../../core/models/manifest.dart';
 import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
+import '../../core/wayfinder/wayfinder_models.dart';
+import '../wayfinder/wayfinder_view.dart';
 import 'chroma_key_filter.dart';
 import 'data_bound_widget.dart';
 import 'emergency_alert_banner.dart';
@@ -53,6 +55,9 @@ class ZonePlayer extends StatefulWidget {
   final List<ZoneOverrideSpec> zoneOverrides;
   final Map<String, AssetSpec> assetsById;
   final Map<String, DataSourceSnapshotSpec> dataSourcesById;
+  final Map<String, WayfinderBuilding> wayfinderBuildingsById;
+  final String pwaBaseUrl;
+  final String locale;
   final Color accentColor;
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
@@ -76,6 +81,9 @@ class ZonePlayer extends StatefulWidget {
     this.zoneOverrides = const [],
     required this.assetsById,
     this.dataSourcesById = const {},
+    this.wayfinderBuildingsById = const {},
+    this.pwaBaseUrl = 'https://signage.local',
+    this.locale = 'it',
     this.accentColor = const Color(0xFF2563EB),
     required this.signedEnvelope,
     required this.pinnedServerPubKey,
@@ -125,6 +133,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String? _activeDataSourceId;
   String _activeWidgetLayout = 'table';
   String _activeWidgetTitle = '';
+  String? _activeWayfinderBuildingId;
   ZoneOverrideSpec? _activeOverride;
   bool _activeInteractive = false;
   DateTime? _itemStartedAt;
@@ -183,7 +192,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (pl == null) return '';
     final itemsSig = pl.items
         .map((it) =>
-            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.durationMs}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
+            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.durationMs}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
         .join(',');
     return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }
@@ -374,6 +383,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     String? dataSourceId;
     String widgetLayout = 'table';
     String widgetTitle = '';
+    String? wayfinderBuildingId;
     ZoneOverrideSpec? activeOverride;
     PlaylistItemSpec? resolvedItem;
     bool interactive = widget.zone.interactive;
@@ -432,13 +442,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
       resolvedItem = item;
       itemKey = item.type == 'databound'
           ? 'pl:${pl.id}:${item.id}:${item.dataSourceId ?? ''}:${item.widgetLayout}:${item.durationMs}'
-          : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
+          : item.type == 'wayfinder'
+              ? 'pl:${pl.id}:${item.id}:${item.wayfinderBuildingId ?? ''}:${item.durationMs}'
+              : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
       dataSourceId = item.dataSourceId;
       widgetLayout = item.widgetLayout;
       widgetTitle = item.widgetTitle ?? '';
+      wayfinderBuildingId = item.wayfinderBuildingId;
       interactive = item.interactiveOverride ?? widget.zone.interactive;
 
       if (pl.syncEnabled &&
@@ -655,6 +668,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _activeDataSourceId = dataSourceId;
       _activeWidgetLayout = widgetLayout;
       _activeWidgetTitle = widgetTitle;
+      _activeWayfinderBuildingId = wayfinderBuildingId;
       _activeOverride = activeOverride;
       _activeInteractive = interactive;
       _activeVideoSlot = nextSlot;
@@ -789,6 +803,28 @@ class _ZonePlayerState extends State<ZonePlayer> {
           layout: _activeWidgetLayout,
           title: _activeWidgetTitle,
           accentColor: widget.accentColor,
+        );
+      case 'wayfinder':
+        final targetBldg = (_activeWayfinderBuildingId != null &&
+                widget.wayfinderBuildingsById.containsKey(_activeWayfinderBuildingId!))
+            ? widget.wayfinderBuildingsById[_activeWayfinderBuildingId!]
+            : (widget.wayfinderBuildingsById.isNotEmpty
+                ? widget.wayfinderBuildingsById.values.first
+                : null);
+        if (targetBldg == null) {
+          return _ZonePlaceholder(
+            title: 'Mappa Wayfinder',
+            subtitle: 'Edificio in attesa di sincronizzazione',
+          );
+        }
+        final kioskNodeId =
+            targetBldg.nodes.isNotEmpty ? targetBldg.nodes.first.id : 'kiosk';
+        return WayfinderView(
+          building: targetBldg,
+          kioskNodeId: kioskNodeId,
+          pwaBaseUrl: widget.pwaBaseUrl,
+          locale: widget.locale,
+          onLocaleChanged: widget.interactiveController?.setLocale,
         );
       case 'emergency':
         if (_activeOverride != null) {
