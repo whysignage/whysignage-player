@@ -60,6 +60,8 @@ class ZonePlayer extends StatefulWidget {
   final String deviceId;
   final int masterVolume;
   final int cacheRevision;
+  final String? inheritedFit;
+  final String? inheritedBackground;
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
 
@@ -79,6 +81,8 @@ class ZonePlayer extends StatefulWidget {
     this.deviceId = '',
     this.masterVolume = 100,
     this.cacheRevision = 0,
+    this.inheritedFit,
+    this.inheritedBackground,
     this.onDeeplink,
     this.onTamperDetected,
   });
@@ -621,7 +625,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   BoxFit _resolveBoxFit() {
-    switch (widget.zone.fit.trim().toLowerCase()) {
+    final fitMode = (widget.zone.hasExplicitFit
+            ? widget.zone.fit
+            : (widget.inheritedFit ?? widget.zone.fit))
+        .trim()
+        .toLowerCase();
+    switch (fitMode) {
       case 'contain':
         return BoxFit.contain;
       case 'fill':
@@ -633,7 +642,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   Color _resolveZoneBackground() {
-    final raw = (widget.zone.background ?? '').trim();
+    final explicitBg = (widget.zone.background ?? '').trim();
+    final raw = explicitBg.isNotEmpty
+        ? explicitBg
+        : (widget.inheritedBackground ?? '').trim();
     if (raw.isEmpty || raw.toLowerCase() == 'transparent') {
       return Colors.transparent;
     }

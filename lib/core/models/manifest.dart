@@ -156,6 +156,9 @@ class DeviceConfigSpec {
   final bool fullscreen;
   final bool alwaysOnTop;
   final bool kioskMode;
+  final bool forceTemplateResolution;
+  final String displayFit;
+  final String letterboxColor;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
@@ -167,9 +170,14 @@ class DeviceConfigSpec {
     this.fullscreen = false,
     this.alwaysOnTop = false,
     this.kioskMode = false,
+    this.forceTemplateResolution = false,
+    this.displayFit = 'contain',
+    this.letterboxColor = '#000000',
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
+    final rawFit = (json['display_fit'] as String?)?.trim() ?? '';
+    final rawColor = (json['letterbox_color'] as String?)?.trim() ?? '';
     return DeviceConfigSpec(
       rotationDegrees: (json['rotation_degrees'] as num?)?.toInt() ?? 0,
       masterVolume: (json['master_volume'] as num?)?.toInt() ?? 100,
@@ -181,6 +189,10 @@ class DeviceConfigSpec {
       fullscreen: json['fullscreen'] as bool? ?? false,
       alwaysOnTop: json['always_on_top'] as bool? ?? false,
       kioskMode: json['kiosk_mode'] as bool? ?? false,
+      forceTemplateResolution:
+          json['force_template_resolution'] as bool? ?? false,
+      displayFit: rawFit.isNotEmpty ? rawFit : 'contain',
+      letterboxColor: rawColor.isNotEmpty ? rawColor : '#000000',
     );
   }
 
@@ -194,6 +206,12 @@ class DeviceConfigSpec {
         if (fullscreen) 'fullscreen': fullscreen,
         if (alwaysOnTop) 'always_on_top': alwaysOnTop,
         if (kioskMode) 'kiosk_mode': kioskMode,
+        if (forceTemplateResolution)
+          'force_template_resolution': forceTemplateResolution,
+        if (displayFit.isNotEmpty && displayFit != 'contain')
+          'display_fit': displayFit,
+        if (letterboxColor.isNotEmpty && letterboxColor != '#000000')
+          'letterbox_color': letterboxColor,
       };
 }
 
@@ -520,6 +538,7 @@ class ZoneSpec {
   final String playlistId;
   final String? background;
   final String fit;
+  final bool hasExplicitFit;
   final double opacity;
   final List<String> allowedActions;
   final String? ownerRoleId;
@@ -542,6 +561,7 @@ class ZoneSpec {
     required this.playlistId,
     this.background,
     this.fit = 'cover',
+    this.hasExplicitFit = false,
     this.opacity = 1.0,
     this.allowedActions = const [],
     this.ownerRoleId,
@@ -551,6 +571,7 @@ class ZoneSpec {
   });
 
   factory ZoneSpec.fromJson(Map<String, dynamic> json) {
+    final rawFit = (json['fit'] as String?)?.trim() ?? '';
     return ZoneSpec(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
@@ -565,9 +586,8 @@ class ZoneSpec {
       interactive: json['interactive'] as bool? ?? false,
       playlistId: json['playlist_id'] as String? ?? '',
       background: json['background'] as String?,
-      fit: (json['fit'] as String?)?.isNotEmpty == true
-          ? (json['fit'] as String)
-          : 'cover',
+      fit: rawFit.isNotEmpty ? rawFit : 'cover',
+      hasExplicitFit: rawFit.isNotEmpty,
       opacity: ((json['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())

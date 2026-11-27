@@ -1062,4 +1062,112 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(geoChannel, null);
   });
+
+  test('KioskEnableDetector (K x10), StageFrameGeometry (contain/cover/fill + transparent bands), and display resolution bridge', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    // 1. K x10 burst detector enables Kiosk and resets on non-K key
+    var clock = DateTime.utc(2026, 11, 27, 12, 0, 0);
+    final kDetector = KioskEnableDetector(now: () => clock);
+    for (var i = 1; i <= 4; i++) {
+      expect(kDetector.recordKeyPress(isKKey: true).consecutiveCount, equals(i));
+      clock = clock.add(const Duration(milliseconds: 300));
+    }
+    expect(kDetector.recordKeyPress(isKKey: false).consecutiveCount, equals(0));
+    for (var i = 1; i <= 9; i++) {
+      clock = clock.add(const Duration(milliseconds: 300));
+      expect(kDetector.recordKeyPress(isKKey: true).triggered, isFalse);
+    }
+    clock = clock.add(const Duration(milliseconds: 300));
+    expect(kDetector.recordKeyPress(isKKey: true).triggered, isTrue);
+
+    // 2. StageFrameGeometry & letterbox bands
+    // 16:9 template (1920x1080) on 16:10 screen (1920x1200) -> horizontal top/bottom bands (60px each)
+    final letterbox = computeStageFrameGeometry(
+      viewportW: 1920,
+      viewportH: 1200,
+      templateW: 1920,
+      templateH: 1080,
+      displayFit: 'contain',
+    );
+    expect(letterbox.width, closeTo(1920, 0.01));
+    expect(letterbox.height, closeTo(1080, 0.01));
+    expect(letterbox.left, closeTo(0, 0.01));
+    expect(letterbox.top, closeTo(60, 0.01));
+
+    // 9:16 template (1080x1920) on 16:9 screen (1920x1080) -> vertical left/right bands
+    final pillarbox = computeStageFrameGeometry(
+      viewportW: 1920,
+      viewportH: 1080,
+      templateW: 1080,
+      templateH: 1920,
+      displayFit: 'contain',
+    );
+    expect(pillarbox.height, closeTo(1080, 0.01));
+    expect(pillarbox.width, closeTo(607.5, 0.01));
+    expect(pillarbox.left, closeTo((1920 - 607.5) / 2, 0.01));
+
+    // Cover fills full height/width and overflows horizontally/vertically for crop
+    final cover = computeStageFrameGeometry(
+      viewportW: 1920,
+      viewportH: 1200,
+      templateW: 1920,
+      templateH: 1080,
+      displayFit: 'cover',
+    );
+    expect(cover.height, closeTo(1200, 0.01));
+    expect(cover.width, greaterThan(1920));
+    expect(cover.left, lessThan(0));
+
+    // Fill stretches edge-to-edge
+    final fill = computeStageFrameGeometry(
+      viewportW: 1920,
+      viewportH: 1200,
+      templateW: 1920,
+      templateH: 1080,
+      displayFit: 'fill',
+    );
+    expect(fill.width, equals(1920));
+    expect(fill.height, equals(1200));
+    expect(fill.left, equals(0));
+    expect(fill.top, equals(0));
+
+    expect(parseLetterboxColor('transparent'), equals(Colors.transparent));
+    expect(parseLetterboxColor('#112233'), equals(const Color(0xFF112233)));
+
+    // 3. Resolution enforcement & DeviceConfigSpec JSON round-trip
+    const cfg = DeviceConfigSpec(
+      resolution: '1280x720',
+      forceTemplateResolution: true,
+      displayFit: 'cover',
+      letterboxColor: 'transparent',
+    );
+    const tpl = TemplateSpec(id: 't1', name: '4K', width: 3840, height: 2160, zones: []);
+    final enforced = resolveTargetWindowResolution(config: cfg, template: tpl);
+    expect(enforced, equals((width: 3840, height: 2160)));
+
+    final decodedCfg = DeviceConfigSpec.fromJson(cfg.toJson());
+    expect(decodedCfg.forceTemplateResolution, isTrue);
+    expect(decodedCfg.displayFit, equals('cover'));
+    expect(decodedCfg.letterboxColor, equals('transparent'));
+
+    // 4. Screen resolution detection via native channel
+    const winChannel = MethodChannel('whysignage/window_control_res_test');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(winChannel, (call) async {
+      if (call.method == 'getDisplayInfo') {
+        return <Object?, Object?>{
+          'width': 3456,
+          'height': 2234,
+          'resolution': '3456x2234',
+        };
+      }
+      return true;
+    });
+    const winBridge = WindowControlBridge(winChannel);
+    expect(await winBridge.detectScreenResolution(), equals('3456x2234'));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(winChannel, null);
+  });
 }

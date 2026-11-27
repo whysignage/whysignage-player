@@ -118,6 +118,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final WindowControlBridge _windowControl = const WindowControlBridge();
   final DeviceGeolocationBridge _geolocation = const DeviceGeolocationBridge();
   final KioskEscapeDetector _escapeDetector = KioskEscapeDetector();
+  final KioskEnableDetector _kioskEnableDetector = KioskEnableDetector();
 
   DeviceIdentity? _identity;
   String? _confirmationCode;
@@ -126,6 +127,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   bool _showPoc = false;
   bool _initialLocationAttempted = false;
   bool _locatingInFlight = false;
+  String _detectedResolution = '';
 
   SignedManifestEnvelope? _envelope;
   Manifest? _manifest;
@@ -156,7 +158,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
   WindowModeState _activeWindowMode = WindowModeState.normal;
   String _lastRemoteWindowSig = WindowModeState.normal.signature;
   bool _localKioskEscapeActive = false;
+  bool _localKioskOverride = false;
   int _escapeHudCount = 0;
+  int _kioskEnableHudCount = 0;
   String? _windowStatusBanner;
   Timer? _escapeHudTimer;
   Timer? _statusBannerTimer;
@@ -298,6 +302,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
     );
 
     await _edgeRegistry.startAll();
+    final detectedRes = await _windowControl.detectScreenResolution();
+    if (detectedRes != null && detectedRes.isNotEmpty) {
+      _detectedResolution = detectedRes;
+    }
 
     if (!mounted) return;
     setState(() {
@@ -339,6 +347,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
           unawaited(_clock.sync().catchError((_) => 0));
         }
       }
+      final freshRes = await _windowControl.detectScreenResolution();
+      if (freshRes != null && freshRes.isNotEmpty) {
+        _detectedResolution = freshRes;
+      }
       final uptimeSec = DateTime.now().toUtc().difference(_startedAt).inSeconds;
       final sw = Stopwatch()..start();
       await conn.uploadTelemetry({
@@ -352,6 +364,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
             supTel != null ? supTel.uptimeSec : (uptimeSec < 0 ? 0 : uptimeSec),
         'app_version': '1.6.0',
         'template_id': _manifest?.template.id ?? '',
+        if (_detectedResolution.isNotEmpty)
+          'screen_resolution': _detectedResolution,
       });
       _lastNetLatencyMs = sw.elapsedMilliseconds;
     } catch (_) {
@@ -517,20 +531,107 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
-    if (!_activeWindowMode.isLocked) return false;
-    if (!isLocalServerUrl(_identity?.serverUrl)) return false;
+    if (_showPoc || _identity?.pairingState != PairingState.approved) {
+      return false;
+    }
+
+    // 1. Re-enable Kiosk mode with 10 consecutive "K" presses within 10s
+    if (!_activeWindowMode.kioskMode) {
+      _escapeDetector.reset();
+      final isK = event.logicalKey == LogicalKeyboardKey.keyK;
+      final kRes = _kioskEnableDetector.recordKeyPress(isKKey: isK);
+      if (kRes.triggered) {
+        _escapeHudTimer?.cancel();
+        _statusBannerTimer?.cancel();
+        final cfg = _manifest?.deviceConfig;
+        final targetRes = resolveTargetWindowResolution(
+          config: cfg,
+          template: _manifest?.template,
+        );
+        final nextMode = WindowModeState(
+          fullscreen: true,
+          alwaysOnTop: true,
+          kioskMode: true,
+          targetWidth: targetRes?.width,
+          targetHeight: targetRes?.height,
+          transparentBackground:
+              cfg?.letterboxColor.toLowerCase() == 'transparent',
+        );
+        unawaited(_windowControl.applyWindowMode(
+          nextMode,
+          allowLocalEscape: isLocalServerUrl(_identity?.serverUrl),
+        ));
+        if (mounted) {
+          setState(() {
+            _localKioskEscapeActive = false;
+            _localKioskOverride = true;
+            _activeWindowMode = nextMode;
+            _escapeHudCount = 0;
+            _kioskEnableHudCount = 0;
+            _windowStatusBanner = 'Modalità Kiosk riattivata localmente (K ×10)';
+          });
+        }
+        _statusBannerTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) setState(() => _windowStatusBanner = null);
+        });
+        return true;
+      }
+      if (isK && kRes.consecutiveCount >= 3) {
+        _escapeHudTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _escapeHudCount = 0;
+            _kioskEnableHudCount = kRes.consecutiveCount;
+          });
+        }
+        _escapeHudTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _kioskEnableHudCount = 0);
+        });
+      } else if (!isK && _kioskEnableHudCount != 0 && mounted) {
+        _escapeHudTimer?.cancel();
+        setState(() => _kioskEnableHudCount = 0);
+      }
+    } else {
+      _kioskEnableDetector.reset();
+      if (_kioskEnableHudCount != 0 && mounted) {
+        setState(() => _kioskEnableHudCount = 0);
+      }
+    }
+
+    // 2. Exit Kiosk/Fullscreen/Always-on-Top on localhost with 10 consecutive ESC presses within 10s
+    if (!_activeWindowMode.isLocked || !isLocalServerUrl(_identity?.serverUrl)) {
+      return false;
+    }
 
     final isEsc = event.logicalKey == LogicalKeyboardKey.escape;
     final res = _escapeDetector.recordKeyPress(isEscapeKey: isEsc);
     if (res.triggered) {
       _escapeHudTimer?.cancel();
       _statusBannerTimer?.cancel();
-      unawaited(_windowControl.exitKioskMode());
+      final cfg = _manifest?.deviceConfig;
+      final targetRes = resolveTargetWindowResolution(
+        config: cfg,
+        template: _manifest?.template,
+      );
+      final transparentBg =
+          cfg?.letterboxColor.toLowerCase() == 'transparent';
+      final exitedMode = WindowModeState(
+        targetWidth: targetRes?.width,
+        targetHeight: targetRes?.height,
+        transparentBackground: transparentBg,
+      );
+      unawaited(_windowControl.exitKioskMode(
+        targetWidth: targetRes?.width,
+        targetHeight: targetRes?.height,
+        transparentBackground: transparentBg,
+      ));
       if (mounted) {
         setState(() {
           _localKioskEscapeActive = true;
-          _activeWindowMode = WindowModeState.normal;
+          _localKioskOverride = false;
+          _activeWindowMode = exitedMode;
           _escapeHudCount = 0;
+          _kioskEnableHudCount = 0;
           _windowStatusBanner =
               'Modalità Kiosk / Fullscreen disattivata localmente (ESC ×10)';
         });
@@ -562,26 +663,49 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   Future<void> _applyRemoteWindowConfig(
     DeviceConfigSpec? cfg, {
+    TemplateSpec? activeTemplate,
     bool forceReapply = false,
   }) async {
-    final desired = WindowModeState(
+    final targetRes = resolveTargetWindowResolution(
+      config: cfg,
+      template: activeTemplate,
+    );
+    final transparentBg = cfg?.letterboxColor.toLowerCase() == 'transparent';
+    var desired = WindowModeState(
       fullscreen: cfg?.fullscreen ?? false,
       alwaysOnTop: cfg?.alwaysOnTop ?? false,
       kioskMode: cfg?.kioskMode ?? false,
+      targetWidth: targetRes?.width,
+      targetHeight: targetRes?.height,
+      transparentBackground: transparentBg,
     );
     final sig = desired.signature;
     if (!desired.isLocked || forceReapply || sig != _lastRemoteWindowSig) {
       _localKioskEscapeActive = false;
     }
+    if (forceReapply || sig != _lastRemoteWindowSig) {
+      _localKioskOverride = false;
+    }
     _lastRemoteWindowSig = sig;
     if (_localKioskEscapeActive) {
       return;
     }
+    if (_localKioskOverride) {
+      desired = desired.copyWith(
+        fullscreen: true,
+        alwaysOnTop: true,
+        kioskMode: true,
+      );
+    }
     if (desired != _activeWindowMode || forceReapply) {
       _activeWindowMode = desired;
       _escapeDetector.reset();
-      if (_escapeHudCount != 0 && mounted) {
-        setState(() => _escapeHudCount = 0);
+      _kioskEnableDetector.reset();
+      if ((_escapeHudCount != 0 || _kioskEnableHudCount != 0) && mounted) {
+        setState(() {
+          _escapeHudCount = 0;
+          _kioskEnableHudCount = 0;
+        });
       }
       await _windowControl.applyWindowMode(
         desired,
@@ -681,10 +805,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _previewTimer = null;
         _stopLiveStream();
         _localKioskEscapeActive = false;
+        _localKioskOverride = false;
         _initialLocationAttempted = false;
         _activeWindowMode = WindowModeState.normal;
         _lastRemoteWindowSig = WindowModeState.normal.signature;
         _escapeDetector.reset();
+        _kioskEnableDetector.reset();
         unawaited(_windowControl.exitKioskMode());
         final current = _identity;
         if (current != null && mounted) {
@@ -695,6 +821,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _manifest = null;
             _envelope = null;
             _escapeHudCount = 0;
+            _kioskEnableHudCount = 0;
             _windowStatusBanner = null;
           });
         }
@@ -747,6 +874,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
       unawaited(_applyRemoteWindowConfig(
         verified.deviceConfig,
+        activeTemplate: verified.template,
         forceReapply: forceReapplyWindowMode,
       ));
       if (verified.hasLocation) {
@@ -899,12 +1027,19 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _errorMsg = null;
     });
     try {
+      final detectedRes = await _windowControl.detectScreenResolution();
+      if (detectedRes != null && detectedRes.isNotEmpty) {
+        _detectedResolution = detectedRes;
+      }
       final res = await _pairingService.requestPairing(
         identity: _identity!,
         serverId: serverId,
         serverUrl: serverUrl,
         relayUrl: relayUrl,
         enrollmentToken: enrollmentToken,
+        resolution: _detectedResolution.isNotEmpty
+            ? _detectedResolution
+            : '1920x1080',
       );
       if (!mounted) return;
       setState(() {
@@ -957,9 +1092,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Widget _withWindowOverlays(Widget child) {
     final bannerText = _escapeHudCount >= 3
         ? 'Premi ESC ($_escapeHudCount/10) entro 10s per uscire da Kiosk'
-        : _windowStatusBanner;
+        : _kioskEnableHudCount >= 3
+            ? 'Premi K ($_kioskEnableHudCount/10) entro 10s per attivare Kiosk'
+            : _windowStatusBanner;
     if (bannerText == null) return child;
-    final isExitNotice = _escapeHudCount < 3;
+    final isExitNotice = _escapeHudCount < 3 && _kioskEnableHudCount < 3;
     return Stack(
       children: [
         child,

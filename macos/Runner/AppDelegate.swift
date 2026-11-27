@@ -13,6 +13,11 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationWillTerminate(_ notification: Notification) {
     NSApp.presentationOptions = []
+    for win in NSApp.windows {
+      if let mainWin = win as? MainFlutterWindow {
+        mainWin.restoreDisplayModeIfNeeded()
+      }
+    }
     super.applicationWillTerminate(notification)
   }
 }

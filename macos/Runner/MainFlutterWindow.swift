@@ -15,7 +15,11 @@ private final class MacGeolocationProvider: NSObject, CLLocationManagerDelegate 
     timeoutSeconds: Double,
     completion: @escaping ([String: Any]) -> Void
   ) {
-    DispatchQueue.main.async {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        completion(["status": "unavailable", "source": "macos_corelocation"])
+        return
+      }
       self.targetAccuracyMeters = maxAccuracyMeters > 0 ? maxAccuracyMeters : 150.0
       self.pendingCompletions.append(completion)
 
@@ -170,8 +174,10 @@ class MainFlutterWindow: NSWindow {
   private var savedNormalFrame: NSRect?
   private var savedNormalStyleMask: NSWindow.StyleMask?
   private var savedNormalCollectionBehavior: NSWindow.CollectionBehavior?
+  private var savedDisplayMode: CGDisplayMode?
+  private var savedDisplayID: CGDirectDisplayID?
 
-  // Allow borderless fullscreen / kiosk windows to stay key & receive ESC presses.
+  // Allow borderless fullscreen / kiosk windows to stay key & receive ESC/K bursts.
   override var canBecomeKey: Bool {
     return true
   }
@@ -209,6 +215,14 @@ class MainFlutterWindow: NSWindow {
     }
     self.baseWindowTitle = self.title
 
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification,
+      object: self,
+      queue: .main
+    ) { [weak self] _ in
+      self?.restoreDisplayModeIfNeeded()
+    }
+
     let channel = FlutterMethodChannel(
       name: "whysignage/window_control",
       binaryMessenger: flutterViewController.engine.binaryMessenger
@@ -224,14 +238,24 @@ class MainFlutterWindow: NSWindow {
         let alwaysOnTop = args["always_on_top"] as? Bool ?? false
         let kioskMode = args["kiosk_mode"] as? Bool ?? false
         let allowLocalEscape = args["allow_local_escape"] as? Bool ?? true
+        let targetWidth = (args["target_width"] as? NSNumber)?.intValue ?? 0
+        let targetHeight = (args["target_height"] as? NSNumber)?.intValue ?? 0
+        let transparentBg = args["transparent_background"] as? Bool ?? false
         DispatchQueue.main.async {
           self.applyWindowMode(
             fullscreen: fullscreen,
             alwaysOnTop: alwaysOnTop,
             kioskMode: kioskMode,
-            allowLocalEscape: allowLocalEscape
+            allowLocalEscape: allowLocalEscape,
+            targetWidth: targetWidth,
+            targetHeight: targetHeight,
+            transparentBackground: transparentBg
           )
           result(true)
+        }
+      } else if call.method == "getDisplayInfo" {
+        DispatchQueue.main.async {
+          result(self.currentDisplayInfo())
         }
       } else {
         result(FlutterMethodNotImplemented)
@@ -265,14 +289,99 @@ class MainFlutterWindow: NSWindow {
     self.geolocationChannel = geoChannel
   }
 
+  private func currentDisplayInfo() -> [String: Any] {
+    let targetScreen = self.screen ?? NSScreen.main
+    let logicalW = Int(round(targetScreen?.frame.width ?? self.frame.width))
+    let logicalH = Int(round(targetScreen?.frame.height ?? self.frame.height))
+    let scale = Double(targetScreen?.backingScaleFactor ?? 1.0)
+    var physW = Int(round(Double(logicalW) * scale))
+    var physH = Int(round(Double(logicalH) * scale))
+    if let screenNum = targetScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+      let dispID = CGDirectDisplayID(screenNum.uint32Value)
+      if let mode = CGDisplayCopyDisplayMode(dispID) {
+        if mode.pixelWidth >= 100 && mode.pixelHeight >= 100 {
+          physW = mode.pixelWidth
+          physH = mode.pixelHeight
+        }
+      }
+    }
+    return [
+      "width": physW,
+      "height": physH,
+      "logical_width": logicalW,
+      "logical_height": logicalH,
+      "scale": scale,
+      "resolution": "\(physW)x\(physH)",
+    ]
+  }
+
+  private func displayIDForWindow() -> CGDirectDisplayID {
+    let targetScreen = self.screen ?? NSScreen.main
+    if let num = targetScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+      return CGDirectDisplayID(num.uint32Value)
+    }
+    return CGMainDisplayID()
+  }
+
+  func restoreDisplayModeIfNeeded() {
+    if let orig = savedDisplayMode, let dispID = savedDisplayID {
+      CGDisplaySetDisplayMode(dispID, orig, nil)
+    }
+    savedDisplayMode = nil
+    savedDisplayID = nil
+  }
+
+  private func applyHardwareResolutionIfAvailable(width: Int, height: Int) {
+    guard width >= 100, height >= 100 else {
+      restoreDisplayModeIfNeeded()
+      return
+    }
+    let dispID = displayIDForWindow()
+    if let cur = CGDisplayCopyDisplayMode(dispID) {
+      if (cur.pixelWidth == width && cur.pixelHeight == height) || (cur.width == width && cur.height == height) {
+        return
+      }
+      if savedDisplayMode == nil {
+        savedDisplayMode = cur
+        savedDisplayID = dispID
+      }
+    }
+    guard let allModes = CGDisplayCopyAllDisplayModes(dispID, nil) as? [CGDisplayMode] else {
+      return
+    }
+    if let match = allModes.first(where: {
+      ($0.pixelWidth == width && $0.pixelHeight == height) || ($0.width == width && $0.height == height)
+    }) {
+      CGDisplaySetDisplayMode(dispID, match, nil)
+    }
+  }
+
+  private func applyWindowTransparency(_ transparent: Bool) {
+    self.contentView?.wantsLayer = true
+    if transparent {
+      self.isOpaque = false
+      self.backgroundColor = .clear
+      self.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+    } else {
+      self.isOpaque = true
+      self.backgroundColor = .black
+      self.contentView?.layer?.backgroundColor = NSColor.black.cgColor
+    }
+  }
+
   private func applyWindowMode(
     fullscreen: Bool,
     alwaysOnTop: Bool,
     kioskMode: Bool,
-    allowLocalEscape: Bool
+    allowLocalEscape: Bool,
+    targetWidth: Int,
+    targetHeight: Int,
+    transparentBackground: Bool
   ) {
     let effectiveFullscreen = fullscreen || kioskMode
     let effectiveAlwaysOnTop = alwaysOnTop || kioskMode
+
+    applyWindowTransparency(transparentBackground)
 
     if effectiveFullscreen && !isBorderlessFullscreen {
       if self.styleMask.contains(.fullScreen) {
@@ -286,11 +395,15 @@ class MainFlutterWindow: NSWindow {
       self.isMovable = false
       self.hasShadow = false
       self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+      if targetWidth >= 100 && targetHeight >= 100 && !allowLocalEscape {
+        applyHardwareResolutionIfAvailable(width: targetWidth, height: targetHeight)
+      }
       if let targetScreen = self.screen ?? NSScreen.main {
         self.setFrame(targetScreen.frame, display: true, animate: false)
       }
       isBorderlessFullscreen = true
     } else if !effectiveFullscreen && isBorderlessFullscreen {
+      restoreDisplayModeIfNeeded()
       self.styleMask = savedNormalStyleMask ?? [.titled, .closable, .miniaturizable, .resizable]
       self.isMovable = true
       self.hasShadow = true
@@ -300,6 +413,23 @@ class MainFlutterWindow: NSWindow {
         self.setFrame(frame, display: true, animate: false)
       }
       isBorderlessFullscreen = false
+    } else if !effectiveFullscreen && targetWidth <= 0 && targetHeight <= 0 {
+      restoreDisplayModeIfNeeded()
+    }
+
+    if !effectiveFullscreen && targetWidth >= 100 && targetHeight >= 100 {
+      if let screen = self.screen ?? NSScreen.main {
+        let vis = screen.visibleFrame
+        let maxW = vis.width * 0.92
+        let maxH = vis.height * 0.92
+        let scale = min(1.0, min(maxW / CGFloat(targetWidth), maxH / CGFloat(targetHeight)))
+        let contentW = floor(CGFloat(targetWidth) * scale)
+        let contentH = floor(CGFloat(targetHeight) * scale)
+        self.setContentSize(NSSize(width: contentW, height: contentH))
+        let newX = vis.origin.x + (vis.width - self.frame.width) / 2.0
+        let newY = vis.origin.y + (vis.height - self.frame.height) / 2.0
+        self.setFrameOrigin(NSPoint(x: newX, y: newY))
+      }
     }
 
     if kioskMode {

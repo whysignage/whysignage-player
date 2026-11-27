@@ -1,4 +1,7 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../models/manifest.dart';
 
 /// Returns true when [serverUrl] points to the local machine (localhost / loopback),
 /// where a safety ESC-burst escape hatch is enabled for local kiosk testing.
@@ -18,16 +21,49 @@ bool isLocalServerUrl(String? serverUrl) {
       host.endsWith('.localhost');
 }
 
+/// Parses a `"WxH"` resolution string (within 100..15360 bounds).
+({int width, int height})? parseResolutionString(String? raw) {
+  if (raw == null) return null;
+  final parts = raw.trim().toLowerCase().split('x');
+  if (parts.length != 2) return null;
+  final w = int.tryParse(parts[0].trim());
+  final h = int.tryParse(parts[1].trim());
+  if (w == null || h == null || w < 100 || h < 100 || w > 15360 || h > 15360) {
+    return null;
+  }
+  return (width: w, height: h);
+}
+
+/// Resolves target display/window resolution from template enforcement or custom config.
+({int width, int height})? resolveTargetWindowResolution({
+  required DeviceConfigSpec? config,
+  required TemplateSpec? template,
+}) {
+  if (config?.forceTemplateResolution == true &&
+      template != null &&
+      template.width >= 100 &&
+      template.height >= 100) {
+    return (width: template.width, height: template.height);
+  }
+  return parseResolutionString(config?.resolution);
+}
+
 /// Desired window presentation state pushed remotely via signed device config.
 class WindowModeState {
   final bool fullscreen;
   final bool alwaysOnTop;
   final bool kioskMode;
+  final int? targetWidth;
+  final int? targetHeight;
+  final bool transparentBackground;
 
   const WindowModeState({
     this.fullscreen = false,
     this.alwaysOnTop = false,
     this.kioskMode = false,
+    this.targetWidth,
+    this.targetHeight,
+    this.transparentBackground = false,
   });
 
   static const WindowModeState normal = WindowModeState();
@@ -35,7 +71,27 @@ class WindowModeState {
   bool get effectiveFullscreen => fullscreen || kioskMode;
   bool get effectiveAlwaysOnTop => alwaysOnTop || kioskMode;
   bool get isLocked => fullscreen || alwaysOnTop || kioskMode;
-  String get signature => '$fullscreen|$alwaysOnTop|$kioskMode';
+  String get signature =>
+      '$fullscreen|$alwaysOnTop|$kioskMode|${targetWidth ?? 0}x${targetHeight ?? 0}|$transparentBackground';
+
+  WindowModeState copyWith({
+    bool? fullscreen,
+    bool? alwaysOnTop,
+    bool? kioskMode,
+    int? targetWidth,
+    int? targetHeight,
+    bool? transparentBackground,
+  }) {
+    return WindowModeState(
+      fullscreen: fullscreen ?? this.fullscreen,
+      alwaysOnTop: alwaysOnTop ?? this.alwaysOnTop,
+      kioskMode: kioskMode ?? this.kioskMode,
+      targetWidth: targetWidth ?? this.targetWidth,
+      targetHeight: targetHeight ?? this.targetHeight,
+      transparentBackground:
+          transparentBackground ?? this.transparentBackground,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -43,31 +99,43 @@ class WindowModeState {
       other is WindowModeState &&
           fullscreen == other.fullscreen &&
           alwaysOnTop == other.alwaysOnTop &&
-          kioskMode == other.kioskMode;
+          kioskMode == other.kioskMode &&
+          targetWidth == other.targetWidth &&
+          targetHeight == other.targetHeight &&
+          transparentBackground == other.transparentBackground;
 
   @override
-  int get hashCode => Object.hash(fullscreen, alwaysOnTop, kioskMode);
+  int get hashCode => Object.hash(
+        fullscreen,
+        alwaysOnTop,
+        kioskMode,
+        targetWidth,
+        targetHeight,
+        transparentBackground,
+      );
 }
 
-class KioskEscapeResult {
+class KeyBurstResult {
   final int consecutiveCount;
   final bool triggered;
 
-  const KioskEscapeResult({
+  const KeyBurstResult({
     required this.consecutiveCount,
     required this.triggered,
   });
 }
 
-/// Detects 10 consecutive ESC key presses within 10 seconds to safely exit
-/// local fullscreen / always-on-top / kiosk locks.
-class KioskEscapeDetector {
+/// Alias preserved for callers & tests using the previous name.
+typedef KioskEscapeResult = KeyBurstResult;
+
+/// Generic detector for [requiredPresses] consecutive matching key presses within [window].
+class KeyBurstDetector {
   final int requiredPresses;
   final Duration window;
   final DateTime Function() _now;
   final List<DateTime> _timestamps = [];
 
-  KioskEscapeDetector({
+  KeyBurstDetector({
     this.requiredPresses = 10,
     this.window = const Duration(seconds: 10),
     DateTime Function()? now,
@@ -75,10 +143,10 @@ class KioskEscapeDetector {
 
   int get currentStreak => _timestamps.length;
 
-  KioskEscapeResult recordKeyPress({required bool isEscapeKey}) {
-    if (!isEscapeKey) {
+  KeyBurstResult recordMatch({required bool matched}) {
+    if (!matched) {
       _timestamps.clear();
-      return const KioskEscapeResult(consecutiveCount: 0, triggered: false);
+      return const KeyBurstResult(consecutiveCount: 0, triggered: false);
     }
 
     final current = _now();
@@ -87,13 +155,13 @@ class KioskEscapeDetector {
 
     if (_timestamps.length >= requiredPresses) {
       _timestamps.clear();
-      return KioskEscapeResult(
+      return KeyBurstResult(
         consecutiveCount: requiredPresses,
         triggered: true,
       );
     }
 
-    return KioskEscapeResult(
+    return KeyBurstResult(
       consecutiveCount: _timestamps.length,
       triggered: false,
     );
@@ -104,7 +172,32 @@ class KioskEscapeDetector {
   }
 }
 
-/// Bridges Flutter window/kiosk mode commands to the native macOS runner window.
+/// Detects 10 consecutive ESC key presses within 10 seconds to safely exit
+/// local fullscreen / always-on-top / kiosk locks.
+class KioskEscapeDetector extends KeyBurstDetector {
+  KioskEscapeDetector({
+    super.requiredPresses = 10,
+    super.window = const Duration(seconds: 10),
+    super.now,
+  });
+
+  KeyBurstResult recordKeyPress({required bool isEscapeKey}) =>
+      recordMatch(matched: isEscapeKey);
+}
+
+/// Detects 10 consecutive "k" key presses within 10 seconds to re-enable Kiosk mode locally.
+class KioskEnableDetector extends KeyBurstDetector {
+  KioskEnableDetector({
+    super.requiredPresses = 10,
+    super.window = const Duration(seconds: 10),
+    super.now,
+  });
+
+  KeyBurstResult recordKeyPress({required bool isKKey}) =>
+      recordMatch(matched: isKKey);
+}
+
+/// Bridges Flutter window/kiosk mode commands & display queries to the native runner window.
 class WindowControlBridge {
   static const MethodChannel defaultChannel =
       MethodChannel('whysignage/window_control');
@@ -119,12 +212,18 @@ class WindowControlBridge {
     required bool allowLocalEscape,
   }) async {
     try {
-      final res = await _channel.invokeMethod<bool>('setWindowMode', {
+      final args = <String, dynamic>{
         'fullscreen': mode.effectiveFullscreen,
         'always_on_top': mode.effectiveAlwaysOnTop,
         'kiosk_mode': mode.kioskMode,
         'allow_local_escape': allowLocalEscape,
-      });
+        if (mode.targetWidth != null && mode.targetHeight != null) ...{
+          'target_width': mode.targetWidth,
+          'target_height': mode.targetHeight,
+        },
+        if (mode.transparentBackground) 'transparent_background': true,
+      };
+      final res = await _channel.invokeMethod<bool>('setWindowMode', args);
       return res ?? true;
     } on MissingPluginException {
       return false;
@@ -133,7 +232,51 @@ class WindowControlBridge {
     }
   }
 
-  Future<bool> exitKioskMode() {
-    return applyWindowMode(WindowModeState.normal, allowLocalEscape: true);
+  Future<bool> exitKioskMode({
+    int? targetWidth,
+    int? targetHeight,
+    bool transparentBackground = false,
+  }) {
+    return applyWindowMode(
+      WindowModeState(
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+        transparentBackground: transparentBackground,
+      ),
+      allowLocalEscape: true,
+    );
+  }
+
+  /// Queries physical display resolution (`"WxH"`) from native host, falling back
+  /// to Flutter's [PlatformDispatcher.displays].
+  Future<String?> detectScreenResolution() async {
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>('getDisplayInfo');
+      final resStr = raw?['resolution']?.toString().trim();
+      if (parseResolutionString(resStr) != null) {
+        return resStr;
+      }
+      final w = (raw?['width'] as num?)?.round();
+      final h = (raw?['height'] as num?)?.round();
+      if (w != null && h != null && w >= 100 && h >= 100) {
+        return '${w}x$h';
+      }
+    } on MissingPluginException {
+      // Fallback to Flutter display metrics below
+    } on PlatformException {
+      // Fallback to Flutter display metrics below
+    }
+    try {
+      final displays = WidgetsBinding.instance.platformDispatcher.displays;
+      if (displays.isNotEmpty) {
+        final sz = displays.first.size;
+        final w = sz.width.round();
+        final h = sz.height.round();
+        if (w >= 100 && h >= 100) {
+          return '${w}x$h';
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 }
