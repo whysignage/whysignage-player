@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../crypto/signage_crypto.dart';
 import '../models/device_identity.dart';
+import 'lan_discovery.dart';
 import 'server_connector.dart';
 
 class PairingStartResult {
@@ -22,8 +23,12 @@ class PairingService {
   static const String _identityStorageKey = 'whysignage_device_identity_v1';
 
   final String profileName;
+  final LanServerDiscovery _lanDiscovery;
 
-  PairingService({this.profileName = ''});
+  PairingService({
+    this.profileName = '',
+    LanServerDiscovery? lanDiscovery,
+  }) : _lanDiscovery = lanDiscovery ?? const LanServerDiscovery();
 
   String get storageKey =>
       profileName.trim().isEmpty ? _identityStorageKey : '${_identityStorageKey}_${profileName.trim()}';
@@ -52,6 +57,21 @@ class PairingService {
     String? enrollmentToken,
     String resolution = '1920x1080',
   }) async {
+    var resolvedServerUrl = serverUrl?.trim() ?? '';
+    final cleanRelayUrl = relayUrl?.trim() ?? '';
+    if (resolvedServerUrl.isEmpty) {
+      final found = await _lanDiscovery.discoverByServerId(serverId);
+      if (found != null && found.serverUrl.isNotEmpty) {
+        resolvedServerUrl = found.serverUrl;
+      }
+    }
+    if (resolvedServerUrl.isEmpty && cleanRelayUrl.isEmpty) {
+      throw StateError(
+        'Nessun server con ID "${serverId.trim()}" trovato sulla rete locale. '
+        'Verifica che il server sia attivo sulla stessa rete o inserisci l\'URL diretto.',
+      );
+    }
+
     final code = SignageCrypto.generateVerificationCode();
     final commitment = SignageCrypto.computeCodeCommitment(
       code,
@@ -60,8 +80,8 @@ class PairingService {
 
     final updated = identity.copyWith(
       serverId: serverId.trim().toLowerCase(),
-      serverUrl: serverUrl?.trim(),
-      relayUrl: relayUrl?.trim(),
+      serverUrl: resolvedServerUrl.isNotEmpty ? resolvedServerUrl : null,
+      relayUrl: cleanRelayUrl.isNotEmpty ? cleanRelayUrl : null,
       pairingState: PairingState.pendingApproval,
     );
     final connector = ServerConnector(identity: updated);

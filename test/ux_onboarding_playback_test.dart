@@ -13,6 +13,7 @@ import 'package:whysignage_player/core/location/device_geolocation.dart';
 import 'package:whysignage_player/core/models/device_identity.dart';
 import 'package:whysignage_player/core/models/manifest.dart';
 import 'package:whysignage_player/core/network/device_ws_client.dart';
+import 'package:whysignage_player/core/network/lan_discovery.dart';
 import 'package:whysignage_player/core/network/pairing_service.dart';
 import 'package:whysignage_player/core/sync/ntp_clock.dart';
 import 'package:whysignage_player/core/sync/playback_priority.dart';
@@ -1458,5 +1459,173 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 900));
+  });
+
+  test('LanServerDiscovery & PairingService auto-discover server on LAN by Server ID when serverUrl is empty',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    const targetServerId = 'srv-lan-7788';
+    final prevHttpOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+
+    // Ephemeral HTTP server supporting /api/v1/public/discovery and /api/v1/pair/request
+    final httpServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final httpSub = httpServer.listen((req) async {
+      if (req.uri.path == '/api/v1/public/discovery') {
+        final qId = (req.uri.queryParameters['server_id'] ?? '').trim().toLowerCase();
+        if (qId == targetServerId) {
+          req.response.statusCode = 200;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({
+            'matched': true,
+            'server_id': targetServerId,
+            'service': 'whysignage-server',
+          }));
+        } else {
+          req.response.statusCode = 404;
+        }
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path == '/api/v1/pair/request' && req.method == 'POST') {
+        await utf8.decoder.bind(req).join();
+        req.response.statusCode = 200;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'device_id': 'dev-lan-01'}));
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = 404;
+      await req.response.close();
+    });
+
+    // Ephemeral UDP responder answering only matching server_id probes
+    final udpResponder = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final udpSub = udpResponder.listen((ev) {
+      if (ev != RawSocketEvent.read) return;
+      final dgram = udpResponder.receive();
+      if (dgram == null) return;
+      final probe = jsonDecode(utf8.decode(dgram.data)) as Map<String, dynamic>;
+      if (probe['type'] == 'discover' &&
+          probe['protocol'] == LanServerDiscovery.protocolVersion &&
+          (probe['server_id'] as String?)?.toLowerCase() == targetServerId) {
+        final offer = utf8.encode(jsonEncode({
+          'type': 'offer',
+          'protocol': LanServerDiscovery.protocolVersion,
+          'server_id': targetServerId,
+          'nonce': probe['nonce'],
+          'scheme': 'http',
+          'port': httpServer.port,
+          'hostname': 'lan-test-host',
+          'ips': ['127.0.0.1'],
+        }));
+        udpResponder.send(offer, dgram.address, dgram.port);
+      }
+    });
+
+    try {
+      final discovery = LanServerDiscovery(
+        discoveryPort: udpResponder.port,
+        timeout: const Duration(milliseconds: 800),
+        fallbackLocalPorts: const [],
+      );
+
+      // Mismatching server_id returns null
+      expect(await discovery.discoverByServerId('srv-wrong-0000'), isNull);
+
+      // Matching server_id discovers exact http://127.0.0.1:<port>
+      final found = await discovery.discoverByServerId('SRV-LAN-7788');
+      expect(found, isNotNull);
+      expect(found!.serverUrl, equals('http://127.0.0.1:${httpServer.port}'));
+
+      // PairingService with empty serverUrl & empty relayUrl auto-discovers and pairs
+      final pairingSvc = PairingService(lanDiscovery: discovery);
+      final res = await pairingSvc.requestPairing(
+        identity: baseIdentity,
+        serverId: targetServerId,
+        serverUrl: '',
+        relayUrl: '',
+      );
+      expect(res.identity.deviceId, equals('dev-lan-01'));
+      expect(res.identity.serverUrl, equals('http://127.0.0.1:${httpServer.port}'));
+      expect(res.identity.pairingState, equals(PairingState.pendingApproval));
+    } finally {
+      HttpOverrides.global = prevHttpOverrides;
+      await udpSub.cancel();
+      udpResponder.close();
+      await httpSub.cancel();
+      await httpServer.close(force: true);
+    }
+  });
+
+  testWidgets('OnboardingScreen submits with only Server ID (empty direct/relay URLs) and renders statusMessage',
+      (tester) async {
+    String? submittedId;
+    String? submittedUrl;
+    String? submittedRelay;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnboardingScreen(
+          identity: baseIdentity,
+          statusMessage: 'Ricerca server sulla rete locale...',
+          busy: true,
+          onPairSubmit: ({
+            required String serverId,
+            required String serverUrl,
+            required String relayUrl,
+            required String enrollmentToken,
+          }) async {
+            submittedId = serverId;
+            submittedUrl = serverUrl;
+            submittedRelay = relayUrl;
+          },
+          onPollNow: () {},
+          onOpenLinuxPoc: () {},
+        ),
+      ),
+    );
+    expect(find.text('Ricerca server sulla rete locale...'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnboardingScreen(
+          identity: baseIdentity,
+          onPairSubmit: ({
+            required String serverId,
+            required String serverUrl,
+            required String relayUrl,
+            required String enrollmentToken,
+          }) async {
+            submittedId = serverId;
+            submittedUrl = serverUrl;
+            submittedRelay = relayUrl;
+          },
+          onPollNow: () {},
+          onOpenLinuxPoc: () {},
+        ),
+      ),
+    );
+
+    final idField = find.byWidgetPredicate(
+      (w) => w is TextField && (w.decoration?.labelText?.contains('Server ID') ?? false),
+    );
+    await tester.enterText(idField, 'srv-lan-only');
+
+    await tester.tap(find.textContaining('Configurazione avanzata'));
+    await tester.pump();
+    final relayField = find.byWidgetPredicate(
+      (w) => w is TextField && (w.decoration?.labelText == 'URL Nodo Relay'),
+    );
+    await tester.enterText(relayField, '');
+
+    final connectBtn = find.text('Connetti e Genera Codice');
+    await tester.ensureVisible(connectBtn);
+    await tester.tap(connectBtn);
+    await tester.pump();
+
+    expect(submittedId, equals('srv-lan-only'));
+    expect(submittedUrl, isEmpty);
+    expect(submittedRelay, isEmpty);
   });
 }

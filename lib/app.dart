@@ -123,6 +123,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   DeviceIdentity? _identity;
   String? _confirmationCode;
   String? _errorMsg;
+  String? _pairingStatusMsg;
   bool _busy = false;
   bool _showPoc = false;
   bool _initialLocationAttempted = false;
@@ -1034,6 +1035,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
     setState(() {
       _busy = true;
       _errorMsg = null;
+      _pairingStatusMsg = serverUrl.trim().isEmpty
+          ? 'Ricerca server sulla rete locale...'
+          : 'Connessione al server...';
     });
     try {
       final detectedRes = await _windowControl.detectScreenResolution();
@@ -1062,7 +1066,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
         setState(() => _errorMsg = e.toString());
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _pairingStatusMsg = null;
+        });
+      }
     }
   }
 
@@ -1311,6 +1320,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       identity: id,
       confirmationCode: _confirmationCode,
       errorMessage: _errorMsg,
+      statusMessage: _pairingStatusMsg,
       busy: _busy,
       profileName: widget.profileName,
       onPairSubmit: _handlePairSubmit,

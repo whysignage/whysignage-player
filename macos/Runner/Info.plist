@@ -41,5 +41,7 @@
 	<string>NSApplication</string>
 	<key>NSLocationUsageDescription</key>
 	<string>WhySignage Player utilizza la posizione del dispositivo per posizionare automaticamente il display sulla mappa della flotta quando richiesto.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>WhySignage Player utilizza la rete locale per rilevare automaticamente il server WhySignage tramite Server ID.</string>
 </dict>
 </plist>

@@ -30,6 +30,7 @@ class OnboardingScreen extends StatefulWidget {
   final DeviceIdentity identity;
   final String? confirmationCode;
   final String? errorMessage;
+  final String? statusMessage;
   final bool busy;
   final PairingSubmitCallback onPairSubmit;
   final VoidCallback onPollNow;
@@ -43,6 +44,7 @@ class OnboardingScreen extends StatefulWidget {
     required this.identity,
     this.confirmationCode,
     this.errorMessage,
+    this.statusMessage,
     this.busy = false,
     required this.onPairSubmit,
     required this.onPollNow,
@@ -168,10 +170,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       });
       return;
     }
-    if (serverUrl.isEmpty && !_isValidHttpUrl(relayUrl)) {
+    if (relayUrl.isNotEmpty && !_isValidHttpUrl(relayUrl)) {
       setState(() {
         _validationError =
-            'Inserisci un URL Diretto Server oppure un URL Nodo Relay valido.';
+            'URL Nodo Relay non valido: usa il formato http://... o https://...';
       });
       return;
     }
@@ -208,11 +210,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(16),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 540),
               child: Container(
-                padding: const EdgeInsets.all(28),
+                padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   color: const Color(0xFF0F172A),
                   borderRadius: BorderRadius.circular(20),
@@ -263,7 +265,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 14),
                     if (isRevoked) ...[
                       Container(
                         padding: const EdgeInsets.all(14),
@@ -320,6 +322,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               'Server ID: ${widget.identity.serverId ?? '-'}',
                               style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                             ),
+                            if ((widget.identity.serverUrl ?? '').isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Indirizzo LAN rilevato: ${widget.identity.serverUrl}',
+                                style: const TextStyle(color: Color(0xFF93C5FD), fontSize: 12),
+                              ),
+                            ],
                             const SizedBox(height: 8),
                             const Text(
                               'Se lo schermo non compare nella Dashboard, verifica che la finestra di abbinamento (Dispositivi → Apri 15 min) sia aperta e premi Annulla / Riprova.',
@@ -359,6 +368,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           fillColor: Color(0xFF020617),
                           border: OutlineInputBorder(),
                         ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Senza URL diretto, il player cerca automaticamente il server sulla rete locale tramite questo Server ID.',
+                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -425,6 +439,33 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                      ],
+                      if (widget.busy && (widget.statusMessage ?? '').isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF3B82F6)),
+                          ),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  widget.statusMessage!,
+                                  style: const TextStyle(color: Color(0xFF93C5FD), fontSize: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
                       if ((_validationError ?? widget.errorMessage) != null) ...[
                         const SizedBox(height: 10),
