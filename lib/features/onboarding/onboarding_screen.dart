@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
 import '../../core/models/device_identity.dart';
+import '../../core/ui/brand_logo.dart';
 
 class OnboardingQrPayload {
   final String serverId;
@@ -227,14 +228,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     Row(
                       children: [
                         Container(
-                          width: 44,
-                          height: 44,
+                          width: 48,
+                          height: 48,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF4F46E5).withValues(alpha: 0.2),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFF6366F1)),
+                            border: Border.all(color: const Color(0xFF1E293B)),
                           ),
-                          child: const Icon(Icons.tv, color: Color(0xFF818CF8)),
+                          child: const WhySignageBrandLogo(
+                            variant: BrandLogoVariant.icon,
+                            width: 48,
+                            height: 48,
+                            borderRadius: 11,
+                          ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(

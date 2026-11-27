@@ -22,6 +22,7 @@ import 'core/sync/ntp_clock.dart';
 import 'core/system/system_telemetry.dart';
 import 'core/triggers/hardware_trigger_watcher.dart';
 import 'core/triggers/local_trigger_listener.dart';
+import 'core/ui/brand_logo.dart';
 import 'core/videowall/bezel_viewport.dart';
 import 'core/wayfinder/wayfinder_models.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -1285,8 +1286,21 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final id = _identity;
     if (id == null) {
       return const Scaffold(
-        backgroundColor: Color(0xFF020617),
-        body: Center(child: CircularProgressIndicator()),
+        backgroundColor: Color(0xFF0B101B),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              WhySignageBrandLogo(
+                variant: BrandLogoVariant.full,
+                height: 140,
+                borderRadius: 16,
+              ),
+              SizedBox(height: 20),
+              CircularProgressIndicator(),
+            ],
+          ),
+        ),
       );
     }
 

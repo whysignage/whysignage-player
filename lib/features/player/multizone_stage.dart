@@ -9,6 +9,7 @@ import '../../core/i18n/app_localizations.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
+import '../../core/ui/brand_logo.dart';
 import 'interactive_controller.dart';
 import 'data_bound_widget.dart';
 import 'emergency_alert_banner.dart';
@@ -273,16 +274,13 @@ class MultizoneStage extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (logoUrl.isNotEmpty)
-                        Image.network(
-                          logoUrl,
-                          height: 72,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) =>
-                              Icon(Icons.tv, size: 64, color: brandAccent),
-                        )
-                      else
-                        Icon(Icons.tv, size: 64, color: brandAccent),
+                      WhySignageBrandLogo(
+                        variant: BrandLogoVariant.icon,
+                        width: 96,
+                        height: 96,
+                        borderRadius: 18,
+                        customLogoUrl: logoUrl,
+                      ),
                       const SizedBox(height: 16),
                       Text(
                         brandLabel,
@@ -307,9 +305,21 @@ class MultizoneStage extends StatelessWidget {
                 const Positioned(
                   right: 16,
                   bottom: 12,
-                  child: Text(
-                    'Powered by WhySignage',
-                    style: TextStyle(color: Color(0xFF475569), fontSize: 11),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      WhySignageBrandLogo(
+                        variant: BrandLogoVariant.icon,
+                        width: 16,
+                        height: 16,
+                        borderRadius: 4,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Powered by WhySignage',
+                        style: TextStyle(color: Color(0xFF475569), fontSize: 11),
+                      ),
+                    ],
                   ),
                 ),
             ],
