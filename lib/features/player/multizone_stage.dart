@@ -325,6 +325,8 @@ class MultizoneStage extends StatelessWidget {
       ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
 
     final displayFit = man.deviceConfig?.displayFit ?? 'contain';
+    final effectiveStageFit = man.videowallTile != null ? 'fill' : displayFit;
+    final effectiveZoneFit = man.videowallTile != null ? 'cover' : displayFit;
     final letterboxRaw = man.deviceConfig?.letterboxColor ?? '#000000';
     final letterboxBg = parseLetterboxColor(letterboxRaw);
 
@@ -339,7 +341,7 @@ class MultizoneStage extends StatelessWidget {
               viewportH: constraints.maxHeight,
               templateW: resolvedTemplate.width.toDouble(),
               templateH: resolvedTemplate.height.toDouble(),
-              displayFit: displayFit,
+              displayFit: effectiveStageFit,
             );
             final stageW = frame.width;
             final stageH = frame.height;
@@ -374,10 +376,23 @@ class MultizoneStage extends StatelessWidget {
                             interactiveController?.playlistOverrideFor(z.id) ??
                                 z.playlistId;
 
+                        PlaylistSpec? zonePlaylist = playlistsById[activePlaylistId];
+                        if (zonePlaylist == null &&
+                            activePlaylistId.isEmpty &&
+                            z.fixedItem != null) {
+                          zonePlaylist = PlaylistSpec(
+                            id: 'fixed-${z.id}',
+                            name: z.name,
+                            syncEnabled: false,
+                            epochAnchorMs: 0,
+                            items: [z.fixedItem!.copyWith(infinite: true)],
+                          );
+                        }
+
                         Widget child = ZonePlayer(
                           key: ValueKey('zone-${z.id}'),
                           zone: z,
-                          playlist: playlistsById[activePlaylistId],
+                          playlist: zonePlaylist,
                           zoneOverrides: man.zoneOverrides,
                           assetsById: assetsById,
                           dataSourcesById: dataSourcesById,
@@ -395,7 +410,7 @@ class MultizoneStage extends StatelessWidget {
                           deviceId: man.deviceId,
                           masterVolume: man.deviceConfig?.masterVolume ?? 100,
                           cacheRevision: cacheRevision,
-                          inheritedFit: displayFit,
+                          inheritedFit: effectiveZoneFit,
                           inheritedBackground: letterboxRaw,
                           onDeeplink: onDeeplink,
                           onTamperDetected: onTamperDetected,

@@ -510,10 +510,14 @@ class VideowallTileSpec {
   final int col;
   final int rows;
   final int cols;
+  final String orientation;
+  final int rotation;
   final double cropX;
   final double cropY;
   final double cropW;
   final double cropH;
+  final double totalCanvasWidthMm;
+  final double totalCanvasHeightMm;
 
   const VideowallTileSpec({
     required this.wallId,
@@ -522,10 +526,14 @@ class VideowallTileSpec {
     required this.col,
     this.rows = 1,
     this.cols = 1,
+    this.orientation = 'landscape',
+    this.rotation = 0,
     required this.cropX,
     required this.cropY,
     required this.cropW,
     required this.cropH,
+    this.totalCanvasWidthMm = 0,
+    this.totalCanvasHeightMm = 0,
   });
 
   factory VideowallTileSpec.fromJson(Map<String, dynamic> json) {
@@ -536,10 +544,18 @@ class VideowallTileSpec {
       col: (json['col'] as num?)?.toInt() ?? 0,
       rows: (json['rows'] as num?)?.toInt() ?? 1,
       cols: (json['cols'] as num?)?.toInt() ?? 1,
+      orientation: (json['orientation'] as String?)?.isNotEmpty == true
+          ? (json['orientation'] as String)
+          : 'landscape',
+      rotation: (json['rotation'] as num?)?.toInt() ?? 0,
       cropX: (json['crop_x'] as num?)?.toDouble() ?? 0.0,
       cropY: (json['crop_y'] as num?)?.toDouble() ?? 0.0,
       cropW: (json['crop_w'] as num?)?.toDouble() ?? 1.0,
       cropH: (json['crop_h'] as num?)?.toDouble() ?? 1.0,
+      totalCanvasWidthMm:
+          (json['total_canvas_width_mm'] as num?)?.toDouble() ?? 0.0,
+      totalCanvasHeightMm:
+          (json['total_canvas_height_mm'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
@@ -550,10 +566,17 @@ class VideowallTileSpec {
         'col': col,
         'rows': rows,
         'cols': cols,
+        if (orientation.isNotEmpty && orientation != 'landscape')
+          'orientation': orientation,
+        if (rotation != 0) 'rotation': rotation,
         'crop_x': cropX,
         'crop_y': cropY,
         'crop_w': cropW,
         'crop_h': cropH,
+        if (totalCanvasWidthMm > 0)
+          'total_canvas_width_mm': totalCanvasWidthMm,
+        if (totalCanvasHeightMm > 0)
+          'total_canvas_height_mm': totalCanvasHeightMm,
       };
 }
 
@@ -694,6 +717,7 @@ class ZoneSpec {
   final String? approvalPolicy;
   final int inactivityTimeoutSec;
   final String? returnTemplateId;
+  final PlaylistItemSpec? fixedItem;
 
   const ZoneSpec({
     required this.id,
@@ -720,6 +744,7 @@ class ZoneSpec {
     this.approvalPolicy,
     this.inactivityTimeoutSec = 0,
     this.returnTemplateId,
+    this.fixedItem,
   });
 
   factory ZoneSpec.fromJson(Map<String, dynamic> json) {
@@ -751,6 +776,11 @@ class ZoneSpec {
       approvalPolicy: json['approval_policy'] as String?,
       inactivityTimeoutSec: (json['inactivity_timeout_sec'] as num?)?.toInt() ?? 0,
       returnTemplateId: json['return_template_id'] as String?,
+      fixedItem: json['fixed_item'] != null
+          ? PlaylistItemSpec.fromJson(
+              json['fixed_item'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 
@@ -779,6 +809,7 @@ class ZoneSpec {
         if (approvalPolicy != null) 'approval_policy': approvalPolicy,
         if (inactivityTimeoutSec > 0) 'inactivity_timeout_sec': inactivityTimeoutSec,
         if (returnTemplateId != null) 'return_template_id': returnTemplateId,
+        if (fixedItem != null) 'fixed_item': fixedItem!.toJson(),
       };
 }
 
@@ -868,6 +899,71 @@ class ItemScheduleRule {
       };
 }
 
+class ClockConfigSpec {
+  final String mode;
+  final String style;
+  final bool format24h;
+  final bool showSeconds;
+  final bool showDate;
+  final String dateFormat;
+  final String timezone;
+  final String bgColor;
+  final String textColor;
+  final String accentColor;
+  final String title;
+
+  const ClockConfigSpec({
+    this.mode = 'analog',
+    this.style = 'classic',
+    this.format24h = true,
+    this.showSeconds = true,
+    this.showDate = true,
+    this.dateFormat = 'weekday_date',
+    this.timezone = 'local',
+    this.bgColor = '#0f172a',
+    this.textColor = '#f8fafc',
+    this.accentColor = '#38bdf8',
+    this.title = '',
+  });
+
+  factory ClockConfigSpec.fromJson(Map<String, dynamic> json) {
+    final m = (json['mode'] as String?)?.trim() ?? '';
+    final st = (json['style'] as String?)?.trim() ?? '';
+    final df = (json['date_format'] as String?)?.trim() ?? '';
+    final tz = (json['timezone'] as String?)?.trim() ?? '';
+    final bg = (json['bg_color'] as String?)?.trim() ?? '';
+    final tc = (json['text_color'] as String?)?.trim() ?? '';
+    final ac = (json['accent_color'] as String?)?.trim() ?? '';
+    return ClockConfigSpec(
+      mode: m.isNotEmpty ? m : 'analog',
+      style: st.isNotEmpty ? st : 'classic',
+      format24h: json['format_24h'] as bool? ?? true,
+      showSeconds: json['show_seconds'] as bool? ?? true,
+      showDate: json['show_date'] as bool? ?? true,
+      dateFormat: df.isNotEmpty ? df : 'weekday_date',
+      timezone: tz.isNotEmpty ? tz : 'local',
+      bgColor: bg.isNotEmpty ? bg : '#0f172a',
+      textColor: tc.isNotEmpty ? tc : '#f8fafc',
+      accentColor: ac.isNotEmpty ? ac : '#38bdf8',
+      title: json['title'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode,
+        'style': style,
+        'format_24h': format24h,
+        'show_seconds': showSeconds,
+        'show_date': showDate,
+        'date_format': dateFormat,
+        'timezone': timezone,
+        'bg_color': bgColor,
+        'text_color': textColor,
+        'accent_color': accentColor,
+        if (title.isNotEmpty) 'title': title,
+      };
+}
+
 class PlaylistItemSpec {
   final String id;
   final String? mediaId;
@@ -886,6 +982,7 @@ class PlaylistItemSpec {
   final String? widgetTitle;
   final String? wayfinderBuildingId;
   final ItemScheduleRule? scheduleRule;
+  final ClockConfigSpec? clockConfig;
 
   const PlaylistItemSpec({
     required this.id,
@@ -905,7 +1002,29 @@ class PlaylistItemSpec {
     this.widgetTitle,
     this.wayfinderBuildingId,
     this.scheduleRule,
+    this.clockConfig,
   });
+
+  PlaylistItemSpec copyWith({bool? infinite}) => PlaylistItemSpec(
+        id: id,
+        mediaId: mediaId,
+        type: type,
+        durationMs: durationMs,
+        infinite: infinite ?? this.infinite,
+        order: order,
+        transition: transition,
+        transitionDirection: transitionDirection,
+        transitionOverride: transitionOverride,
+        audioEnabled: audioEnabled,
+        interactiveOverride: interactiveOverride,
+        url: url,
+        dataSourceId: dataSourceId,
+        widgetLayout: widgetLayout,
+        widgetTitle: widgetTitle,
+        wayfinderBuildingId: wayfinderBuildingId,
+        scheduleRule: scheduleRule,
+        clockConfig: clockConfig,
+      );
 
   factory PlaylistItemSpec.fromJson(Map<String, dynamic> json) {
     final rawLayout = (json['widget_layout'] as String?)?.trim() ?? '';
@@ -929,6 +1048,11 @@ class PlaylistItemSpec {
       scheduleRule: json['schedule_rule'] != null
           ? ItemScheduleRule.fromJson(
               json['schedule_rule'] as Map<String, dynamic>,
+            )
+          : null,
+      clockConfig: json['clock_config'] != null
+          ? ClockConfigSpec.fromJson(
+              json['clock_config'] as Map<String, dynamic>,
             )
           : null,
     );
@@ -958,6 +1082,7 @@ class PlaylistItemSpec {
         if (wayfinderBuildingId != null && wayfinderBuildingId!.isNotEmpty)
           'wayfinder_building_id': wayfinderBuildingId,
         if (scheduleRule != null) 'schedule_rule': scheduleRule!.toJson(),
+        if (clockConfig != null) 'clock_config': clockConfig!.toJson(),
       };
 }
 

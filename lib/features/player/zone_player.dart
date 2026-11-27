@@ -17,6 +17,7 @@ import '../../core/sync/playback_priority.dart';
 import '../../core/wayfinder/wayfinder_models.dart';
 import '../wayfinder/wayfinder_view.dart';
 import 'chroma_key_filter.dart';
+import 'clock_widget.dart';
 import 'data_bound_widget.dart';
 import 'emergency_alert_banner.dart';
 import 'interactive_controller.dart';
@@ -134,6 +135,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String _activeWidgetLayout = 'table';
   String _activeWidgetTitle = '';
   String? _activeWayfinderBuildingId;
+  ClockConfigSpec? _activeClockConfig;
   ZoneOverrideSpec? _activeOverride;
   bool _activeInteractive = false;
   DateTime? _itemStartedAt;
@@ -199,7 +201,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (pl == null) return '';
     final itemsSig = pl.items
         .map((it) =>
-            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
+            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.clockConfig?.toJson() ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
         .join(',');
     return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }
@@ -434,6 +436,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
             _activeUrl = null;
             _activeDataSourceId = null;
             _activeWayfinderBuildingId = null;
+            _activeClockConfig = null;
             _tamperNotice = null;
           });
         }
@@ -512,7 +515,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
           ? 'pl:${pl.id}:${item.id}:${item.dataSourceId ?? ''}:${item.widgetLayout}:${item.durationMs}$infSuffix'
           : item.type == 'wayfinder'
               ? 'pl:${pl.id}:${item.id}:${item.wayfinderBuildingId ?? ''}:${item.durationMs}$infSuffix'
-              : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}$infSuffix';
+              : item.type == 'clock'
+                  ? 'pl:${pl.id}:${item.id}:${item.clockConfig?.mode ?? 'analog'}:${item.clockConfig?.style ?? 'classic'}:${item.clockConfig?.timezone ?? 'local'}:${item.durationMs}$infSuffix'
+                  : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}$infSuffix';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
@@ -738,6 +743,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _activeWidgetLayout = widgetLayout;
       _activeWidgetTitle = widgetTitle;
       _activeWayfinderBuildingId = wayfinderBuildingId;
+      _activeClockConfig = resolvedItem?.clockConfig;
       _activeOverride = activeOverride;
       _activeInteractive = interactive;
       _activeVideoSlot = nextSlot;
@@ -873,6 +879,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
           layout: _activeWidgetLayout,
           title: _activeWidgetTitle,
           accentColor: widget.accentColor,
+        );
+      case 'clock':
+        return ClockWidget(
+          config: _activeClockConfig ?? const ClockConfigSpec(),
+          clock: widget.clock,
         );
       case 'wayfinder':
         final targetBldg = (_activeWayfinderBuildingId != null &&
