@@ -203,6 +203,7 @@ class MultizoneStage extends StatelessWidget {
       }
       return standby;
     }
+    final emergencyArrow = man?.deviceConfig?.emergencyArrowDirection ?? '';
     final nowUtc = DateTime.fromMillisecondsSinceEpoch(clock.nowUtcMs(), isUtc: true);
     if (man != null && man.zoneOverrides.isNotEmpty) {
       final globalDecision = PlaybackPriorityEngine.resolveZonePlayback(
@@ -217,7 +218,10 @@ class MultizoneStage extends StatelessWidget {
           textDirection: l10n.textDirection,
           child: Scaffold(
             backgroundColor: Colors.black,
-            body: EmergencyAlertBanner(alertOverride: globalDecision.override!),
+            body: EmergencyAlertBanner(
+              alertOverride: globalDecision.override!,
+              emergencyArrowDirection: emergencyArrow,
+            ),
           ),
         );
         if (screenshotBoundaryKey != null) {
@@ -412,6 +416,7 @@ class MultizoneStage extends StatelessWidget {
                           cacheRevision: cacheRevision,
                           inheritedFit: effectiveZoneFit,
                           inheritedBackground: letterboxRaw,
+                          emergencyArrowDirection: emergencyArrow,
                           onDeeplink: onDeeplink,
                           onTamperDetected: onTamperDetected,
                         );

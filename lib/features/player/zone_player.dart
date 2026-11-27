@@ -72,6 +72,7 @@ class ZonePlayer extends StatefulWidget {
   final int cacheRevision;
   final String? inheritedFit;
   final String? inheritedBackground;
+  final String emergencyArrowDirection;
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
 
@@ -98,6 +99,7 @@ class ZonePlayer extends StatefulWidget {
     this.cacheRevision = 0,
     this.inheritedFit,
     this.inheritedBackground,
+    this.emergencyArrowDirection = '',
     this.onDeeplink,
     this.onTamperDetected,
   });
@@ -909,7 +911,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
         );
       case 'emergency':
         if (_activeOverride != null) {
-          return EmergencyAlertBanner(alertOverride: _activeOverride!);
+          return EmergencyAlertBanner(
+            alertOverride: _activeOverride!,
+            emergencyArrowDirection: widget.emergencyArrowDirection,
+          );
         }
         return _ZonePlaceholder(
           title: 'ALLERTA EMERGENZA',

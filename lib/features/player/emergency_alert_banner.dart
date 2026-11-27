@@ -1,6 +1,31 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/manifest.dart';
+
+double? emergencyArrowAngleRadians(String direction) {
+  switch (direction.trim().toLowerCase()) {
+    case 'up':
+      return 0.0;
+    case 'up_right':
+      return math.pi / 4;
+    case 'right':
+      return math.pi / 2;
+    case 'down_right':
+      return 3 * math.pi / 4;
+    case 'down':
+      return math.pi;
+    case 'down_left':
+      return 5 * math.pi / 4;
+    case 'left':
+      return 3 * math.pi / 2;
+    case 'up_left':
+      return 7 * math.pi / 4;
+    default:
+      return null;
+  }
+}
 
 class ParsedEmergencyAlert {
   final String headline;
@@ -35,15 +60,21 @@ ParsedEmergencyAlert parseEmergencyOverride(ZoneOverrideSpec ov) {
   );
 }
 
-/// High-visibility offline-capable Priority 1 emergency banner.
+/// High-visibility offline-capable Priority 1 emergency banner with optional evacuation arrow.
 class EmergencyAlertBanner extends StatelessWidget {
   final ZoneOverrideSpec alertOverride;
+  final String emergencyArrowDirection;
 
-  const EmergencyAlertBanner({super.key, required this.alertOverride});
+  const EmergencyAlertBanner({
+    super.key,
+    required this.alertOverride,
+    this.emergencyArrowDirection = '',
+  });
 
   @override
   Widget build(BuildContext context) {
     final parsed = parseEmergencyOverride(alertOverride);
+    final arrowAngle = emergencyArrowAngleRadians(emergencyArrowDirection);
     final isWarning = parsed.severity == 'warning';
     final bgColor = isWarning ? const Color(0xFF92400E) : const Color(0xFF991B1B);
     final borderColor = isWarning ? const Color(0xFFFBBF24) : const Color(0xFFF87171);
@@ -93,6 +124,29 @@ class EmergencyAlertBanner extends StatelessWidget {
                   ],
                 ),
               ),
+              if (arrowAngle != null) ...[
+                const SizedBox(height: 20),
+                Container(
+                  key: const Key('emergency-direction-arrow'),
+                  width: 112,
+                  height: 112,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF15803D),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 3),
+                  ),
+                  child: Center(
+                    child: Transform.rotate(
+                      angle: arrowAngle,
+                      child: const Icon(
+                        Icons.arrow_upward_rounded,
+                        size: 72,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Text(
                 parsed.headline,
