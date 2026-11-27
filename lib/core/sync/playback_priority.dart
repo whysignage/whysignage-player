@@ -57,6 +57,39 @@ class PlaybackPriorityEngine {
         ..sort((a, b) => a.order.compareTo(b.order));
       if (activeItems.isNotEmpty) {
         if (basePlaylist.syncEnabled) {
+          final firstInfIdx = activeItems.indexWhere((it) => it.infinite);
+          if (firstInfIdx >= 0) {
+            var prefixMs = 0;
+            for (var i = 0; i < firstInfIdx; i++) {
+              prefixMs += activeItems[i].durationMs > 0
+                  ? activeItems[i].durationMs
+                  : 10000;
+            }
+            final elapsed = utc.millisecondsSinceEpoch - basePlaylist.epochAnchorMs;
+            if (firstInfIdx == 0 || elapsed < 0 || elapsed >= prefixMs) {
+              return PlaybackDecision(
+                priority: priorityBase,
+                source: 'playlist',
+                playlistItem: activeItems[firstInfIdx],
+                seekOffsetMs: 0,
+              );
+            }
+            var cursor = 0;
+            for (var i = 0; i < firstInfIdx; i++) {
+              final dur = activeItems[i].durationMs > 0
+                  ? activeItems[i].durationMs
+                  : 10000;
+              if (elapsed < cursor + dur) {
+                return PlaybackDecision(
+                  priority: priorityBase,
+                  source: 'playlist',
+                  playlistItem: activeItems[i],
+                  seekOffsetMs: elapsed - cursor,
+                );
+              }
+              cursor += dur;
+            }
+          }
           final syncItems = activeItems
               .map((it) => SyncItem(id: it.id, durationMs: it.durationMs > 0 ? it.durationMs : 10000))
               .toList();

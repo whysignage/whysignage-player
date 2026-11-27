@@ -273,7 +273,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   Future<void> _bootstrap() async {
     final id = await _pairingService.loadOrCreateIdentity();
-    final appSupport = await getApplicationSupportDirectory();
+    Directory appSupport;
+    try {
+      appSupport = await getApplicationSupportDirectory();
+    } catch (_) {
+      appSupport = Directory.systemTemp;
+    }
     final trimmedProfile = widget.profileName.trim();
     final storageDir = trimmedProfile.isEmpty
         ? appSupport
@@ -932,14 +937,21 @@ class _WhySignageAppState extends State<WhySignageApp> {
         unawaited(_supervisor.updatePowerSchedule(verified.powerSchedule!));
       }
       var maxZoneTimeout = 0;
+      String? returnTemplateId;
       for (final z in verified.template.zones) {
         if (z.inactivityTimeoutSec > maxZoneTimeout) {
           maxZoneTimeout = z.inactivityTimeoutSec;
+        }
+        if (returnTemplateId == null &&
+            z.returnTemplateId != null &&
+            z.returnTemplateId!.isNotEmpty) {
+          returnTemplateId = z.returnTemplateId;
         }
       }
       _interactiveCtrl?.reconfigure(
         defaultLocale: verified.locale,
         inactivityTimeoutSec: maxZoneTimeout > 0 ? maxZoneTimeout : 60,
+        returnTemplateId: returnTemplateId,
       );
     } catch (e) {
       // Offline-First: retain last verified manifest

@@ -10,6 +10,7 @@ typedef SessionResetCallback = Future<void> Function();
 class InteractiveController extends ChangeNotifier {
   String defaultLocale;
   int inactivityTimeoutSec;
+  String? returnTemplateId;
   final PopRecorder? recorder;
   final String deviceId;
   final SessionResetCallback? onSessionReset;
@@ -27,6 +28,7 @@ class InteractiveController extends ChangeNotifier {
   InteractiveController({
     this.defaultLocale = 'it',
     this.inactivityTimeoutSec = 0,
+    this.returnTemplateId,
     this.recorder,
     this.deviceId = '',
     this.onSessionReset,
@@ -37,7 +39,11 @@ class InteractiveController extends ChangeNotifier {
   String? get activeWayfinderBuildingId => _activeWayfinderBuildingId;
   int get sessionResetVersion => _sessionResetVersion;
 
-  void reconfigure({String? defaultLocale, int? inactivityTimeoutSec}) {
+  void reconfigure({
+    String? defaultLocale,
+    int? inactivityTimeoutSec,
+    String? returnTemplateId,
+  }) {
     var changed = false;
     if (defaultLocale != null &&
         defaultLocale.isNotEmpty &&
@@ -52,6 +58,14 @@ class InteractiveController extends ChangeNotifier {
         inactivityTimeoutSec >= 0 &&
         inactivityTimeoutSec != this.inactivityTimeoutSec) {
       this.inactivityTimeoutSec = inactivityTimeoutSec;
+      changed = true;
+    }
+    final normalizedRet =
+        (returnTemplateId != null && returnTemplateId.trim().isNotEmpty)
+            ? returnTemplateId.trim()
+            : null;
+    if (normalizedRet != this.returnTemplateId) {
+      this.returnTemplateId = normalizedRet;
       changed = true;
     }
     if (changed) notifyListeners();
@@ -189,7 +203,10 @@ class InteractiveController extends ChangeNotifier {
     _zonePlaylistOverrides.clear();
     _zoneMuteOverrides.clear();
     _zoneVolumeOverrides.clear();
-    _activeTemplateOverrideId = null;
+    _activeTemplateOverrideId =
+        (returnTemplateId != null && returnTemplateId!.isNotEmpty)
+            ? returnTemplateId
+            : null;
     _activeWayfinderBuildingId = null;
     _activeLocale = defaultLocale;
     _sessionResetVersion++;

@@ -156,6 +156,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
           final slotIdx = slot;
           final sub = player.stream.completed.listen((done) {
             if (!done || !mounted || slotIdx != _activeVideoSlot) return;
+            if (_displayedItem?.infinite == true) {
+              if (_activeType == 'video' || _activeType == 'audio') {
+                unawaited(player.seek(Duration.zero));
+                unawaited(player.play());
+              }
+              return;
+            }
             final pl = widget.playlist;
             if (pl == null || pl.syncEnabled || pl.items.isEmpty) return;
             if (pl.items.length > 1) {
@@ -192,7 +199,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (pl == null) return '';
     final itemsSig = pl.items
         .map((it) =>
-            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.durationMs}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
+            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
         .join(',');
     return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }
@@ -346,6 +353,34 @@ class _ZonePlayerState extends State<ZonePlayer> {
     _boundaryTimer = null;
     if (!pl.syncEnabled || activeItems.length <= 1) return;
 
+    final firstInfIdx = activeItems.indexWhere((it) => it.infinite);
+    if (firstInfIdx >= 0) {
+      var prefixMs = 0;
+      for (var i = 0; i < firstInfIdx; i++) {
+        prefixMs +=
+            activeItems[i].durationMs > 0 ? activeItems[i].durationMs : 10000;
+      }
+      final elapsed = now.millisecondsSinceEpoch - pl.epochAnchorMs;
+      if (firstInfIdx == 0 || elapsed < 0 || elapsed >= prefixMs) {
+        return;
+      }
+      var cursor = 0;
+      for (var i = 0; i < firstInfIdx; i++) {
+        final dur =
+            activeItems[i].durationMs > 0 ? activeItems[i].durationMs : 10000;
+        if (elapsed < cursor + dur) {
+          final delayMs = ((cursor + dur) - elapsed).clamp(16, 60000) + 5;
+          _boundaryTimer = Timer(Duration(milliseconds: delayMs), () {
+            _boundaryTimer = null;
+            if (mounted) unawaited(_syncSchedule());
+          });
+          return;
+        }
+        cursor += dur;
+      }
+      return;
+    }
+
     final syncItems = activeItems
         .map((it) => SyncItem(id: it.id, durationMs: it.durationMs > 0 ? it.durationMs : 10000))
         .toList();
@@ -371,8 +406,38 @@ class _ZonePlayerState extends State<ZonePlayer> {
     );
 
     if (decision.priority == PlaybackPriorityEngine.priorityFallback) {
+      _syncGeneration++;
       _boundaryTimer?.cancel();
       _boundaryTimer = null;
+      _outgoingPauseTimer?.cancel();
+      _outgoingPauseTimer = null;
+      for (final p in _players) {
+        unawaited(p.setVolume(0.0));
+        unawaited(p.pause());
+      }
+      _flushActivePop();
+      _itemStartedAt = null;
+      if (_displayedKey != null ||
+          _loadingKey != null ||
+          _verifiedFile != null ||
+          _activeOverride != null ||
+          _tamperNotice != null) {
+        if (mounted) {
+          setState(() {
+            _loadingKey = null;
+            _displayedKey = null;
+            _displayedItem = null;
+            _activeAsset = null;
+            _verifiedFile = null;
+            _activeOverride = null;
+            _activeMediaId = null;
+            _activeUrl = null;
+            _activeDataSourceId = null;
+            _activeWayfinderBuildingId = null;
+            _tamperNotice = null;
+          });
+        }
+      }
       return;
     }
 
@@ -419,12 +484,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
         _localLoopIndex = _localLoopIndex % activeItems.length;
         _localItemStartedAt ??= now;
         item = activeItems[_localLoopIndex];
-        final durMs = item.durationMs > 0 ? item.durationMs : 10000;
-        if (activeItems.length > 1 &&
-            now.difference(_localItemStartedAt!).inMilliseconds >= durMs) {
-          _localLoopIndex = (_localLoopIndex + 1) % activeItems.length;
-          _localItemStartedAt = now;
-          item = activeItems[_localLoopIndex];
+        if (!item.infinite) {
+          final durMs = item.durationMs > 0 ? item.durationMs : 10000;
+          if (activeItems.length > 1 &&
+              now.difference(_localItemStartedAt!).inMilliseconds >= durMs) {
+            _localLoopIndex = (_localLoopIndex + 1) % activeItems.length;
+            _localItemStartedAt = now;
+            item = activeItems[_localLoopIndex];
+          }
         }
       }
 
@@ -440,11 +507,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
         }
       }
       resolvedItem = item;
+      final infSuffix = item.infinite ? ':inf' : '';
       itemKey = item.type == 'databound'
-          ? 'pl:${pl.id}:${item.id}:${item.dataSourceId ?? ''}:${item.widgetLayout}:${item.durationMs}'
+          ? 'pl:${pl.id}:${item.id}:${item.dataSourceId ?? ''}:${item.widgetLayout}:${item.durationMs}$infSuffix'
           : item.type == 'wayfinder'
-              ? 'pl:${pl.id}:${item.id}:${item.wayfinderBuildingId ?? ''}:${item.durationMs}'
-              : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}';
+              ? 'pl:${pl.id}:${item.id}:${item.wayfinderBuildingId ?? ''}:${item.durationMs}$infSuffix'
+              : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}$infSuffix';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
@@ -504,6 +572,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       final pl = widget.playlist;
       if (pl != null &&
           pl.syncEnabled &&
+          _displayedItem?.infinite != true &&
           (_activeType == 'video' || _activeType == 'stream') &&
           _players.isNotEmpty) {
         final activePlayer = _players[_activeVideoSlot];
@@ -714,10 +783,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final pl = widget.playlist;
     final hasOverrides = widget.zoneOverrides.isNotEmpty;
     if ((pl == null || pl.items.isEmpty) && !hasOverrides && _displayedKey == null) {
-      return _ZonePlaceholder(
-        title: widget.zone.name,
-        subtitle: widget.zone.audioEnabled ? 'Audio ${widget.zone.volume}%' : 'Muto',
-      );
+      return const SizedBox.shrink();
     }
 
     if (_tamperNotice != null) {
@@ -726,6 +792,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
         subtitle: _tamperNotice!,
         isWarning: true,
       );
+    }
+
+    if (_displayedKey == null) {
+      return const SizedBox.shrink();
     }
 
     switch (_activeType) {

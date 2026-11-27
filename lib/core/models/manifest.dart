@@ -686,6 +686,9 @@ class ZoneSpec {
   final String fit;
   final bool hasExplicitFit;
   final double opacity;
+  final String? borderColor;
+  final double borderWidth;
+  final double borderRadius;
   final List<String> allowedActions;
   final String? ownerRoleId;
   final String? approvalPolicy;
@@ -709,6 +712,9 @@ class ZoneSpec {
     this.fit = 'cover',
     this.hasExplicitFit = false,
     this.opacity = 1.0,
+    this.borderColor,
+    this.borderWidth = 0,
+    this.borderRadius = 0,
     this.allowedActions = const [],
     this.ownerRoleId,
     this.approvalPolicy,
@@ -735,6 +741,9 @@ class ZoneSpec {
       fit: rawFit.isNotEmpty ? rawFit : 'cover',
       hasExplicitFit: rawFit.isNotEmpty,
       opacity: ((json['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
+      borderColor: json['border_color'] as String?,
+      borderWidth: (json['border_width'] as num?)?.toDouble() ?? 0,
+      borderRadius: (json['border_radius'] as num?)?.toDouble() ?? 0,
       allowedActions: ((json['allowed_actions'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -761,6 +770,10 @@ class ZoneSpec {
         if (background != null) 'background': background,
         if (fit != 'cover') 'fit': fit,
         if (opacity < 1.0) 'opacity': opacity,
+        if (borderColor != null && borderColor!.isNotEmpty)
+          'border_color': borderColor,
+        if (borderWidth > 0) 'border_width': borderWidth,
+        if (borderRadius > 0) 'border_radius': borderRadius,
         if (allowedActions.isNotEmpty) 'allowed_actions': allowedActions,
         if (ownerRoleId != null) 'owner_role_id': ownerRoleId,
         if (approvalPolicy != null) 'approval_policy': approvalPolicy,
@@ -860,6 +873,7 @@ class PlaylistItemSpec {
   final String? mediaId;
   final String type;
   final int durationMs;
+  final bool infinite;
   final int order;
   final String transition;
   final String transitionDirection;
@@ -878,6 +892,7 @@ class PlaylistItemSpec {
     this.mediaId,
     required this.type,
     required this.durationMs,
+    this.infinite = false,
     required this.order,
     this.transition = '',
     this.transitionDirection = '',
@@ -899,6 +914,7 @@ class PlaylistItemSpec {
       mediaId: json['media_id'] as String?,
       type: json['type'] as String? ?? 'image',
       durationMs: (json['duration_ms'] as num?)?.toInt() ?? 10000,
+      infinite: json['infinite'] as bool? ?? false,
       order: (json['order'] as num?)?.toInt() ?? 0,
       transition: json['transition'] as String? ?? '',
       transitionDirection: json['transition_direction'] as String? ?? '',
@@ -923,6 +939,7 @@ class PlaylistItemSpec {
         if (mediaId != null) 'media_id': mediaId,
         'type': type,
         'duration_ms': durationMs,
+        if (infinite) 'infinite': true,
         'order': order,
         if (transition.isNotEmpty) 'transition': transition,
         if (transitionDirection.isNotEmpty)

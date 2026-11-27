@@ -245,7 +245,9 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Kiosk Override Zone'), findsOneWidget);
+    expect(find.byKey(const ValueKey('zone-z2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('zone-z1')), findsNothing);
+    expect(find.text('Kiosk Override Zone'), findsNothing);
 
     await ctrl.resetSession();
   });

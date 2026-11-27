@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import 'package:material_ui/material_ui.dart';
@@ -400,8 +401,35 @@ class MultizoneStage extends StatelessWidget {
                           onTamperDetected: onTamperDetected,
                         );
 
+                        if (z.borderRadius > 0) {
+                          child = ClipRRect(
+                            borderRadius: BorderRadius.circular(z.borderRadius),
+                            child: child,
+                          );
+                        }
+                        if (z.borderWidth > 0) {
+                          child = DecoratedBox(
+                            position: DecorationPosition.foreground,
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: parseAccentColorHex(
+                                  z.borderColor,
+                                  fallback: Colors.white,
+                                ),
+                                width: z.borderWidth,
+                              ),
+                              borderRadius: z.borderRadius > 0
+                                  ? BorderRadius.circular(z.borderRadius)
+                                  : null,
+                            ),
+                            child: child,
+                          );
+                        }
                         if (z.rotation != 0) {
-                          child = Transform.rotate(angle: z.rotation, child: child);
+                          child = Transform.rotate(
+                            angle: z.rotation * math.pi / 180.0,
+                            child: child,
+                          );
                         }
                         if (z.opacity < 1.0) {
                           child = Opacity(

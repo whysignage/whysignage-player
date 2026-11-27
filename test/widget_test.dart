@@ -135,8 +135,10 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Main Zone'), findsOneWidget);
-    expect(find.text('Side Widget'), findsOneWidget);
+    expect(find.byKey(const ValueKey('zone-z1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('zone-z2')), findsOneWidget);
+    expect(find.text('Main Zone'), findsNothing);
+    expect(find.text('Side Widget'), findsNothing);
   });
 
   test('SignageWebView deeplink allowlist enforces zone permissions', () {
