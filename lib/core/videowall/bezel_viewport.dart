@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 class VideowallLayout {
   final String id;
   final String name;
@@ -38,6 +40,22 @@ class VideowallLayout {
       );
 }
 
+class TileProjection {
+  final double fullWidth;
+  final double fullHeight;
+  final double offsetX;
+  final double offsetY;
+  final double scalePxPerMm;
+
+  const TileProjection({
+    required this.fullWidth,
+    required this.fullHeight,
+    required this.offsetX,
+    required this.offsetY,
+    required this.scalePxPerMm,
+  });
+}
+
 /// Bezel-compensated normalized [0..1] viewport mirroring whysignage-core/pkg/videowall.
 class TileViewport {
   final int row;
@@ -48,6 +66,8 @@ class TileViewport {
   final double cropH;
   final double totalCanvasWidthMm;
   final double totalCanvasHeightMm;
+  final int tileWidthPx;
+  final int tileHeightPx;
 
   const TileViewport({
     required this.row,
@@ -58,7 +78,53 @@ class TileViewport {
     required this.cropH,
     required this.totalCanvasWidthMm,
     required this.totalCanvasHeightMm,
+    this.tileWidthPx = 0,
+    this.tileHeightPx = 0,
   });
+
+  /// Projects the unified master wall canvas onto this physical display viewport while preserving uniform px/mm geometry.
+  TileProjection computeProjection(double viewportW, double viewportH) {
+    if (cropW <= 0 || cropH <= 0 || viewportW <= 0 || viewportH <= 0) {
+      return TileProjection(
+        fullWidth: viewportW,
+        fullHeight: viewportH,
+        offsetX: 0,
+        offsetY: 0,
+        scalePxPerMm: 0,
+      );
+    }
+    if (totalCanvasWidthMm > 0 && totalCanvasHeightMm > 0) {
+      final tileMmW = cropW * totalCanvasWidthMm;
+      final tileMmH = cropH * totalCanvasHeightMm;
+      final scaleX = viewportW / tileMmW;
+      final scaleY = viewportH / tileMmH;
+      // Uniform physical px-per-mm cover scale guarantees fullWidth/fullHeight == totalCanvasWidthMm/totalCanvasHeightMm
+      // across mixed-resolution screens (4K, FHD, 720p, 1:1 square) with zero anisotropic stretch.
+      final scale = math.max(scaleX, scaleY);
+      final fullW = totalCanvasWidthMm * scale;
+      final fullH = totalCanvasHeightMm * scale;
+      final renderedTileW = tileMmW * scale;
+      final renderedTileH = tileMmH * scale;
+      final dx = -cropX * fullW + (viewportW - renderedTileW) / 2.0;
+      final dy = -cropY * fullH + (viewportH - renderedTileH) / 2.0;
+      return TileProjection(
+        fullWidth: fullW,
+        fullHeight: fullH,
+        offsetX: dx,
+        offsetY: dy,
+        scalePxPerMm: scale,
+      );
+    }
+    final fullW = viewportW / cropW;
+    final fullH = viewportH / cropH;
+    return TileProjection(
+      fullWidth: fullW,
+      fullHeight: fullH,
+      offsetX: -cropX * fullW,
+      offsetY: -cropY * fullH,
+      scalePxPerMm: 0,
+    );
+  }
 
   static double _round6(double v) => (v * 1e6).round() / 1e6;
 

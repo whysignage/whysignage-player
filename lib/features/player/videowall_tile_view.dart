@@ -18,21 +18,19 @@ class VideowallTileView extends StatelessWidget {
     return ClipRect(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final tileW = constraints.maxWidth;
-          final tileH = constraints.maxHeight;
-          final fullW = tileW / viewport.cropW;
-          final fullH = tileH / viewport.cropH;
-          final dx = -viewport.cropX * fullW;
-          final dy = -viewport.cropY * fullH;
+          final proj = viewport.computeProjection(
+            constraints.maxWidth,
+            constraints.maxHeight,
+          );
 
           return Stack(
             clipBehavior: Clip.hardEdge,
             children: [
               Positioned(
-                left: dx,
-                top: dy,
-                width: fullW,
-                height: fullH,
+                left: proj.offsetX,
+                top: proj.offsetY,
+                width: proj.fullWidth,
+                height: proj.fullHeight,
                 child: child,
               ),
             ],

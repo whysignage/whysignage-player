@@ -1145,12 +1145,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
         cropY: manifestTile.cropY,
         cropW: manifestTile.cropW,
         cropH: manifestTile.cropH,
-        totalCanvasWidthMm: manifestTile.totalCanvasWidthMm > 0
-            ? manifestTile.totalCanvasWidthMm
-            : manifestTile.cols * 100.0,
-        totalCanvasHeightMm: manifestTile.totalCanvasHeightMm > 0
-            ? manifestTile.totalCanvasHeightMm
-            : manifestTile.rows * 100.0,
+        totalCanvasWidthMm: manifestTile.totalCanvasWidthMm,
+        totalCanvasHeightMm: manifestTile.totalCanvasHeightMm,
+        tileWidthPx: manifestTile.tileWidthPx,
+        tileHeightPx: manifestTile.tileHeightPx,
       );
       current = VideowallTileView(viewport: viewport, child: current);
     }

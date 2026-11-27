@@ -518,6 +518,10 @@ class VideowallTileSpec {
   final int cols;
   final String orientation;
   final int rotation;
+  final int tileWidthPx;
+  final int tileHeightPx;
+  final double tileWidthMm;
+  final double tileHeightMm;
   final double cropX;
   final double cropY;
   final double cropW;
@@ -534,6 +538,10 @@ class VideowallTileSpec {
     this.cols = 1,
     this.orientation = 'landscape',
     this.rotation = 0,
+    this.tileWidthPx = 0,
+    this.tileHeightPx = 0,
+    this.tileWidthMm = 0,
+    this.tileHeightMm = 0,
     required this.cropX,
     required this.cropY,
     required this.cropW,
@@ -554,6 +562,10 @@ class VideowallTileSpec {
           ? (json['orientation'] as String)
           : 'landscape',
       rotation: (json['rotation'] as num?)?.toInt() ?? 0,
+      tileWidthPx: (json['tile_width_px'] as num?)?.toInt() ?? 0,
+      tileHeightPx: (json['tile_height_px'] as num?)?.toInt() ?? 0,
+      tileWidthMm: (json['tile_width_mm'] as num?)?.toDouble() ?? 0.0,
+      tileHeightMm: (json['tile_height_mm'] as num?)?.toDouble() ?? 0.0,
       cropX: (json['crop_x'] as num?)?.toDouble() ?? 0.0,
       cropY: (json['crop_y'] as num?)?.toDouble() ?? 0.0,
       cropW: (json['crop_w'] as num?)?.toDouble() ?? 1.0,
@@ -575,6 +587,10 @@ class VideowallTileSpec {
         if (orientation.isNotEmpty && orientation != 'landscape')
           'orientation': orientation,
         if (rotation != 0) 'rotation': rotation,
+        if (tileWidthPx > 0) 'tile_width_px': tileWidthPx,
+        if (tileHeightPx > 0) 'tile_height_px': tileHeightPx,
+        if (tileWidthMm > 0) 'tile_width_mm': tileWidthMm,
+        if (tileHeightMm > 0) 'tile_height_mm': tileHeightMm,
         'crop_x': cropX,
         'crop_y': cropY,
         'crop_w': cropW,
