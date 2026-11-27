@@ -159,6 +159,7 @@ class DeviceConfigSpec {
   final bool forceTemplateResolution;
   final String displayFit;
   final String letterboxColor;
+  final String kioskUnlockPasswordHash;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
@@ -173,6 +174,7 @@ class DeviceConfigSpec {
     this.forceTemplateResolution = false,
     this.displayFit = 'contain',
     this.letterboxColor = '#000000',
+    this.kioskUnlockPasswordHash = '',
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
@@ -193,6 +195,8 @@ class DeviceConfigSpec {
           json['force_template_resolution'] as bool? ?? false,
       displayFit: rawFit.isNotEmpty ? rawFit : 'contain',
       letterboxColor: rawColor.isNotEmpty ? rawColor : '#000000',
+      kioskUnlockPasswordHash:
+          json['kiosk_unlock_password_hash'] as String? ?? '',
     );
   }
 
@@ -212,6 +216,8 @@ class DeviceConfigSpec {
           'display_fit': displayFit,
         if (letterboxColor.isNotEmpty && letterboxColor != '#000000')
           'letterbox_color': letterboxColor,
+        if (kioskUnlockPasswordHash.isNotEmpty)
+          'kiosk_unlock_password_hash': kioskUnlockPasswordHash,
       };
 }
 

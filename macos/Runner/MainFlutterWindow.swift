@@ -257,6 +257,19 @@ class MainFlutterWindow: NSWindow {
         DispatchQueue.main.async {
           result(self.currentDisplayInfo())
         }
+      } else if call.method == "setCursorVisible" {
+        let args = call.arguments as? [String: Any] ?? [:]
+        let visible = args["visible"] as? Bool ?? true
+        DispatchQueue.main.async {
+          if visible && self.isCursorHidden {
+            NSCursor.unhide()
+            self.isCursorHidden = false
+          } else if !visible && !self.isCursorHidden {
+            NSCursor.hide()
+            self.isCursorHidden = true
+          }
+          result(true)
+        }
       } else {
         result(FlutterMethodNotImplemented)
       }

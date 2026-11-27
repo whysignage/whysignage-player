@@ -1170,4 +1170,176 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(winChannel, null);
   });
+
+  test('verifyKioskUnlockPassword, DeviceConfigSpec password hash round-trip, and setCursorVisible bridge', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    // Verify salted sha256$<saltHex>$<digestHex> compatible with Go HashKioskPassword
+    const salt = '0123456789abcdef0123456789abcdef';
+    final digest = SignageCrypto.sha256Hex(utf8.encode('$salt:kioskSecret99'));
+    final storedHash = 'sha256\$$salt\$$digest';
+
+    expect(verifyKioskUnlockPassword('kioskSecret99', storedHash), isTrue);
+    expect(verifyKioskUnlockPassword('wrongSecret', storedHash), isFalse);
+    expect(verifyKioskUnlockPassword('', storedHash), isFalse);
+    expect(verifyKioskUnlockPassword('kioskSecret99', 'invalid'), isFalse);
+
+    const cfg = DeviceConfigSpec(
+      kioskMode: true,
+      kioskUnlockPasswordHash: 'sha256\$0123456789abcdef0123456789abcdef\$'
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    );
+    final decoded = DeviceConfigSpec.fromJson(cfg.toJson());
+    expect(decoded.kioskUnlockPasswordHash, equals(cfg.kioskUnlockPasswordHash));
+
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('whysignage/window_control_cursor_test');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    const bridge = WindowControlBridge(channel);
+    expect(await bridge.setCursorVisible(true), isTrue);
+    expect(await bridge.setCursorVisible(false), isTrue);
+    expect(calls[0].method, equals('setCursorVisible'));
+    expect(calls[0].arguments, equals({'visible': true}));
+    expect(calls[1].arguments, equals({'visible': false}));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+
+  testWidgets('ZonePlayer does NOT interrupt in-flight flip transition with next item fade_black on tick',
+      (tester) async {
+    final clock = _FakeNtpClock()..fakeNowMs = 1700000000900;
+    const zone = ZoneSpec(
+      id: 'main',
+      name: 'Main',
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      zIndex: 1,
+      audioEnabled: false,
+      volume: 0,
+      interactive: false,
+      playlistId: 'pl-flip-no-abort',
+    );
+    // Reproduce exact user sequence: item 0 has flip -> switches into item 1 which has fade_black
+    const playlist = PlaylistSpec(
+      id: 'pl-flip-no-abort',
+      name: 'Flip to FadeBlack',
+      syncEnabled: true,
+      epochAnchorMs: 1700000000000,
+      defaultTransition: 'fade',
+      defaultTransitionDirection: 'left',
+      items: [
+        PlaylistItemSpec(
+          id: 'item-flip',
+          mediaId: 'm-flip',
+          type: 'image',
+          durationMs: 1000,
+          order: 0,
+          transition: 'flip',
+          transitionDirection: 'left',
+          transitionOverride: true,
+        ),
+        PlaylistItemSpec(
+          id: 'item-fb',
+          mediaId: 'm-fb',
+          type: 'image',
+          durationMs: 1000,
+          order: 1,
+          transition: 'fade_black',
+          transitionDirection: 'left',
+          transitionOverride: true,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ZonePlayer(
+          zone: zone,
+          playlist: playlist,
+          assetsById: const {},
+          signedEnvelope: null,
+          pinnedServerPubKey: null,
+          gate: null,
+          clock: clock,
+          enableMediaKit: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pl:pl-flip-no-abort:item-flip:m-flip:1000')), findsOneWidget);
+
+    // Cross boundary at t=1020ms -> boundaryTimer (100ms) starts 700ms FLIP transition
+    clock.fakeNowMs = 1700000001020;
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    var switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    expect(switcher.duration, equals(zoneTransitionDuration(ZoneTransitionType.flip)));
+
+    // Simulate tickTimer firing 400ms later (total 620ms, so 500ms tick has fired while STILL mid-flip):
+    // duration MUST remain flip (700ms), NOT overwritten to fadeBlack (800ms)!
+    clock.fakeNowMs = 1700000001420;
+    await tester.pump(const Duration(milliseconds: 400));
+    switcher = tester.widget<AnimatedSwitcher>(find.byType(AnimatedSwitcher));
+    expect(switcher.duration, equals(zoneTransitionDuration(ZoneTransitionType.flip)));
+    expect(
+      find.byKey(const ValueKey('pl:pl-flip-no-abort:item-fb:m-fb:1000')),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 900));
+  });
+
+  testWidgets('All transitions including cube, iris, blur, fadeBlack, and flip build cleanly across progress states',
+      (tester) async {
+    expect(parseZoneTransitionType('cube'), equals(ZoneTransitionType.cube));
+    expect(parseZoneTransitionType('iris'), equals(ZoneTransitionType.iris));
+    expect(parseZoneTransitionType('blur'), equals(ZoneTransitionType.blur));
+
+    final clipper = const IrisClipper(progress: 0.5);
+    final path = clipper.getClip(const Size(200, 100));
+    expect(path.getBounds().width, greaterThan(100));
+    expect(path.getBounds().height, greaterThan(100));
+
+    for (final trType in ZoneTransitionType.values) {
+      for (final t in const [0.0, 0.25, 0.5, 0.75, 1.0]) {
+        final anim = AlwaysStoppedAnimation<double>(t);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SizedBox(
+              width: 320,
+              height: 180,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  buildZoneTransitionWidget(
+                    type: trType,
+                    direction: TransitionDirection.left,
+                    isIncoming: false,
+                    child: const ColoredBox(color: Colors.red),
+                    animation: anim,
+                  ),
+                  buildZoneTransitionWidget(
+                    type: trType,
+                    direction: TransitionDirection.left,
+                    isIncoming: true,
+                    child: const ColoredBox(color: Colors.blue),
+                    animation: anim,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+    }
+  });
 }

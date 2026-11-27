@@ -441,11 +441,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
     );
 
     if (_loadedKey == itemKey) {
-      final nextTransition = resolveTransitionBetween(
-        playlist: widget.playlist,
-        previousItem: resolvedItem,
-        nextItem: resolvedItem,
-      );
+      // Never overwrite _activeTransitionType / _activeTransitionDirection while an item is
+      // already active: doing so aborts an in-flight transition (e.g. 3D flip) mid-animation!
       if (resolvedItem != null &&
           (_currentItem?.transition != resolvedItem.transition ||
               _currentItem?.transitionDirection != resolvedItem.transitionDirection ||
@@ -454,20 +451,6 @@ class _ZonePlayerState extends State<ZonePlayer> {
         _currentItem = resolvedItem;
         _activeItemAudioOverride = resolvedItem.audioEnabled;
         _applyAudio();
-        if (mounted) {
-          setState(() {
-            _activeTransitionType = nextTransition.type;
-            _activeTransitionDirection = nextTransition.direction;
-          });
-        }
-      } else if (_activeTransitionType != nextTransition.type ||
-          _activeTransitionDirection != nextTransition.direction) {
-        if (mounted) {
-          setState(() {
-            _activeTransitionType = nextTransition.type;
-            _activeTransitionDirection = nextTransition.direction;
-          });
-        }
       }
 
       // Ongoing deterministic video drift speed correction & K+1 pre-buffering

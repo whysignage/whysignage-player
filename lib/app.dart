@@ -159,11 +159,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String _lastRemoteWindowSig = WindowModeState.normal.signature;
   bool _localKioskEscapeActive = false;
   bool _localKioskOverride = false;
-  int _escapeHudCount = 0;
-  int _kioskEnableHudCount = 0;
-  String? _windowStatusBanner;
-  Timer? _escapeHudTimer;
-  Timer? _statusBannerTimer;
+  bool _kioskUnlockDialogOpen = false;
+  String? _kioskUnlockError;
+  final TextEditingController _kioskPasswordCtrl = TextEditingController();
+  final FocusNode _kioskPasswordFocus = FocusNode();
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -190,8 +189,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
-    _escapeHudTimer?.cancel();
-    _statusBannerTimer?.cancel();
+    _kioskPasswordCtrl.dispose();
+    _kioskPasswordFocus.dispose();
     if (_activeWindowMode.isLocked) {
       unawaited(_windowControl.exitKioskMode());
     }
@@ -529,20 +528,101 @@ class _WhySignageAppState extends State<WhySignageApp> {
     unawaited(client.connect());
   }
 
+  void _performLocalKioskExit() {
+    final cfg = _manifest?.deviceConfig;
+    final targetRes = resolveTargetWindowResolution(
+      config: cfg,
+      template: _manifest?.template,
+    );
+    final transparentBg =
+        cfg?.letterboxColor.toLowerCase() == 'transparent';
+    final exitedMode = WindowModeState(
+      targetWidth: targetRes?.width,
+      targetHeight: targetRes?.height,
+      transparentBackground: transparentBg,
+    );
+    unawaited(_windowControl.exitKioskMode(
+      targetWidth: targetRes?.width,
+      targetHeight: targetRes?.height,
+      transparentBackground: transparentBg,
+    ));
+    if (mounted) {
+      setState(() {
+        _kioskUnlockDialogOpen = false;
+        _kioskUnlockError = null;
+        _kioskPasswordCtrl.clear();
+        _localKioskEscapeActive = true;
+        _localKioskOverride = false;
+        _activeWindowMode = exitedMode;
+      });
+    }
+  }
+
+  void _openKioskUnlockDialog() {
+    _kioskPasswordCtrl.clear();
+    unawaited(_windowControl.setCursorVisible(true));
+    if (mounted) {
+      setState(() {
+        _kioskUnlockDialogOpen = true;
+        _kioskUnlockError = null;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _kioskUnlockDialogOpen) {
+          _kioskPasswordFocus.requestFocus();
+        }
+      });
+    }
+  }
+
+  void _closeKioskUnlockDialog() {
+    _kioskPasswordCtrl.clear();
+    if (mounted) {
+      setState(() {
+        _kioskUnlockDialogOpen = false;
+        _kioskUnlockError = null;
+      });
+    }
+    if (_activeWindowMode.kioskMode) {
+      unawaited(_windowControl.setCursorVisible(false));
+    }
+  }
+
+  void _submitKioskUnlockPassword() {
+    final password = _kioskPasswordCtrl.text;
+    final hash = (_manifest?.deviceConfig?.kioskUnlockPasswordHash ?? '').trim();
+    if (hash.isEmpty || verifyKioskUnlockPassword(password, hash)) {
+      _performLocalKioskExit();
+      return;
+    }
+    _kioskPasswordCtrl.clear();
+    if (mounted) {
+      setState(() {
+        _kioskUnlockError = 'Password non valida';
+      });
+      _kioskPasswordFocus.requestFocus();
+    }
+  }
+
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
     if (_showPoc || _identity?.pairingState != PairingState.approved) {
       return false;
     }
 
-    // 1. Re-enable Kiosk mode with 10 consecutive "K" presses within 10s
+    if (_kioskUnlockDialogOpen) {
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        _closeKioskUnlockDialog();
+        return true;
+      }
+      return false;
+    }
+
+    // 1. Silently re-enable Kiosk mode after 10 consecutive "K" presses within 10s (no password, no hints).
     if (!_activeWindowMode.kioskMode) {
       _escapeDetector.reset();
       final isK = event.logicalKey == LogicalKeyboardKey.keyK;
       final kRes = _kioskEnableDetector.recordKeyPress(isKKey: isK);
       if (kRes.triggered) {
-        _escapeHudTimer?.cancel();
-        _statusBannerTimer?.cancel();
         final cfg = _manifest?.deviceConfig;
         final targetRes = resolveTargetWindowResolution(
           config: cfg,
@@ -566,97 +646,32 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _localKioskEscapeActive = false;
             _localKioskOverride = true;
             _activeWindowMode = nextMode;
-            _escapeHudCount = 0;
-            _kioskEnableHudCount = 0;
-            _windowStatusBanner = 'Modalità Kiosk riattivata localmente (K ×10)';
           });
         }
-        _statusBannerTimer = Timer(const Duration(seconds: 4), () {
-          if (mounted) setState(() => _windowStatusBanner = null);
-        });
         return true;
-      }
-      if (isK && kRes.consecutiveCount >= 3) {
-        _escapeHudTimer?.cancel();
-        if (mounted) {
-          setState(() {
-            _escapeHudCount = 0;
-            _kioskEnableHudCount = kRes.consecutiveCount;
-          });
-        }
-        _escapeHudTimer = Timer(const Duration(seconds: 3), () {
-          if (mounted) setState(() => _kioskEnableHudCount = 0);
-        });
-      } else if (!isK && _kioskEnableHudCount != 0 && mounted) {
-        _escapeHudTimer?.cancel();
-        setState(() => _kioskEnableHudCount = 0);
       }
     } else {
       _kioskEnableDetector.reset();
-      if (_kioskEnableHudCount != 0 && mounted) {
-        setState(() => _kioskEnableHudCount = 0);
-      }
     }
 
-    // 2. Exit Kiosk/Fullscreen/Always-on-Top on localhost with 10 consecutive ESC presses within 10s
-    if (!_activeWindowMode.isLocked || !isLocalServerUrl(_identity?.serverUrl)) {
+    // 2. Silently track 10 consecutive ESC presses within 10s (zero hints during countdown).
+    final passwordHash =
+        (_manifest?.deviceConfig?.kioskUnlockPasswordHash ?? '').trim();
+    final hasPassword = passwordHash.isNotEmpty;
+    final allowLocal = isLocalServerUrl(_identity?.serverUrl);
+    if (!_activeWindowMode.isLocked || (!hasPassword && !allowLocal)) {
       return false;
     }
 
     final isEsc = event.logicalKey == LogicalKeyboardKey.escape;
     final res = _escapeDetector.recordKeyPress(isEscapeKey: isEsc);
     if (res.triggered) {
-      _escapeHudTimer?.cancel();
-      _statusBannerTimer?.cancel();
-      final cfg = _manifest?.deviceConfig;
-      final targetRes = resolveTargetWindowResolution(
-        config: cfg,
-        template: _manifest?.template,
-      );
-      final transparentBg =
-          cfg?.letterboxColor.toLowerCase() == 'transparent';
-      final exitedMode = WindowModeState(
-        targetWidth: targetRes?.width,
-        targetHeight: targetRes?.height,
-        transparentBackground: transparentBg,
-      );
-      unawaited(_windowControl.exitKioskMode(
-        targetWidth: targetRes?.width,
-        targetHeight: targetRes?.height,
-        transparentBackground: transparentBg,
-      ));
-      if (mounted) {
-        setState(() {
-          _localKioskEscapeActive = true;
-          _localKioskOverride = false;
-          _activeWindowMode = exitedMode;
-          _escapeHudCount = 0;
-          _kioskEnableHudCount = 0;
-          _windowStatusBanner =
-              'Modalità Kiosk / Fullscreen disattivata localmente (ESC ×10)';
-        });
+      if (hasPassword) {
+        _openKioskUnlockDialog();
+      } else {
+        _performLocalKioskExit();
       }
-      _statusBannerTimer = Timer(const Duration(seconds: 5), () {
-        if (mounted) {
-          setState(() => _windowStatusBanner = null);
-        }
-      });
       return true;
-    }
-
-    if (isEsc && res.consecutiveCount >= 3) {
-      _escapeHudTimer?.cancel();
-      if (mounted) {
-        setState(() => _escapeHudCount = res.consecutiveCount);
-      }
-      _escapeHudTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted) {
-          setState(() => _escapeHudCount = 0);
-        }
-      });
-    } else if (!isEsc && _escapeHudCount != 0 && mounted) {
-      _escapeHudTimer?.cancel();
-      setState(() => _escapeHudCount = 0);
     }
     return false;
   }
@@ -701,12 +716,6 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _activeWindowMode = desired;
       _escapeDetector.reset();
       _kioskEnableDetector.reset();
-      if ((_escapeHudCount != 0 || _kioskEnableHudCount != 0) && mounted) {
-        setState(() {
-          _escapeHudCount = 0;
-          _kioskEnableHudCount = 0;
-        });
-      }
       await _windowControl.applyWindowMode(
         desired,
         allowLocalEscape: isLocalServerUrl(_identity?.serverUrl),
@@ -820,9 +829,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _identity = revoked;
             _manifest = null;
             _envelope = null;
-            _escapeHudCount = 0;
-            _kioskEnableHudCount = 0;
-            _windowStatusBanner = null;
+            _kioskUnlockDialogOpen = false;
+            _kioskUnlockError = null;
+            _kioskPasswordCtrl.clear();
           });
         }
         break;
@@ -1090,49 +1099,107 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Widget _withWindowOverlays(Widget child) {
-    final bannerText = _escapeHudCount >= 3
-        ? 'Premi ESC ($_escapeHudCount/10) entro 10s per uscire da Kiosk'
-        : _kioskEnableHudCount >= 3
-            ? 'Premi K ($_kioskEnableHudCount/10) entro 10s per attivare Kiosk'
-            : _windowStatusBanner;
-    if (bannerText == null) return child;
-    final isExitNotice = _escapeHudCount < 3 && _kioskEnableHudCount < 3;
+    if (!_kioskUnlockDialogOpen) return child;
     return Stack(
       children: [
         child,
-        Positioned(
-          top: 18,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
+        Positioned.fill(
+          child: Material(
+            color: Colors.black.withValues(alpha: 0.78),
             child: Center(
-              child: Material(
-                color: Colors.transparent,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (isExitNotice
-                            ? const Color(0xFF065F46)
-                            : const Color(0xFF0F172A))
-                        .withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: isExitNotice
-                          ? const Color(0xFF34D399)
-                          : const Color(0xFF38BDF8),
+              child: Container(
+                width: 380,
+                margin: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF131821),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFF334155)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.lock_outline, color: Color(0xFF60A5FA), size: 22),
+                        SizedBox(width: 10),
+                        Text(
+                          'Sblocco Modalità Kiosk',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  child: Text(
-                    bannerText,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Inserisci la password amministratore per disattivare la modalità Kiosk su questo display.',
+                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                     ),
-                  ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _kioskPasswordCtrl,
+                      focusNode: _kioskPasswordFocus,
+                      autofocus: true,
+                      obscureText: true,
+                      onSubmitted: (_) => _submitKioskUnlockPassword(),
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      decoration: InputDecoration(
+                        hintText: 'Password Kiosk',
+                        hintStyle: const TextStyle(color: Color(0xFF64748B)),
+                        filled: true,
+                        fillColor: const Color(0xFF0C0F15),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF334155)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF3B82F6)),
+                        ),
+                      ),
+                    ),
+                    if (_kioskUnlockError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _kioskUnlockError!,
+                        style: const TextStyle(
+                          color: Color(0xFFFCA5A5),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: _closeKioskUnlockDialog,
+                          child: const Text(
+                            'Annulla',
+                            style: TextStyle(color: Color(0xFFCBD5E1)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: _submitKioskUnlockPassword,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2563EB),
+                            foregroundColor: Colors.white,
+                          ),
+                          child: const Text('Sblocca'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1182,6 +1249,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         focusNode: _hidFocusNode,
         autofocus: true,
         onKeyEvent: (event) {
+          if (_kioskUnlockDialogOpen) return;
           if (event is KeyDownEvent) {
             final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
                 event.logicalKey == LogicalKeyboardKey.numpadEnter;

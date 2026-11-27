@@ -1,7 +1,31 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../crypto/signage_crypto.dart';
 import '../models/manifest.dart';
+
+/// Verifies a plaintext Kiosk unlock password against a signed manifest's
+/// salted SHA-256 hash (`sha256$<saltHex>$<digestHex>`).
+bool verifyKioskUnlockPassword(String password, String storedHash) {
+  final parts = storedHash.trim().split('\$');
+  if (parts.length != 3 ||
+      parts[0] != 'sha256' ||
+      parts[1].length < 16 ||
+      parts[2].length != 64) {
+    return false;
+  }
+  final expected =
+      SignageCrypto.sha256Hex(utf8.encode('${parts[1]}:$password'))
+          .toLowerCase();
+  final actual = parts[2].toLowerCase();
+  var diff = 0;
+  for (var i = 0; i < expected.length; i++) {
+    diff |= expected.codeUnitAt(i) ^ actual.codeUnitAt(i);
+  }
+  return diff == 0;
+}
 
 /// Returns true when [serverUrl] points to the local machine (localhost / loopback),
 /// where a safety ESC-burst escape hatch is enabled for local kiosk testing.
@@ -245,6 +269,20 @@ class WindowControlBridge {
       ),
       allowLocalEscape: true,
     );
+  }
+
+  Future<bool> setCursorVisible(bool visible) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'setCursorVisible',
+        {'visible': visible},
+      );
+      return res ?? true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
   }
 
   /// Queries physical display resolution (`"WxH"`) from native host, falling back
