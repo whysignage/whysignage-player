@@ -168,6 +168,7 @@ class DeviceConfigSpec {
   final String letterboxColor;
   final String kioskUnlockPasswordHash;
   final String emergencyArrowDirection;
+  final String edgeCacheUrl;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
@@ -184,6 +185,7 @@ class DeviceConfigSpec {
     this.letterboxColor = '#000000',
     this.kioskUnlockPasswordHash = '',
     this.emergencyArrowDirection = '',
+    this.edgeCacheUrl = '',
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
@@ -208,6 +210,7 @@ class DeviceConfigSpec {
           json['kiosk_unlock_password_hash'] as String? ?? '',
       emergencyArrowDirection:
           (json['emergency_arrow_direction'] as String?)?.trim() ?? '',
+      edgeCacheUrl: (json['edge_cache_url'] as String?)?.trim() ?? '',
     );
   }
 
@@ -231,6 +234,7 @@ class DeviceConfigSpec {
           'kiosk_unlock_password_hash': kioskUnlockPasswordHash,
         if (emergencyArrowDirection.isNotEmpty)
           'emergency_arrow_direction': emergencyArrowDirection,
+        if (edgeCacheUrl.isNotEmpty) 'edge_cache_url': edgeCacheUrl,
       };
 }
 

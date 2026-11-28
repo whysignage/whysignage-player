@@ -1005,6 +1005,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           asset,
           cache,
           maxBytesPerSec: maxRate,
+          edgeCacheUrl: verified.deviceConfig?.edgeCacheUrl,
         );
       }
       await cache.enforceSpaceBudget(pinnedHashes: pinnedHashes);
@@ -1134,7 +1135,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
     try {
       await conn.reportTamperAlert(event);
       if (cache != null) {
-        await conn.downloadAssetToCache(asset, cache);
+        await conn.downloadAssetToCache(
+          asset,
+          cache,
+          edgeCacheUrl: _manifest?.deviceConfig?.edgeCacheUrl,
+        );
         if (await cache.hasVerifiedBlob(asset.sha256Hash) && mounted) {
           setState(() => _cacheRevision++);
         }

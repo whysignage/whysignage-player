@@ -1,8 +1,37 @@
+import 'dart:convert';
+
+/// Decodes a floor's SVG planimetry string from either raw XML or a data URI.
+String? decodeFloorSvgXml(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty) return null;
+  final lower = trimmed.toLowerCase();
+  const b64Prefix = 'data:image/svg+xml;base64,';
+  const rawPrefix = 'data:image/svg+xml,';
+  if (lower.startsWith(b64Prefix)) {
+    try {
+      final decoded = utf8.decode(base64Decode(trimmed.substring(b64Prefix.length)));
+      return decoded.toLowerCase().contains('<svg') ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  if (lower.startsWith(rawPrefix)) {
+    try {
+      final decoded = Uri.decodeFull(trimmed.substring(rawPrefix.length));
+      return decoded.toLowerCase().contains('<svg') ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  return lower.contains('<svg') ? trimmed : null;
+}
+
 class WayfinderFloor {
   final String id;
   final int level;
   final String label;
   final String? svgAssetSha256;
+  final String? svgData;
   final double widthM;
   final double heightM;
 
@@ -11,6 +40,7 @@ class WayfinderFloor {
     required this.level,
     required this.label,
     this.svgAssetSha256,
+    this.svgData,
     required this.widthM,
     required this.heightM,
   });
@@ -20,6 +50,7 @@ class WayfinderFloor {
         level: (json['level'] as num?)?.toInt() ?? 0,
         label: json['label'] as String? ?? '',
         svgAssetSha256: json['svg_asset_sha256'] as String?,
+        svgData: json['svg_data'] as String?,
         widthM: (json['width_m'] as num?)?.toDouble() ?? 60.0,
         heightM: (json['height_m'] as num?)?.toDouble() ?? 40.0,
       );
@@ -29,6 +60,7 @@ class WayfinderFloor {
         'level': level,
         'label': label,
         if (svgAssetSha256 != null) 'svg_asset_sha256': svgAssetSha256,
+        if (svgData != null && svgData!.isNotEmpty) 'svg_data': svgData,
         'width_m': widthM,
         'height_m': heightM,
       };

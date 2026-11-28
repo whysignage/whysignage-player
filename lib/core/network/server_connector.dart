@@ -137,13 +137,16 @@ class ServerConnector {
     AssetSpec asset,
     OfflineCache cache, {
     int maxBytesPerSec = 0,
+    String? edgeCacheUrl,
   }) async {
     if (await cache.hasVerifiedBlob(asset.sha256Hash)) return;
 
-    final edgeUrl = identity.edgeCacheUrl;
-    if (edgeUrl != null && edgeUrl.isNotEmpty) {
+    final effectiveEdgeUrl = (edgeCacheUrl != null && edgeCacheUrl.trim().isNotEmpty)
+        ? edgeCacheUrl.trim()
+        : identity.edgeCacheUrl;
+    if (effectiveEdgeUrl != null && effectiveEdgeUrl.isNotEmpty) {
       try {
-        final edgeUri = Uri.parse(edgeUrl).replace(path: asset.downloadPath);
+        final edgeUri = Uri.parse(effectiveEdgeUrl).replace(path: asset.downloadPath);
         final headers = <String, String>{};
         if (identity.deviceId != null) {
           final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;

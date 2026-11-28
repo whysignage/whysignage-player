@@ -1,3 +1,4 @@
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/wayfinder/astar_router.dart';
@@ -288,13 +289,34 @@ class _WayfinderViewState extends State<WayfinderView> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: const Color(0xFF334155)),
                             ),
-                            child: CustomPaint(
-                              painter: _FloorGraphPainter(
-                                building: widget.building,
-                                floor: activeFloor,
-                                routeNodeIds: _route?.nodeIds ?? const [],
-                              ),
-                              child: const SizedBox.expand(),
+                            clipBehavior: Clip.antiAlias,
+                            child: Builder(
+                              builder: (_) {
+                                final svgXml = decodeFloorSvgXml(activeFloor.svgData);
+                                return Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (svgXml != null)
+                                      Positioned.fill(
+                                        child: Opacity(
+                                          opacity: 0.72,
+                                          child: SvgPicture.string(
+                                            svgXml,
+                                            fit: BoxFit.contain,
+                                          ),
+                                        ),
+                                      ),
+                                    CustomPaint(
+                                      painter: _FloorGraphPainter(
+                                        building: widget.building,
+                                        floor: activeFloor,
+                                        routeNodeIds: _route?.nodeIds ?? const [],
+                                      ),
+                                      child: const SizedBox.expand(),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         ),
