@@ -191,8 +191,25 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
     _edgeSub = _edgeRegistry.events.listen((ev) {
       _edgeAiQueue.add(ev.toJson());
+      _handleEdgeAiEvent(ev);
     });
     _bootstrap();
+  }
+
+  void _handleEdgeAiEvent(AnonymousEdgeEvent ev) {
+    final allowed = <String>{};
+    final zones = _manifest?.template.zones ?? const [];
+    for (final z in zones) {
+      allowed.addAll(z.allowedActions);
+    }
+    if (allowed.isEmpty) {
+      allowed.addAll(const ['locale.set', 'wayfinder.open', 'playlist.switch']);
+    }
+    EdgeAiReactiveBridge.handleEvent(
+      ev,
+      controller: _interactiveCtrl,
+      allowedActions: allowed.toList(),
+    );
   }
 
   @override

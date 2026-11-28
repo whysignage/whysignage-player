@@ -49,6 +49,77 @@ double computeEffectiveZoneAudioVolume({
   return enabled ? (rawVol * masterFactor) : 0.0;
 }
 
+/// Computes automatic page-advance interval in seconds for multi-page PDF slots.
+/// Returns `null` when only a single page exists (or page count is unknown).
+int? computePdfAutoAdvanceSeconds({
+  required int itemDurationMs,
+  required int pageCount,
+  required bool infinite,
+}) {
+  if (pageCount <= 1) return null;
+  if (infinite || itemDurationMs <= 0) return 5;
+  final rawSec = (itemDurationMs / 1000.0 / pageCount).round();
+  return rawSec.clamp(2, 30);
+}
+
+/// Compact high-contrast touch page navigation bar overlaid on interactive PDF zones.
+class PdfControlsOverlay extends StatelessWidget {
+  final int currentPage;
+  final int pageCount;
+  final ValueChanged<int> onPrev;
+  final ValueChanged<int> onNext;
+
+  const PdfControlsOverlay({
+    super.key,
+    required this.currentPage,
+    required this.pageCount,
+    required this.onPrev,
+    required this.onNext,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final canPrev = currentPage > 1;
+    final canNext = currentPage < pageCount;
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.black87,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white24),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Pagina precedente',
+            icon: const Icon(Icons.chevron_left, color: Colors.white),
+            disabledColor: Colors.white38,
+            onPressed: canPrev ? () => onPrev(currentPage - 1) : null,
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(
+              'Pagina $currentPage / $pageCount',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Pagina successiva',
+            icon: const Icon(Icons.chevron_right, color: Colors.white),
+            disabledColor: Colors.white38,
+            onPressed: canNext ? () => onNext(currentPage + 1) : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Plays a single Zone with Priority 1..5 resolution, Pre-Playback Integrity Gate,
 /// unified cross-content transitions, dual video slots, per-slot audio, chroma-keying, and PoP logging.
 class ZonePlayer extends StatefulWidget {
@@ -120,6 +191,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
   Timer? _boundaryTimer;
   Timer? _outgoingPauseTimer;
   Timer? _pdfPageTimer;
+  int _pdfCurrentPage = 1;
+  int _pdfPageCount = 0;
+  int _pdfTimerIntervalSec = 5;
+  DateTime? _pdfLastManualTouchAt;
   int _localLoopIndex = 0;
   DateTime? _localItemStartedAt;
   File? _verifiedFile;
@@ -274,12 +349,54 @@ class _ZonePlayerState extends State<ZonePlayer> {
     super.dispose();
   }
 
+  void _reconfigurePdfTimer() {
+    final sec = computePdfAutoAdvanceSeconds(
+          itemDurationMs: _displayedItem?.durationMs ?? 0,
+          pageCount: _pdfPageCount > 0
+              ? _pdfPageCount
+              : (_pdfController.isReady ? _pdfController.pageCount : 0),
+          infinite: _displayedItem?.infinite == true,
+        ) ??
+        5;
+    if (_pdfPageTimer != null && sec == _pdfTimerIntervalSec) {
+      return;
+    }
+    _pdfTimerIntervalSec = sec;
+    _pdfPageTimer?.cancel();
+    _pdfPageTimer = Timer.periodic(
+      Duration(seconds: sec),
+      (_) => _advancePdfIfIdle(),
+    );
+  }
+
+  void _jumpToPdfPage(int page) {
+    final target = page.clamp(1, _pdfPageCount > 0 ? _pdfPageCount : page);
+    _pdfLastManualTouchAt = DateTime.now();
+    widget.interactiveController?.touchActivity(
+      zoneId: widget.zone.id,
+      eventType: 'pdf_page',
+    );
+    if (mounted) {
+      setState(() => _pdfCurrentPage = target);
+    }
+    if (_pdfController.isReady) {
+      unawaited(_pdfController.goToPage(pageNumber: target));
+    }
+  }
+
   void _advancePdfIfIdle() {
     if (_activeType != 'pdf' || _activeInteractive || !_pdfController.isReady) return;
+    if (_pdfLastManualTouchAt != null &&
+        DateTime.now().difference(_pdfLastManualTouchAt!) < const Duration(seconds: 15)) {
+      return;
+    }
     final total = _pdfController.pageCount;
     if (total <= 1) return;
-    final current = _pdfController.pageNumber ?? 1;
+    final current = _pdfController.pageNumber ?? _pdfCurrentPage;
     final next = current >= total ? 1 : current + 1;
+    if (mounted) {
+      setState(() => _pdfCurrentPage = next);
+    }
     unawaited(_pdfController.goToPage(pageNumber: next));
   }
 
@@ -876,9 +993,50 @@ class _ZonePlayerState extends State<ZonePlayer> {
                     'Audio: ${_activeFilename.isNotEmpty ? _activeFilename : (_displayedKey ?? '')}',
               );
       case 'pdf':
-        return _verifiedFile != null
-            ? PdfViewer.file(_verifiedFile!.path, controller: _pdfController)
-            : _ZonePlaceholder(title: widget.zone.name, subtitle: 'PDF in attesa di download');
+        if (_verifiedFile == null) {
+          return _ZonePlaceholder(title: widget.zone.name, subtitle: 'PDF in attesa di download');
+        }
+        final viewer = PdfViewer.file(
+          _verifiedFile!.path,
+          key: ValueKey('pdf-${_displayedKey ?? ''}'),
+          controller: _pdfController,
+          params: PdfViewerParams(
+            onViewerReady: (document, controller) {
+              if (!mounted) return;
+              setState(() {
+                _pdfPageCount = document.pages.length;
+                _pdfCurrentPage = controller.pageNumber ?? 1;
+                _pdfLastManualTouchAt = null;
+              });
+              _reconfigurePdfTimer();
+            },
+            onPageChanged: (pageNumber) {
+              if (!mounted || pageNumber == null) return;
+              setState(() => _pdfCurrentPage = pageNumber);
+            },
+          ),
+        );
+        if (_activeInteractive && _pdfPageCount > 1) {
+          return Stack(
+            children: [
+              Positioned.fill(child: viewer),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 16,
+                child: Center(
+                  child: PdfControlsOverlay(
+                    currentPage: _pdfCurrentPage.clamp(1, _pdfPageCount),
+                    pageCount: _pdfPageCount,
+                    onPrev: _jumpToPdfPage,
+                    onNext: _jumpToPdfPage,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+        return viewer;
       case 'web':
         return SignageWebView(
           url: _activeUrl ?? 'about:blank',

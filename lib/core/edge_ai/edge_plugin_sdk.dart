@@ -175,15 +175,20 @@ class LocalVoiceIntentRouter {
   }) {
     final trimmed = intent.trim();
     if (trimmed.startsWith('wayfinder:')) {
-      final bldg = trimmed.substring('wayfinder:'.length).trim();
+      final raw = trimmed.substring('wayfinder:'.length).trim();
+      final parts = raw.split(':');
+      final bldg = Uri.encodeQueryComponent(parts.first.trim());
+      final dest = parts.length > 1 ? parts.sublist(1).join(':').trim() : '';
+      final destQuery =
+          dest.isNotEmpty ? '&dest=${Uri.encodeQueryComponent(dest)}' : '';
       return interactiveController.handleDeeplink(
-        Uri.parse('whysignage://wayfinder/open?building=$bldg'),
+        Uri.parse('whysignage://wayfinder/open?building=$bldg$destQuery'),
         sourceZoneId: sourceZoneId,
         allowedActions: allowedActions,
       );
     }
     if (trimmed.startsWith('locale:')) {
-      final lang = trimmed.substring('locale:'.length).trim();
+      final lang = Uri.encodeQueryComponent(trimmed.substring('locale:'.length).trim());
       return interactiveController.handleDeeplink(
         Uri.parse('whysignage://locale/set?lang=$lang'),
         sourceZoneId: sourceZoneId,
@@ -191,12 +196,42 @@ class LocalVoiceIntentRouter {
       );
     }
     if (trimmed.startsWith('playlist:')) {
-      final pid = trimmed.substring('playlist:'.length).trim();
+      final pid = Uri.encodeQueryComponent(trimmed.substring('playlist:'.length).trim());
       return interactiveController.handleDeeplink(
-        Uri.parse('whysignage://playlist/switch?zone=$sourceZoneId&id=$pid'),
+        Uri.parse(
+          'whysignage://playlist/switch?zone=${Uri.encodeQueryComponent(sourceZoneId)}&id=$pid',
+        ),
         sourceZoneId: sourceZoneId,
         allowedActions: allowedActions,
       );
+    }
+    return false;
+  }
+}
+
+/// Dispatches GDPR-safe local Edge AI voice intents and anonymous proximity/presence events into InteractiveController.
+class EdgeAiReactiveBridge {
+  const EdgeAiReactiveBridge._();
+
+  static bool handleEvent(
+    AnonymousEdgeEvent event, {
+    required InteractiveController? controller,
+    required List<String> allowedActions,
+  }) {
+    if (controller == null) return false;
+    final intent = (event.intent ?? '').trim();
+    if (intent.isNotEmpty) {
+      return LocalVoiceIntentRouter(controller).routeIntent(
+        intent,
+        sourceZoneId: event.zoneId,
+        allowedActions: allowedActions,
+      );
+    }
+    if ((event.sensorKind == EdgeSensorKind.proximity ||
+            event.sensorKind == EdgeSensorKind.visionAnonymous) &&
+        event.occupancyCount > 0) {
+      controller.touchActivity(zoneId: event.zoneId, eventType: 'edge_presence');
+      return true;
     }
     return false;
   }
