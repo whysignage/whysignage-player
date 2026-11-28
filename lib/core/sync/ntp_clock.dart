@@ -10,11 +10,13 @@ class NtpClock {
   int _offsetMs = 0;
   bool _synchronized = false;
   DateTime? _lastMeasuredAt;
+  String _lastServerSpec = 'pool.ntp.org:123';
 
   int get offsetMs => _offsetMs;
   bool get isSynchronized => _synchronized;
   bool get hasDriftWarning => _offsetMs.abs() > driftWarningThresholdMs;
   DateTime? get lastMeasuredAt => _lastMeasuredAt;
+  String get lastServerSpec => _lastServerSpec;
 
   int nowUtcMs() => DateTime.now().toUtc().millisecondsSinceEpoch + _offsetMs;
 
@@ -22,6 +24,55 @@ class NtpClock {
     _offsetMs = offsetMs;
     _synchronized = true;
     _lastMeasuredAt = DateTime.now().toUtc();
+  }
+
+  /// Parses `host`, `host:port`, `[ipv6]:port`, or `ntp://host:port` into `(host, port)`.
+  static ({String host, int port}) parseHostPort(
+    String rawSpec, {
+    String defaultHost = 'pool.ntp.org',
+    int defaultPort = 123,
+  }) {
+    var spec = rawSpec.trim();
+    if (spec.isEmpty) {
+      return (host: defaultHost, port: defaultPort);
+    }
+    if (spec.startsWith('ntp://')) {
+      spec = spec.substring('ntp://'.length);
+    } else if (spec.startsWith('sntp://')) {
+      spec = spec.substring('sntp://'.length);
+    }
+    spec = spec.split('/').first.trim();
+    if (spec.isEmpty) {
+      return (host: defaultHost, port: defaultPort);
+    }
+    if (spec.startsWith('[')) {
+      final closeIdx = spec.indexOf(']');
+      if (closeIdx > 1) {
+        final host = spec.substring(1, closeIdx);
+        var port = defaultPort;
+        if (closeIdx + 1 < spec.length && spec[closeIdx + 1] == ':') {
+          final parsed = int.tryParse(spec.substring(closeIdx + 2));
+          if (parsed != null && parsed > 0 && parsed <= 65535) {
+            port = parsed;
+          }
+        }
+        return (host: host, port: port);
+      }
+    }
+    final colonIdx = spec.lastIndexOf(':');
+    if (colonIdx > 0 && !spec.substring(0, colonIdx).contains(':')) {
+      final parsed = int.tryParse(spec.substring(colonIdx + 1));
+      if (parsed != null && parsed > 0 && parsed <= 65535) {
+        return (host: spec.substring(0, colonIdx), port: parsed);
+      }
+    }
+    return (host: spec, port: defaultPort);
+  }
+
+  Future<int> syncFromSpec(String rawSpec) {
+    final parsed = parseHostPort(rawSpec);
+    _lastServerSpec = '${parsed.host}:${parsed.port}';
+    return sync(server: parsed.host, port: parsed.port);
   }
 
   Future<int> sync({String server = 'pool.ntp.org', int port = 123}) async {

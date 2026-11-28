@@ -387,7 +387,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         final lastNtp = _clock.lastMeasuredAt;
         if (lastNtp == null ||
             DateTime.now().toUtc().difference(lastNtp) > const Duration(minutes: 5)) {
-          unawaited(_clock.sync().catchError((_) => 0));
+          unawaited(_clock.syncFromSpec(_manifest?.deviceConfig?.ntpServer ?? '').catchError((_) => 0));
         }
       }
       final freshRes = await _windowControl.detectScreenResolution();
@@ -1053,6 +1053,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
       if (ntpSrv.isNotEmpty && ntpSrv != _lastNtpServer) {
         _lastNtpServer = ntpSrv;
         unawaited(_supervisor.setNtpServer(ntpSrv));
+        if (!_supervisor.isAvailable) {
+          unawaited(_clock.syncFromSpec(ntpSrv).catchError((_) => 0));
+        }
       }
       if (verified.bandwidthPolicy != null) {
         unawaited(_supervisor.updateDownloadPolicy(verified.bandwidthPolicy!));
