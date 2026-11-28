@@ -1,5 +1,69 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+
+class HardwareTriggerConfig {
+  final Map<String, String> gpioPaths;
+  final List<String> serialPaths;
+
+  const HardwareTriggerConfig({
+    this.gpioPaths = const {},
+    this.serialPaths = const [],
+  });
+}
+
+/// Parses `--gpio=<channel>:<path>`, `--serial=<path>`, `WHYSIGNAGE_GPIO`, and `WHYSIGNAGE_SERIAL`.
+HardwareTriggerConfig parseHardwareTriggerConfig({
+  List<String> args = const [],
+  Map<String, String> env = const {},
+}) {
+  final gpio = <String, String>{};
+  final serial = <String>[];
+
+  void addGpioSpec(String rawSpec) {
+    final trimmed = rawSpec.trim();
+    final colonIdx = trimmed.indexOf(':');
+    if (colonIdx <= 0 || colonIdx >= trimmed.length - 1) return;
+    final channel = trimmed.substring(0, colonIdx).trim();
+    final path = trimmed.substring(colonIdx + 1).trim();
+    if (channel.isNotEmpty && path.isNotEmpty) {
+      gpio[channel] = path;
+    }
+  }
+
+  void addSerialPath(String rawPath) {
+    final p = rawPath.trim();
+    if (p.isNotEmpty && !serial.contains(p)) {
+      serial.add(p);
+    }
+  }
+
+  final envGpio = (env['WHYSIGNAGE_GPIO'] ?? '').trim();
+  if (envGpio.isNotEmpty) {
+    for (final item in envGpio.split(',')) {
+      addGpioSpec(item);
+    }
+  }
+  final envSerial = (env['WHYSIGNAGE_SERIAL'] ?? '').trim();
+  if (envSerial.isNotEmpty) {
+    for (final item in envSerial.split(',')) {
+      addSerialPath(item);
+    }
+  }
+
+  for (final arg in args) {
+    if (arg.startsWith('--gpio=')) {
+      addGpioSpec(arg.substring('--gpio='.length));
+    } else if (arg.startsWith('--serial=')) {
+      addSerialPath(arg.substring('--serial='.length));
+    }
+  }
+
+  return HardwareTriggerConfig(
+    gpioPaths: Map.unmodifiable(gpio),
+    serialPaths: List.unmodifiable(serial),
+  );
+}
 
 class HardwareTriggerEvent {
   final String source; // 'gpio' | 'serial'
@@ -63,10 +127,25 @@ class HardwareTriggerWatcher {
   }
 
   void attachSerialStream(Stream<String> lines) {
-    _serialSubs.add(lines.listen((line) {
-      final ev = parseSerialLine(line);
-      if (ev != null) _emit(ev);
-    }));
+    _serialSubs.add(lines.listen(
+      (line) {
+        final ev = parseSerialLine(line);
+        if (ev != null) _emit(ev);
+      },
+      onError: (_) {},
+    ));
+  }
+
+  Future<bool> watchSerialDevice(String path) async {
+    try {
+      final f = File(path);
+      if (!await f.exists()) return false;
+      final lines = f.openRead().transform(utf8.decoder).transform(const LineSplitter());
+      attachSerialStream(lines);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static HardwareTriggerEvent? parseSerialLine(String line) {

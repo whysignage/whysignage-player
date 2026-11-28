@@ -69,6 +69,7 @@ class _CacheEntry {
 /// LRU smart space management, atomic tamper replacement, and server tombstone purging.
 class OfflineCache {
   static const int defaultMaxCacheBytes = 2 * 1024 * 1024 * 1024; // 2 GiB
+  static final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
 
   final Directory rootDir;
   final int maxCacheBytes;
@@ -77,6 +78,9 @@ class OfflineCache {
   late final Directory _quarantineDir;
   late final File _indexFile;
   final Map<String, _CacheEntry> _entries = {};
+  final Set<String> _writingHashes = <String>{};
+  final Set<String> _checkingWatchHashes = <String>{};
+  StreamSubscription<FileSystemEvent>? _blobsWatchSub;
   bool _indexLoaded = false;
 
   OfflineCache(this.rootDir, {this.maxCacheBytes = defaultMaxCacheBytes}) {
@@ -191,22 +195,27 @@ class OfflineCache {
     final dst = blobFileFor(norm);
     await dst.parent.create(recursive: true);
     final tmp = File(p.join(_tmpDir.path, '${DateTime.now().microsecondsSinceEpoch}_$norm'));
-    await tmp.writeAsBytes(bytes, flush: true);
+    _writingHashes.add(norm);
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
 
-    if (await dst.exists()) {
-      final existingHash = await SignageCrypto.sha256File(dst);
-      if (existingHash == norm) {
-        await tmp.delete();
-        await touchBlob(norm, sizeBytes: bytes.length);
-        return dst;
+      if (await dst.exists()) {
+        final existingHash = await SignageCrypto.sha256File(dst);
+        if (existingHash == norm) {
+          await tmp.delete();
+          await touchBlob(norm, sizeBytes: bytes.length);
+          return dst;
+        }
+        // Replace corrupted/tampered file atomically with freshly verified original
+        await dst.delete();
       }
-      // Replace corrupted/tampered file atomically with freshly verified original
-      await dst.delete();
-    }
 
-    final saved = await tmp.rename(dst.path);
-    await touchBlob(norm, sizeBytes: bytes.length);
-    return saved;
+      final saved = await tmp.rename(dst.path);
+      await touchBlob(norm, sizeBytes: bytes.length);
+      return saved;
+    } finally {
+      _writingHashes.remove(norm);
+    }
   }
 
   Future<bool> deleteBlob(String sha256Hex) async {
@@ -385,6 +394,56 @@ class OfflineCache {
     _entries.remove(norm);
     await _saveIndex();
     return dstPath;
+  }
+
+  /// Watches the verified CAS blobs directory (FSEvents / inotify / ReadDirectoryChanges)
+  /// to proactively detect and quarantine external filesystem tampering even between clip switches.
+  Future<void> startTamperWatch({
+    required Future<void> Function(
+      String sha256Hex,
+      String actualSha256,
+      String quarantinedPath,
+    ) onBlobTampered,
+  }) async {
+    await init();
+    await stopTamperWatch();
+    try {
+      _blobsWatchSub = _blobsDir.watch(recursive: true).listen(
+        (event) async {
+          if (event is! FileSystemModifyEvent && event is! FileSystemCreateEvent) {
+            return;
+          }
+          final norm = p.basename(event.path).toLowerCase();
+          if (!_sha256Pattern.hasMatch(norm) ||
+              _writingHashes.contains(norm) ||
+              _checkingWatchHashes.contains(norm)) {
+            return;
+          }
+          _checkingWatchHashes.add(norm);
+          try {
+            final file = blobFileFor(norm);
+            if (!await file.exists()) return;
+            final actual = await SignageCrypto.sha256File(file);
+            if (actual != norm) {
+              final qPath = await quarantineBlob(norm, reason: 'fs_watch_tamper');
+              await onBlobTampered(norm, actual, qPath);
+            }
+          } catch (_) {
+            // Non-fatal filesystem watch inspection failure
+          } finally {
+            _checkingWatchHashes.remove(norm);
+          }
+        },
+        onError: (_) {},
+      );
+    } catch (_) {
+      // Directory watching not supported on this filesystem/sandbox
+    }
+  }
+
+  Future<void> stopTamperWatch() async {
+    await _blobsWatchSub?.cancel();
+    _blobsWatchSub = null;
   }
 }
 

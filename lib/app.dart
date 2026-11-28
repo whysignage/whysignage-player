@@ -93,6 +93,7 @@ class WhySignageApp extends StatefulWidget {
   final int videowallCol;
   final int rotationDegrees;
   final Map<String, String> gpioPaths;
+  final List<String> serialPaths;
   final String profileName;
 
   const WhySignageApp({
@@ -104,6 +105,7 @@ class WhySignageApp extends StatefulWidget {
     this.videowallCol = 0,
     this.rotationDegrees = 0,
     this.gpioPaths = const {},
+    this.serialPaths = const [],
     this.profileName = '',
   });
 
@@ -185,11 +187,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _hidListener = LocalTriggerListener(
       onScan: (code) => unawaited(_handleHidScan(code)),
     );
-    if (widget.gpioPaths.isNotEmpty) {
-      _hwWatcher = HardwareTriggerWatcher(
+    if (widget.gpioPaths.isNotEmpty || widget.serialPaths.isNotEmpty) {
+      final watcher = HardwareTriggerWatcher(
         gpioPaths: widget.gpioPaths,
         onTrigger: (ev) => unawaited(_handleHardwareTrigger(ev)),
       )..start();
+      for (final sp in widget.serialPaths) {
+        unawaited(watcher.watchSerialDevice(sp));
+      }
+      _hwWatcher = watcher;
     }
     _edgeSub = _edgeRegistry.events.listen((ev) {
       _edgeAiQueue.add(ev.toJson());
@@ -231,6 +237,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _stopLiveStream();
     if (_hwWatcher != null) {
       unawaited(_hwWatcher!.dispose());
+    }
+    if (_cache != null) {
+      unawaited(_cache!.stopTamperWatch());
     }
     if (_wsClient != null) {
       unawaited(_wsClient!.dispose());
@@ -311,6 +320,37 @@ class _WhySignageAppState extends State<WhySignageApp> {
         : (Directory('${appSupport.path}/profiles/$trimmedProfile')..createSync(recursive: true));
     final cache = OfflineCache(storageDir);
     await cache.init();
+    unawaited(
+      cache.startTamperWatch(
+        onBlobTampered: (expected, actual, qPath) async {
+          AssetSpec? matched;
+          for (final a in _manifest?.assets ?? const <AssetSpec>[]) {
+            if (a.sha256Hash.trim().toLowerCase() == expected) {
+              matched = a;
+              break;
+            }
+          }
+          final asset = matched ??
+              AssetSpec(
+                id: expected,
+                filename: expected,
+                mimeType: 'application/octet-stream',
+                sizeBytes: 0,
+                durationMs: 0,
+                sha256Hash: expected,
+                downloadPath: '/api/v1/device/blobs/$expected',
+              );
+          final event = TamperEvent(
+            assetId: asset.id,
+            expectedSha256: expected,
+            actualSha256: actual,
+            quarantinedPath: qPath,
+            detectedAtUtc: DateTime.now().toUtc(),
+          );
+          await _handleTamperDetected(event, asset);
+        },
+      ),
+    );
 
     final recorder = PopRecorder(storageDir);
     await recorder.load();
