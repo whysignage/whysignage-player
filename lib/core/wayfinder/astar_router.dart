@@ -213,6 +213,18 @@ class WayfinderRouter {
       }
       return 'تابع السير ${edge.distanceM.toStringAsFixed(1)}م نحو $targetName';
     }
+    if (locale.startsWith('he')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'עלה במעלית אל $toFloor (${edge.distanceM.toStringAsFixed(0)}מ׳)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'עלה במדרגות אל $toFloor (${edge.distanceM.toStringAsFixed(0)}מ׳)';
+        }
+        return 'עבור אל $toFloor (${edge.distanceM.toStringAsFixed(0)}מ׳)';
+      }
+      return 'המשך ${edge.distanceM.toStringAsFixed(1)}מ׳ אל $targetName';
+    }
     if (from.floorId != to.floorId) {
       if (edge.kind == 'elevator') {
         return "Prendi l'ascensore fino a $toFloor (${edge.distanceM.toStringAsFixed(0)}m)";

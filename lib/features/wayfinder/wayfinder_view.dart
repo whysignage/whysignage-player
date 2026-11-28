@@ -47,6 +47,11 @@ class _WayfinderViewState extends State<WayfinderView> {
       'search': 'ابحث عن وجهة...',
       'handoff': 'افتح المسار على الهاتف:',
     },
+    'he': {
+      'accessible': 'מסלול נגיש (PMR)',
+      'search': 'חפש יעד...',
+      'handoff': 'פתח מסלול בסמארטפון:',
+    },
   };
 
   late String _activeFloorId;
@@ -163,7 +168,9 @@ class _WayfinderViewState extends State<WayfinderView> {
 
     return Directionality(
       textDirection:
-          _activeLocale == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+          (_activeLocale == 'ar' || _activeLocale == 'he')
+              ? TextDirection.rtl
+              : TextDirection.ltr,
       child: Material(
         color: const Color(0xFF0F172A),
         child: Padding(
@@ -185,7 +192,7 @@ class _WayfinderViewState extends State<WayfinderView> {
                       ),
                     ),
                   ),
-                  for (final code in const ['it', 'en', 'ar']) ...[
+                  for (final code in const ['it', 'en', 'ar', 'he']) ...[
                     ChoiceChip(
                       label: Text(code.toUpperCase()),
                       selected: _activeLocale == code,

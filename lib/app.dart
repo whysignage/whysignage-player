@@ -850,6 +850,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         } else if (cmd == 'reset_session') {
           final ctrl = _interactiveCtrl;
           if (ctrl != null) unawaited(ctrl.resetSession());
+        } else if (cmd == 'reboot') {
+          unawaited(_handleRemoteReboot(mode: (payload['mode'] as String?) ?? 'os'));
         } else if (cmd == 'navigate') {
           final rawUrl = (payload['url'] ?? payload['deeplink']) as String?;
           if (rawUrl != null && rawUrl.isNotEmpty) {
@@ -1135,6 +1137,20 @@ class _WhySignageAppState extends State<WhySignageApp> {
       // Non-fatal OTA check failure
     } finally {
       await conn.close();
+    }
+  }
+
+  Future<void> _handleRemoteReboot({required String mode}) async {
+    final supervisorHandled = await _supervisor.requestReboot(mode: mode);
+    if (!supervisorHandled || mode == 'player') {
+      final ctrl = _interactiveCtrl;
+      if (ctrl != null) {
+        await ctrl.resetSession();
+      }
+      if (mounted) {
+        setState(() => _displayStandby = false);
+      }
+      await _syncManifestAndAssets(forceReapplyWindowMode: true);
     }
   }
 

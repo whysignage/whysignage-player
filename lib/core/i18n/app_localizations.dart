@@ -5,7 +5,7 @@ class AppLocalizations {
 
   const AppLocalizations(this.localeCode);
 
-  bool get isRtl => localeCode == 'ar';
+  bool get isRtl => localeCode == 'ar' || localeCode == 'he';
   TextDirection get textDirection =>
       isRtl ? TextDirection.rtl : TextDirection.ltr;
 
@@ -47,6 +47,17 @@ class AppLocalizations {
       'check_status': 'التحقق من حالة الموافقة',
       'waiting_content': 'في انتظار نشر المحتوى • وضع عدم الاتصال نشط',
       'revoked': 'تم إلغاء ترخيص الجهاز من قبل المسؤول.',
+    },
+    'he': {
+      'app_title': 'נגן WhySignage',
+      'subtitle': 'שילוט דיגיטלי מרובה אזורים ללא תצורה מורכבת',
+      'server_id': 'מזהה שרת (לדוגמה srv-k7x9-m2p4-9a8b)',
+      'connect': 'התחבר וצור קוד',
+      'quarantine_title': 'הסגר Zero-Trust (ממתין לאישור)',
+      'quarantine_hint': 'הזן קוד אימות זה בלוח הבקרה כדי לאשר את המסך:',
+      'check_status': 'בדוק סטטוס אישור',
+      'waiting_content': 'ממתין לתוכן מפורסם • מצב לא מקוון פעיל',
+      'revoked': 'המכשיר בוטל על ידי מנהל המערכת. אנא בצע צימוד מחדש.',
     },
   };
 

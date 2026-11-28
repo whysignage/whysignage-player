@@ -208,4 +208,20 @@ class SupervisorBridge {
       return null;
     }
   }
+
+  Future<bool> requestReboot({String mode = 'os'}) async {
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/system/reboot'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'mode': mode}),
+          )
+          .timeout(const Duration(seconds: 3));
+      return resp.statusCode == 200 || resp.statusCode == 202;
+    } catch (_) {
+      return false;
+    }
+  }
 }
