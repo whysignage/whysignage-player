@@ -49,6 +49,24 @@ double computeEffectiveZoneAudioVolume({
   return enabled ? (rawVol * masterFactor) : 0.0;
 }
 
+/// Parses a device plugin client widget URL (`/api/v1/device/plugins/{id}/assets/{entrypoint...}`).
+({String pluginId, String entrypoint})? parseDevicePluginAssetUrl(String? rawUrl) {
+  final trimmed = (rawUrl ?? '').trim();
+  if (trimmed.isEmpty) return null;
+  final parsed = Uri.tryParse(trimmed);
+  final path = parsed != null && parsed.path.isNotEmpty ? parsed.path : trimmed;
+  const prefix = '/api/v1/device/plugins/';
+  final idx = path.indexOf(prefix);
+  if (idx < 0) return null;
+  final rest = path.substring(idx + prefix.length);
+  final segs = rest.split('/').where((s) => s.isNotEmpty).toList();
+  if (segs.length < 3 || segs[1] != 'assets') return null;
+  final pluginId = Uri.decodeComponent(segs[0]);
+  final entrypoint = segs.sublist(2).join('/');
+  if (pluginId.isEmpty || entrypoint.isEmpty) return null;
+  return (pluginId: pluginId, entrypoint: entrypoint);
+}
+
 /// Computes automatic page-advance interval in seconds for multi-page PDF slots.
 /// Returns `null` when only a single page exists (or page count is unknown).
 int? computePdfAutoAdvanceSeconds({
@@ -820,6 +838,53 @@ class _ZonePlayerState extends State<ZonePlayer> {
           widget.pwaBaseUrl.isNotEmpty) {
         final cleanBase = widget.pwaBaseUrl.replaceAll(RegExp(r'/+$'), '');
         url = '$cleanBase/api/v1/device/html5/${asset.id}/index.html';
+      }
+    }
+
+    if (type == 'web' && url != null) {
+      final pluginRef = parseDevicePluginAssetUrl(url);
+      if (pluginRef != null &&
+          widget.gate != null &&
+          widget.signedEnvelope != null &&
+          widget.pinnedServerPubKey != null) {
+        final idPrefix = 'plugin-asset:${pluginRef.pluginId}:';
+        final pluginTag = 'plugin:${pluginRef.pluginId}';
+        final matchingAssets = widget.assetsById.values.where(
+          (a) => a.id.startsWith(idPrefix) || a.tags.contains(pluginTag),
+        );
+        final verifiedFiles = <String, File>{};
+        for (final pAsset in matchingAssets) {
+          try {
+            final f = await widget.gate!.verifyAndPrepare(
+              envelope: widget.signedEnvelope!,
+              pinnedServerPubKey: widget.pinnedServerPubKey!,
+              asset: pAsset,
+            );
+            final rel = pAsset.filename
+                .replaceAll('\\', '/')
+                .replaceFirst(RegExp(r'^/+'), '');
+            if (rel.isNotEmpty) {
+              verifiedFiles[rel] = f;
+            }
+          } on TamperDetectedException catch (e) {
+            widget.onTamperDetected?.call(e.event, pAsset);
+            tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
+            break;
+          } catch (_) {
+            // Skip missing offline cache file; fallback to direct/authenticated endpoint if online
+          }
+        }
+        if (tamperErr == null && verifiedFiles.containsKey(pluginRef.entrypoint)) {
+          try {
+            url = await LocalHtml5BundleServer.instance.preparePluginWidgetUrl(
+              pluginRef.pluginId,
+              pluginRef.entrypoint,
+              verifiedFiles,
+            );
+          } catch (_) {
+            // Fall back to authenticated endpoint if offline preparation fails
+          }
+        }
       }
     }
 

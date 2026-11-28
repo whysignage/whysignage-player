@@ -38,6 +38,7 @@ class OnboardingScreen extends StatefulWidget {
   final VoidCallback? onCancelPairing;
   final VoidCallback onOpenLinuxPoc;
   final String localeCode;
+  final ValueChanged<String>? onLocaleChanged;
   final String profileName;
 
   const OnboardingScreen({
@@ -52,6 +53,7 @@ class OnboardingScreen extends StatefulWidget {
     this.onCancelPairing,
     required this.onOpenLinuxPoc,
     this.localeCode = 'it',
+    this.onLocaleChanged,
     this.profileName = '',
   });
 
@@ -98,10 +100,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final _qrImportCtrl = TextEditingController();
   bool _showAdvanced = false;
   String? _validationError;
+  late String _selectedLocale;
 
   @override
   void initState() {
     super.initState();
+    _selectedLocale = widget.localeCode;
     _serverIdCtrl.text = widget.identity.serverId ?? '';
     _serverUrlCtrl.text = widget.identity.serverUrl ?? '';
     if ((widget.identity.relayUrl ?? '').isNotEmpty) {
@@ -109,6 +113,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
     if (_serverUrlCtrl.text.trim().isNotEmpty) {
       _showAdvanced = true;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant OnboardingScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.localeCode != widget.localeCode &&
+        _selectedLocale != widget.localeCode) {
+      _selectedLocale = widget.localeCode;
     }
   }
 
@@ -140,13 +153,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   void _submitPairing() {
+    final l10n = AppLocalizations(_selectedLocale);
     final qrRaw = _qrImportCtrl.text.trim();
     if (qrRaw.isNotEmpty) {
       final parsed = OnboardingScreen.parseOnboardingUri(qrRaw);
       if (parsed == null) {
         setState(() {
-          _validationError =
-              'Link QR Onboarding non valido (atteso whysignage://pair?server_id=...).';
+          _validationError = l10n.tr('err_invalid_qr');
         });
         return;
       }
@@ -159,22 +172,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
     if (serverId.isEmpty) {
       setState(() {
-        _validationError =
-            'Inserisci il Server ID (obbligatorio quando non usi un QR code, es. srv-xxxx-xxxx-xxxx).';
+        _validationError = l10n.tr('err_missing_server_id');
       });
       return;
     }
     if (serverUrl.isNotEmpty && !_isValidHttpUrl(serverUrl)) {
       setState(() {
-        _validationError =
-            'URL Diretto Server non valido: usa il formato http://... o https://...';
+        _validationError = l10n.tr('err_invalid_server_url');
       });
       return;
     }
     if (relayUrl.isNotEmpty && !_isValidHttpUrl(relayUrl)) {
       setState(() {
-        _validationError =
-            'URL Nodo Relay non valido: usa il formato http://... o https://...';
+        _validationError = l10n.tr('err_invalid_relay_url');
       });
       return;
     }
@@ -200,7 +210,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations(widget.localeCode);
+    final l10n = AppLocalizations(_selectedLocale);
     final isPending = widget.identity.pairingState == PairingState.pendingApproval;
     final isRevoked = widget.identity.pairingState == PairingState.revoked;
 
@@ -215,7 +225,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 540),
               child: Container(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: const Color(0xFF0F172A),
                   borderRadius: BorderRadius.circular(20),
@@ -228,16 +238,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     Row(
                       children: [
                         Container(
-                          width: 48,
-                          height: 48,
+                          width: 44,
+                          height: 44,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0xFF1E293B)),
                           ),
                           child: const WhySignageBrandLogo(
                             variant: BrandLogoVariant.icon,
-                            width: 48,
-                            height: 48,
+                            width: 44,
+                            height: 44,
                             borderRadius: 11,
                           ),
                         ),
@@ -248,17 +258,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             children: [
                               Text(
                                 widget.profileName.trim().isEmpty
-                                    ? 'WhySignage Player'
-                                    : 'WhySignage Player • ${widget.profileName.trim()}',
+                                    ? l10n.tr('app_title')
+                                    : '${l10n.tr('app_title')} • ${widget.profileName.trim()}',
                                 style: const TextStyle(
-                                  fontSize: 20,
+                                  fontSize: 19,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,
                                 ),
                               ),
-                              const Text(
-                                'Zero-Config Store-First Digital Signage',
-                                style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                              Text(
+                                l10n.tr('subtitle'),
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                               ),
                             ],
                           ),
@@ -266,11 +276,39 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         TextButton.icon(
                           onPressed: widget.onOpenLinuxPoc,
                           icon: const Icon(Icons.layers, size: 16),
-                          label: const Text('PoC Multizona'),
+                          label: Text(l10n.tr('poc_button')),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final code in const ['it', 'en', 'ar', 'he'])
+                          ChoiceChip(
+                            key: ValueKey('onboarding-locale-$code'),
+                            label: Text(
+                              code.toUpperCase(),
+                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+                            ),
+                            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                            padding: EdgeInsets.zero,
+                            visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            selected: _selectedLocale == code,
+                            onSelected: (_) {
+                              setState(() {
+                                _selectedLocale = code;
+                                _validationError = null;
+                              });
+                              widget.onLocaleChanged?.call(code);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
                     if (isRevoked) ...[
                       Container(
                         padding: const EdgeInsets.all(14),
@@ -279,9 +317,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: const Color(0xFFEF4444)),
                         ),
-                        child: const Text(
-                          'Dispositivo revocato dall\'amministratore. Esegui un nuovo abbinamento.',
-                          style: TextStyle(color: Color(0xFFFCA5A5), fontSize: 13),
+                        child: Text(
+                          l10n.tr('revoked'),
+                          style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13),
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -296,9 +334,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         ),
                         child: Column(
                           children: [
-                            const Text(
-                              'QUARANTENA ZERO-TRUST (PENDING_APPROVAL)',
-                              style: TextStyle(
+                            Text(
+                              l10n.tr('quarantine_title'),
+                              style: const TextStyle(
                                 color: Color(0xFFA5B4FC),
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -306,10 +344,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               ),
                             ),
                             const SizedBox(height: 12),
-                            const Text(
-                              'Inserisci questo codice nella Dashboard per approvare lo schermo:',
+                            Text(
+                              l10n.tr('quarantine_hint'),
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 13),
+                              style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 13),
                             ),
                             const SizedBox(height: 12),
                             SelectableText(
@@ -330,15 +368,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             if ((widget.identity.serverUrl ?? '').isNotEmpty) ...[
                               const SizedBox(height: 4),
                               Text(
-                                'Indirizzo LAN rilevato: ${widget.identity.serverUrl}',
+                                '${l10n.tr('lan_detected_prefix')} ${widget.identity.serverUrl}',
                                 style: const TextStyle(color: Color(0xFF93C5FD), fontSize: 12),
                               ),
                             ],
                             const SizedBox(height: 8),
-                            const Text(
-                              'Se lo schermo non compare nella Dashboard, verifica che la finestra di abbinamento (Dispositivi → Apri 15 min) sia aperta e premi Annulla / Riprova.',
+                            Text(
+                              l10n.tr('window_retry_hint'),
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                             ),
                             const SizedBox(height: 16),
                             Wrap(
@@ -349,13 +387,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 FilledButton.icon(
                                   onPressed: widget.onPollNow,
                                   icon: const Icon(Icons.refresh),
-                                  label: const Text('Verifica Stato Approvazione'),
+                                  label: Text(l10n.tr('check_status')),
                                 ),
                                 if (widget.onCancelPairing != null)
                                   OutlinedButton.icon(
                                     onPressed: widget.onCancelPairing,
                                     icon: const Icon(Icons.undo, size: 18),
-                                    label: const Text('Annulla / Riprova abbinamento'),
+                                    label: Text(l10n.tr('cancel_retry_pairing')),
                                   ),
                               ],
                             ),
@@ -366,38 +404,38 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       TextField(
                         controller: _serverIdCtrl,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Server ID * (obbligatorio senza QR, es. srv-k7x9-m2p4-9a8b)',
-                          labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+                        decoration: InputDecoration(
+                          labelText: l10n.tr('server_id_required_label'),
+                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                           filled: true,
-                          fillColor: Color(0xFF020617),
-                          border: OutlineInputBorder(),
+                          fillColor: const Color(0xFF020617),
+                          border: const OutlineInputBorder(),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Senza URL diretto, il player cerca automaticamente il server sulla rete locale tramite questo Server ID.',
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                      const SizedBox(height: 4),
+                      Text(
+                        l10n.tr('lan_discovery_hint'),
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextField(
                         controller: _enrollTokenCtrl,
                         style: const TextStyle(color: Colors.white),
-                        decoration: const InputDecoration(
-                          labelText: 'Enrollment Token QR (Opzionale)',
-                          labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+                        decoration: InputDecoration(
+                          labelText: l10n.tr('enrollment_token_label'),
+                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                           filled: true,
-                          fillColor: Color(0xFF020617),
-                          border: OutlineInputBorder(),
+                          fillColor: const Color(0xFF020617),
+                          border: const OutlineInputBorder(),
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextField(
                         controller: _qrImportCtrl,
                         style: const TextStyle(color: Colors.white),
                         onSubmitted: _applyOnboardingLink,
                         decoration: InputDecoration(
-                          labelText: 'Link QR Onboarding (whysignage://pair?...)',
+                          labelText: l10n.tr('qr_link_label'),
                           labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                           filled: true,
                           fillColor: const Color(0xFF020617),
@@ -409,13 +447,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         ),
                       ),
                       Align(
-                        alignment: Alignment.centerLeft,
+                        alignment: AlignmentDirectional.centerStart,
                         child: TextButton(
                           onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
                           child: Text(
                             _showAdvanced
-                                ? 'Nascondi URL diretto / Relay'
-                                : 'Configurazione avanzata (LAN URL / Self-Hosted Relay)',
+                                ? l10n.tr('hide_advanced')
+                                : l10n.tr('show_advanced'),
                           ),
                         ),
                       ),
@@ -423,24 +461,24 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         TextField(
                           controller: _serverUrlCtrl,
                           style: const TextStyle(color: Colors.white),
-                          decoration: const InputDecoration(
-                            labelText: 'URL Diretto Server (es. http://192.168.1.50:8080)',
-                            labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+                          decoration: InputDecoration(
+                            labelText: l10n.tr('direct_server_url_label'),
+                            labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                             filled: true,
-                            fillColor: Color(0xFF020617),
-                            border: OutlineInputBorder(),
+                            fillColor: const Color(0xFF020617),
+                            border: const OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 12),
                         TextField(
                           controller: _relayUrlCtrl,
                           style: const TextStyle(color: Colors.white),
-                          decoration: const InputDecoration(
-                            labelText: 'URL Nodo Relay',
-                            labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+                          decoration: InputDecoration(
+                            labelText: l10n.tr('relay_url_label'),
+                            labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                             filled: true,
-                            fillColor: Color(0xFF020617),
-                            border: OutlineInputBorder(),
+                            fillColor: const Color(0xFF020617),
+                            border: const OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -487,17 +525,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 10),
                       FilledButton.icon(
                         onPressed: widget.busy ? null : _submitPairing,
                         icon: const Icon(Icons.link),
                         label: Text(widget.busy ? '...' : l10n.tr('connect')),
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Prima di abbinare, apri la finestra nella Dashboard (Dispositivi → Apri 15 min).',
+                      Text(
+                        l10n.tr('open_window_footer'),
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                        style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
                       ),
                     ],
                   ],

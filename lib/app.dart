@@ -10,6 +10,7 @@ import 'core/analytics/pop_recorder.dart';
 import 'core/cache/offline_cache.dart';
 import 'core/crypto/signage_crypto.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
+import 'core/i18n/app_localizations.dart';
 import 'core/kiosk/kiosk_window_controller.dart';
 import 'core/location/device_geolocation.dart';
 import 'core/models/device_identity.dart';
@@ -171,6 +172,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _kioskUnlockError;
   final TextEditingController _kioskPasswordCtrl = TextEditingController();
   final FocusNode _kioskPasswordFocus = FocusNode();
+  String _onboardingLocale = 'it';
   final SystemTelemetryCollector _sysTelemetry = SystemTelemetryCollector();
   final DateTime _startedAt = DateTime.now().toUtc();
 
@@ -659,9 +661,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
       return;
     }
     _kioskPasswordCtrl.clear();
+    final l10n = AppLocalizations(
+      _interactiveCtrl?.activeLocale ?? _manifest?.locale ?? _onboardingLocale,
+    );
     if (mounted) {
       setState(() {
-        _kioskUnlockError = 'Password non valida';
+        _kioskUnlockError = l10n.tr('kiosk_invalid_password');
       });
       _kioskPasswordFocus.requestFocus();
     }
@@ -1310,106 +1315,114 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   Widget _withWindowOverlays(Widget child) {
     if (!_kioskUnlockDialogOpen) return child;
+    final l10n = AppLocalizations(
+      _interactiveCtrl?.activeLocale ?? _manifest?.locale ?? _onboardingLocale,
+    );
     return Stack(
       children: [
         child,
         Positioned.fill(
-          child: Material(
-            color: Colors.black.withValues(alpha: 0.78),
-            child: Center(
-              child: Container(
-                width: 380,
-                margin: const EdgeInsets.all(24),
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF131821),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFF334155)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.lock_outline, color: Color(0xFF60A5FA), size: 22),
-                        SizedBox(width: 10),
-                        Text(
-                          'Sblocco Modalità Kiosk',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+          child: Directionality(
+            textDirection: l10n.textDirection,
+            child: Material(
+              color: Colors.black.withValues(alpha: 0.78),
+              child: Center(
+                child: Container(
+                  width: 380,
+                  margin: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF131821),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFF334155)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.lock_outline, color: Color(0xFF60A5FA), size: 22),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              l10n.tr('kiosk_unlock_title'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Inserisci la password amministratore per disattivare la modalità Kiosk su questo display.',
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _kioskPasswordCtrl,
-                      focusNode: _kioskPasswordFocus,
-                      autofocus: true,
-                      obscureText: true,
-                      onSubmitted: (_) => _submitKioskUnlockPassword(),
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      decoration: InputDecoration(
-                        hintText: 'Password Kiosk',
-                        hintStyle: const TextStyle(color: Color(0xFF64748B)),
-                        filled: true,
-                        fillColor: const Color(0xFF0C0F15),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF334155)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF334155)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF3B82F6)),
-                        ),
+                        ],
                       ),
-                    ),
-                    if (_kioskUnlockError != null) ...[
                       const SizedBox(height: 10),
                       Text(
-                        _kioskUnlockError!,
-                        style: const TextStyle(
-                          color: Color(0xFFFCA5A5),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                        l10n.tr('kiosk_unlock_subtitle'),
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _kioskPasswordCtrl,
+                        focusNode: _kioskPasswordFocus,
+                        autofocus: true,
+                        obscureText: true,
+                        onSubmitted: (_) => _submitKioskUnlockPassword(),
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        decoration: InputDecoration(
+                          hintText: l10n.tr('kiosk_password_hint'),
+                          hintStyle: const TextStyle(color: Color(0xFF64748B)),
+                          filled: true,
+                          fillColor: const Color(0xFF0C0F15),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Color(0xFF334155)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Color(0xFF334155)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Color(0xFF3B82F6)),
+                          ),
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 18),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        TextButton(
-                          onPressed: _closeKioskUnlockDialog,
-                          child: const Text(
-                            'Annulla',
-                            style: TextStyle(color: Color(0xFFCBD5E1)),
+                      if (_kioskUnlockError != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _kioskUnlockError!,
+                          style: const TextStyle(
+                            color: Color(0xFFFCA5A5),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          onPressed: _submitKioskUnlockPassword,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF2563EB),
-                            foregroundColor: Colors.white,
-                          ),
-                          child: const Text('Sblocca'),
                         ),
                       ],
-                    ),
-                  ],
+                      const SizedBox(height: 18),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: _closeKioskUnlockDialog,
+                            child: Text(
+                              l10n.tr('cancel'),
+                              style: const TextStyle(color: Color(0xFFCBD5E1)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            onPressed: _submitKioskUnlockPassword,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF2563EB),
+                              foregroundColor: Colors.white,
+                            ),
+                            child: Text(l10n.tr('unlock')),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1544,6 +1557,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
       errorMessage: _errorMsg,
       statusMessage: _pairingStatusMsg,
       busy: _busy,
+      localeCode: _onboardingLocale,
+      onLocaleChanged: (loc) => setState(() => _onboardingLocale = loc),
       profileName: widget.profileName,
       onPairSubmit: _handlePairSubmit,
       onPollNow: _pollNow,

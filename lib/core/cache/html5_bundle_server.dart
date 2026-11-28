@@ -180,6 +180,7 @@ class LocalHtml5BundleServer {
   HttpServer? _server;
   Future<Uri>? _starting;
   final Map<String, Directory> _bundleDirs = {};
+  final Map<String, Map<String, File>> _pluginFiles = {};
 
   Uri? get baseUri =>
       _server == null ? null : Uri.parse('http://127.0.0.1:${_server!.port}');
@@ -235,6 +236,46 @@ class LocalHtml5BundleServer {
     return '${uri.toString()}/html5/$normSha/index.html';
   }
 
+  /// Registers verified plugin client_widget asset files by relative path and serves
+  /// them over localhost loopback with WhySignage JS SDK injection.
+  Future<String> preparePluginWidgetUrl(
+    String pluginId,
+    String entrypointPath,
+    Map<String, File> verifiedFilesByRelPath,
+  ) async {
+    final cleanPluginId = pluginId.trim();
+    if (cleanPluginId.isEmpty ||
+        cleanPluginId.contains('/') ||
+        cleanPluginId.contains('\\') ||
+        cleanPluginId == '..' ||
+        cleanPluginId.contains('..')) {
+      throw FormatException('Invalid plugin ID for offline widget server: $pluginId');
+    }
+
+    final normalizedMap = <String, File>{};
+    for (final entry in verifiedFilesByRelPath.entries) {
+      final rel = entry.key.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+      if (rel.isEmpty || rel.contains('\x00')) continue;
+      final segs = rel.split('/').where((s) => s.isNotEmpty).toList();
+      if (segs.isEmpty || segs.any((s) => s == '..')) {
+        throw FormatException('Path traversal rejected in plugin asset: ${entry.key}');
+      }
+      normalizedMap[segs.join('/')] = entry.value;
+    }
+
+    var cleanEntrypoint = entrypointPath.trim().replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+    if (cleanEntrypoint.isEmpty) {
+      cleanEntrypoint = 'index.html';
+    }
+    if (!normalizedMap.containsKey(cleanEntrypoint)) {
+      throw FormatException('Plugin widget entrypoint not found in verified assets: $cleanEntrypoint');
+    }
+
+    _pluginFiles[cleanPluginId] = normalizedMap;
+    final uri = await ensureStarted();
+    return '${uri.toString()}/plugins/${Uri.encodeComponent(cleanPluginId)}/$cleanEntrypoint';
+  }
+
   void _handleRequest(HttpRequest req) async {
     try {
       final pathStr = req.uri.path;
@@ -242,6 +283,48 @@ class LocalHtml5BundleServer {
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.set('Content-Type', 'application/javascript; charset=utf-8');
         req.response.write(kWhySignageSdkJs);
+        await req.response.close();
+        return;
+      }
+
+      if (pathStr.startsWith('/plugins/')) {
+        final rest = pathStr.substring('/plugins/'.length);
+        final slashIdx = rest.indexOf('/');
+        final rawPluginId = slashIdx < 0 ? rest : rest.substring(0, slashIdx);
+        final pluginId = Uri.decodeComponent(rawPluginId);
+        final relPathRaw = slashIdx < 0 ? 'index.html' : rest.substring(slashIdx + 1);
+        final relClean = relPathRaw.isEmpty ? 'index.html' : relPathRaw;
+        final segments = relClean.split('/').where((s) => s.isNotEmpty).toList();
+        if (segments.isEmpty || segments.any((s) => s == '..') || relClean.contains('\x00')) {
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
+        final pluginMap = _pluginFiles[pluginId];
+        final f = pluginMap?[segments.join('/')];
+        if (f == null || !await f.exists()) {
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+          return;
+        }
+        final ext = p.extension(segments.last).toLowerCase();
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.set('Content-Type', _mimeForExtension(ext));
+        if (ext == '.html' || ext == '.htm') {
+          var html = await f.readAsString();
+          if (!html.contains('/__whysignage_sdk.js')) {
+            const tag = '<script src="/__whysignage_sdk.js"></script>';
+            final headIdx = html.toLowerCase().indexOf('<head>');
+            if (headIdx >= 0) {
+              html = html.replaceRange(headIdx + 6, headIdx + 6, '\n  $tag');
+            } else {
+              html = '$tag\n$html';
+            }
+          }
+          req.response.write(html);
+        } else {
+          await req.response.addStream(f.openRead());
+        }
         await req.response.close();
         return;
       }
@@ -350,6 +433,7 @@ class LocalHtml5BundleServer {
 
   Future<void> stop() async {
     _bundleDirs.clear();
+    _pluginFiles.clear();
     final srv = _server;
     _server = null;
     if (srv != null) {
