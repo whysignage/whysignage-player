@@ -169,6 +169,26 @@ class OfflineCache {
     return true;
   }
 
+  /// Counts how many unique hashes from [sha256Hashes] are currently persisted in local CAS blobs.
+  Future<int> countVerifiedBlobs(Iterable<String> sha256Hashes) async {
+    await init();
+    final unique = <String>{};
+    for (final raw in sha256Hashes) {
+      final norm = _normHash(raw);
+      if (norm.length >= 2) {
+        unique.add(norm);
+      }
+    }
+    var count = 0;
+    for (final norm in unique) {
+      final f = blobFileFor(norm);
+      if (await f.exists() && (_entries.containsKey(norm) || await f.length() > 0)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   Future<File> storeVerifiedBytes(String expectedSha256, List<int> bytes) async {
     await init();
     final norm = _normHash(expectedSha256);

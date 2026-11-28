@@ -167,6 +167,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   int _scheduleTickMinute = -1;
   int _cacheRevision = 0;
   String? _lastAppliedOtaReleaseId;
+  int _decodeErrorCount = 0;
+  String _lastDecodeError = '';
   WindowModeState _activeWindowMode = WindowModeState.normal;
   String _lastRemoteWindowSig = WindowModeState.normal.signature;
   bool _localKioskEscapeActive = false;
@@ -456,6 +458,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
       final sw = Stopwatch()..start();
       final localNow = DateTime.now();
+      final totalAssets = _manifest?.assets.length ?? 0;
+      final cachedAssets = (_cache != null && totalAssets > 0)
+          ? await _cache!.countVerifiedBlobs(_manifest!.assets.map((a) => a.sha256Hash))
+          : 0;
+      final cacheStatus = totalAssets == 0
+          ? 'empty'
+          : (cachedAssets >= totalAssets ? 'synced' : 'syncing');
       await conn.uploadTelemetry({
         'cpu_percent': cpuPct,
         'memory_free_mb': memFreeMb,
@@ -464,10 +473,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '1.6.0',
+        'app_version': '2.15.0',
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
         'utc_offset_min': localNow.timeZoneOffset.inMinutes,
+        'cached_assets': cachedAssets,
+        'total_assets': totalAssets,
+        'cache_status': cacheStatus,
+        'decode_errors': _decodeErrorCount,
+        if (_lastDecodeError.isNotEmpty) 'last_decode_error': _lastDecodeError,
         if (_detectedResolution.isNotEmpty)
           'screen_resolution': _detectedResolution,
       });
@@ -1232,6 +1246,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
   }
 
+  void _handleDecodeError(String err) {
+    final clean = err.trim();
+    if (clean.isEmpty) return;
+    _decodeErrorCount++;
+    _lastDecodeError = clean.length > 200 ? clean.substring(0, 200) : clean;
+  }
+
   Future<void> _handleTamperDetected(TamperEvent event, AssetSpec asset) async {
     final id = _identity;
     final cache = _cache;
@@ -1547,6 +1568,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               cacheRevision: _cacheRevision,
               pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
               onTamperDetected: _handleTamperDetected,
+              onDecodeError: _handleDecodeError,
             ),
           ),
         );
@@ -1588,6 +1610,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 cacheRevision: _cacheRevision,
                 pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                 onTamperDetected: _handleTamperDetected,
+                onDecodeError: _handleDecodeError,
               ),
             );
             if (wfId == null) return stage;

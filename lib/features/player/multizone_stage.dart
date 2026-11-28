@@ -142,6 +142,7 @@ class MultizoneStage extends StatelessWidget {
   final GlobalKey? screenshotBoundaryKey;
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
+  final void Function(String error)? onDecodeError;
   final bool displayStandby;
   final int cacheRevision;
   final String pwaBaseUrl;
@@ -159,6 +160,7 @@ class MultizoneStage extends StatelessWidget {
     this.screenshotBoundaryKey,
     this.onDeeplink,
     this.onTamperDetected,
+    this.onDecodeError,
     this.displayStandby = false,
     this.cacheRevision = 0,
     this.pwaBaseUrl = 'https://signage.local',
@@ -430,6 +432,7 @@ class MultizoneStage extends StatelessWidget {
                           emergencyArrowDirection: emergencyArrow,
                           onDeeplink: onDeeplink,
                           onTamperDetected: onTamperDetected,
+                          onDecodeError: onDecodeError,
                         );
 
                         if (z.borderRadius > 0) {

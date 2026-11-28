@@ -49,6 +49,48 @@ double computeEffectiveZoneAudioVolume({
   return enabled ? (rawVol * masterFactor) : 0.0;
 }
 
+/// Resolves the verified local CAS file path (or remote stream URL when no CAS asset applies)
+/// for K+1 standby pre-buffering. Never returns relative `/api/v1/...` server paths.
+Future<String?> resolvePrebufferMediaTarget({
+  required PlaylistItemSpec nextItem,
+  required Map<String, AssetSpec> assetsById,
+  PrePlaybackGate? gate,
+  SignedManifestEnvelope? signedEnvelope,
+  List<int>? pinnedServerPubKey,
+}) async {
+  final mediaId = (nextItem.mediaId ?? '').trim();
+  if (mediaId.isNotEmpty) {
+    final asset = assetsById[mediaId];
+    if (asset != null &&
+        gate != null &&
+        signedEnvelope != null &&
+        pinnedServerPubKey != null) {
+      try {
+        final f = await gate.verifyAndPrepare(
+          envelope: signedEnvelope,
+          pinnedServerPubKey: pinnedServerPubKey,
+          asset: asset,
+        );
+        return f.path;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  final rawUrl = (nextItem.url ?? '').trim();
+  final lower = rawUrl.toLowerCase();
+  if (lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('rtsp://') ||
+      lower.startsWith('rtmp://') ||
+      lower.startsWith('file://')) {
+    return rawUrl;
+  }
+  return null;
+}
+
 /// Parses a device plugin client widget URL (`/api/v1/device/plugins/{id}/assets/{entrypoint...}`).
 ({String pluginId, String entrypoint})? parseDevicePluginAssetUrl(String? rawUrl) {
   final trimmed = (rawUrl ?? '').trim();
@@ -165,6 +207,7 @@ class ZonePlayer extends StatefulWidget {
   final String emergencyArrowDirection;
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
+  final void Function(String error)? onDecodeError;
 
   const ZonePlayer({
     super.key,
@@ -192,6 +235,7 @@ class ZonePlayer extends StatefulWidget {
     this.emergencyArrowDirection = '',
     this.onDeeplink,
     this.onTamperDetected,
+    this.onDecodeError,
   });
 
   @override
@@ -202,6 +246,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   final List<Player> _players = [];
   final List<VideoController> _videoControllers = [];
   final List<StreamSubscription<bool>> _videoCompletedSubs = [];
+  final List<StreamSubscription<String>> _videoErrorSubs = [];
   int _activeVideoSlot = 0;
 
   final PdfViewerController _pdfController = PdfViewerController();
@@ -220,6 +265,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String? _displayedKey;
   String? _loadingKey;
   String? _prebufferedKey;
+  String? _prebufferInFlightKey;
+  int _prebufferedSlot = -1;
+  String? _prebufferedTarget;
   String _activeType = 'image';
   PlaylistItemSpec? _displayedItem;
   AssetSpec? _activeAsset;
@@ -272,18 +320,28 @@ class _ZonePlayerState extends State<ZonePlayer> {
               unawaited(player.play());
             }
           });
+          final errSub = player.stream.error.listen((err) {
+            if (err.trim().isNotEmpty) {
+              widget.onDecodeError?.call(err.trim());
+            }
+          });
           _players.add(player);
           _videoControllers.add(ctrl);
           _videoCompletedSubs.add(sub);
+          _videoErrorSubs.add(errSub);
         }
       } catch (_) {
         for (final sub in _videoCompletedSubs) {
+          unawaited(sub.cancel());
+        }
+        for (final sub in _videoErrorSubs) {
           unawaited(sub.cancel());
         }
         for (final p in _players) {
           unawaited(p.dispose());
         }
         _videoCompletedSubs.clear();
+        _videoErrorSubs.clear();
         _players.clear();
         _videoControllers.clear();
       }
@@ -355,6 +413,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
   void dispose() {
     _flushActivePop();
     for (final sub in _videoCompletedSubs) {
+      unawaited(sub.cancel());
+    }
+    for (final sub in _videoErrorSubs) {
       unawaited(sub.cancel());
     }
     _tickTimer?.cancel();
@@ -744,16 +805,43 @@ class _ZonePlayerState extends State<ZonePlayer> {
           );
           if (syncState.shouldPrebuffer) {
             final nextItem = orderedItems[syncState.nextItemIndex];
-            final nextKey = 'pl:${pl.id}:${nextItem.id}';
+            final nextInfSuffix = nextItem.infinite ? ':inf' : '';
+            final nextKey =
+                'pl:${pl.id}:${nextItem.id}:${nextItem.mediaId ?? nextItem.url ?? ''}:${nextItem.durationMs}$nextInfSuffix';
             if (_prebufferedKey != nextKey &&
-                (nextItem.type == 'video' || nextItem.type == 'stream')) {
-              _prebufferedKey = nextKey;
-              final nextAsset =
-                  nextItem.mediaId != null ? widget.assetsById[nextItem.mediaId!] : null;
-              final nextTarget = nextAsset?.downloadPath ?? nextItem.url;
-              if (nextTarget != null && nextTarget.isNotEmpty) {
-                unawaited(standbyPlayer.open(Media(nextTarget), play: false));
-              }
+                _prebufferInFlightKey != nextKey &&
+                (nextItem.type == 'video' ||
+                    nextItem.type == 'stream' ||
+                    nextItem.type == 'audio')) {
+              _prebufferInFlightKey = nextKey;
+              final standbySlot = 1 - _activeVideoSlot;
+              unawaited(() async {
+                try {
+                  final nextTarget = await resolvePrebufferMediaTarget(
+                    nextItem: nextItem,
+                    assetsById: widget.assetsById,
+                    gate: widget.gate,
+                    signedEnvelope: widget.signedEnvelope,
+                    pinnedServerPubKey: widget.pinnedServerPubKey,
+                  );
+                  if (!mounted || nextTarget == null || nextTarget.isEmpty) {
+                    return;
+                  }
+                  if (standbySlot == _activeVideoSlot ||
+                      standbySlot >= _players.length) {
+                    return;
+                  }
+                  _prebufferedKey = nextKey;
+                  _prebufferedSlot = standbySlot;
+                  _prebufferedTarget = nextTarget;
+                  await standbyPlayer.setVolume(0.0);
+                  await standbyPlayer.open(Media(nextTarget), play: false);
+                } finally {
+                  if (_prebufferInFlightKey == nextKey) {
+                    _prebufferInFlightKey = null;
+                  }
+                }
+              }());
             }
           }
         }
@@ -912,6 +1000,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (isNextVideoLike && _players.isNotEmpty) {
       final targetPlayer = _players[nextSlot];
       final mediaTarget = resolvedFile?.path ?? url;
+      final alreadyPrebuffered = _prebufferedKey == itemKey &&
+          _prebufferedSlot == nextSlot &&
+          _prebufferedTarget == mediaTarget;
+      _prebufferedKey = null;
+      _prebufferedSlot = -1;
+      _prebufferedTarget = null;
       if (mediaTarget != null && mediaTarget.isNotEmpty) {
         final incomingVol = _computeTargetVolume(
           type: type,
@@ -919,9 +1013,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
         );
         await targetPlayer.setVolume(incomingVol);
         _applyMpvChromaFallback(targetPlayer, asset?.chromaKey);
-        await targetPlayer.open(Media(mediaTarget), play: true);
-        if (!mounted || gen != _syncGeneration) return;
-        await targetPlayer.seek(Duration(milliseconds: seekMs > 250 ? seekMs : 0));
+        if (alreadyPrebuffered) {
+          if (seekMs > 250) {
+            await targetPlayer.seek(Duration(milliseconds: seekMs));
+          }
+          await targetPlayer.play();
+        } else {
+          await targetPlayer.open(Media(mediaTarget), play: true);
+          if (!mounted || gen != _syncGeneration) return;
+          await targetPlayer.seek(Duration(milliseconds: seekMs > 250 ? seekMs : 0));
+        }
         if (type != 'audio' && (targetPlayer.state.width ?? 0) <= 0) {
           try {
             await targetPlayer.stream.width
