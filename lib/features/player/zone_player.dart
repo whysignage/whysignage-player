@@ -203,7 +203,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (pl == null) return '';
     final itemsSig = pl.items
         .map((it) =>
-            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.clockConfig?.toJson() ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
+            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.clockConfig?.toJson() ?? ''}:${it.scheduleRule?.toJson() ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
         .join(',');
     return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }

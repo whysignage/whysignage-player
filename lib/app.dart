@@ -19,6 +19,7 @@ import 'core/network/pairing_service.dart';
 import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
+import 'core/sync/playback_priority.dart';
 import 'core/system/system_telemetry.dart';
 import 'core/triggers/hardware_trigger_watcher.dart';
 import 'core/triggers/local_trigger_listener.dart';
@@ -153,10 +154,14 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Timer? _previewTimer;
   Timer? _liveStreamTimer;
   Timer? _liveStreamStopTimer;
+  Timer? _scheduleEvalTimer;
   int _activePreviewIntervalSec = 300;
   String? _activeStreamId;
   int _liveFrameSeq = 0;
   bool _displayStandby = false;
+  bool? _manualStandbyOverride;
+  bool? _lastScheduledPowerOn;
+  int _scheduleTickMinute = -1;
   int _cacheRevision = 0;
   WindowModeState _activeWindowMode = WindowModeState.normal;
   String _lastRemoteWindowSig = WindowModeState.normal.signature;
@@ -203,6 +208,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _analyticsTimer?.cancel();
     _telemetryTimer?.cancel();
     _previewTimer?.cancel();
+    _scheduleEvalTimer?.cancel();
     _stopLiveStream();
     if (_hwWatcher != null) {
       unawaited(_hwWatcher!.dispose());
@@ -343,6 +349,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
           Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
       _telemetryTimer =
           Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
+      _scheduleEvalTimer =
+          Timer.periodic(const Duration(seconds: 15), (_) => _evaluateLiveSchedules());
       _configurePreviewTimer(_activePreviewIntervalSec);
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
@@ -387,6 +395,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           : (localTel.uptimeSec > 0 ? localTel.uptimeSec : (fallbackUptime < 0 ? 0 : fallbackUptime));
 
       final sw = Stopwatch()..start();
+      final localNow = DateTime.now();
       await conn.uploadTelemetry({
         'cpu_percent': cpuPct,
         'memory_free_mb': memFreeMb,
@@ -397,6 +406,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'uptime_sec': uptimeSec,
         'app_version': '1.6.0',
         'template_id': _manifest?.template.id ?? '',
+        'timezone_name': localNow.timeZoneName,
+        'utc_offset_min': localNow.timeZoneOffset.inMinutes,
         if (_detectedResolution.isNotEmpty)
           'screen_resolution': _detectedResolution,
       });
@@ -540,6 +551,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
             Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
         _telemetryTimer ??=
             Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
+        _scheduleEvalTimer ??=
+            Timer.periodic(const Duration(seconds: 15), (_) => _evaluateLiveSchedules());
         _configurePreviewTimer(_activePreviewIntervalSec);
         unawaited(_sendTelemetry());
         await _syncManifestAndAssets();
@@ -800,6 +813,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           unawaited(captureAndUploadScreenshot());
         } else if (cmd == 'display_on' || cmd == 'display_off') {
           final isOff = cmd == 'display_off';
+          _manualStandbyOverride = isOff;
           unawaited(_supervisor.setDisplayPower(
             !isOff,
             input: payload['input'] as String?,
@@ -846,6 +860,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _telemetryTimer = null;
         _previewTimer?.cancel();
         _previewTimer = null;
+        _scheduleEvalTimer?.cancel();
+        _scheduleEvalTimer = null;
+        _manualStandbyOverride = null;
+        _lastScheduledPowerOn = null;
         _stopLiveStream();
         _localKioskEscapeActive = false;
         _localKioskOverride = false;
@@ -869,6 +887,63 @@ class _WhySignageAppState extends State<WhySignageApp> {
           });
         }
         break;
+    }
+  }
+
+  void _evaluateLiveSchedules() {
+    final man = _manifest;
+    if (man == null || !mounted) return;
+    final nowUtc =
+        DateTime.fromMillisecondsSinceEpoch(_clock.nowUtcMs(), isUtc: true);
+    var hasEmergency = false;
+    if (man.zoneOverrides.isNotEmpty) {
+      final globalDec = PlaybackPriorityEngine.resolveZonePlayback(
+        nowUtc: nowUtc,
+        zoneId: '*',
+        overrides: man.zoneOverrides,
+      );
+      if (globalDec.override != null &&
+          globalDec.override!.priority == 1 &&
+          (globalDec.override!.type == 'emergency' ||
+              globalDec.override!.type == 'alert')) {
+        hasEmergency = true;
+      }
+    }
+
+    var standbyChanged = false;
+    final pwr = man.powerSchedule;
+    if (pwr != null && pwr.enabled) {
+      final scheduledOn = PlaybackPriorityEngine.isPowerScheduleOn(
+        nowUtc: nowUtc,
+        schedule: pwr,
+      );
+      if (_lastScheduledPowerOn != null && _lastScheduledPowerOn != scheduledOn) {
+        _manualStandbyOverride = null;
+      }
+      _lastScheduledPowerOn = scheduledOn;
+      final desiredStandby =
+          hasEmergency ? false : (_manualStandbyOverride ?? !scheduledOn);
+      if (desiredStandby != _displayStandby) {
+        standbyChanged = true;
+        _displayStandby = desiredStandby;
+        unawaited(_supervisor.setDisplayPower(
+          !desiredStandby,
+          input: pwr.defaultInput.isNotEmpty ? pwr.defaultInput : null,
+        ));
+      }
+    } else if (hasEmergency && _displayStandby) {
+      standbyChanged = true;
+      _displayStandby = false;
+      unawaited(_supervisor.setDisplayPower(true));
+    }
+
+    final curMinute = nowUtc.millisecondsSinceEpoch ~/ 60000;
+    final minuteAdvanced = curMinute != _scheduleTickMinute;
+    if (minuteAdvanced) {
+      _scheduleTickMinute = curMinute;
+    }
+    if (standbyChanged || minuteAdvanced) {
+      setState(() {});
     }
   }
 
@@ -902,8 +977,35 @@ class _WhySignageAppState extends State<WhySignageApp> {
         incomingBytes: incomingBytes,
       );
 
+      final emergencyMediaIds = <String>{
+        for (final ov in verified.zoneOverrides)
+          if (ov.enabled &&
+              ov.priority == PlaybackPriorityEngine.priorityEmergency &&
+              ov.mediaId != null &&
+              ov.mediaId!.isNotEmpty)
+            ov.mediaId!,
+      };
+      final syncNowUtc =
+          DateTime.fromMillisecondsSinceEpoch(_clock.nowUtcMs(), isUtc: true);
       for (final asset in verified.assets) {
-        await conn.downloadAssetToCache(asset, cache);
+        final isEmerg = emergencyMediaIds.contains(asset.id);
+        if (!PlaybackPriorityEngine.canDownloadNow(
+          nowUtc: syncNowUtc,
+          policy: verified.bandwidthPolicy,
+          isEmergency: isEmerg,
+        )) {
+          continue;
+        }
+        final maxRate = PlaybackPriorityEngine.effectiveDownloadBytesPerSec(
+          policy: verified.bandwidthPolicy,
+          deviceConfig: verified.deviceConfig,
+          isEmergency: isEmerg,
+        );
+        await conn.downloadAssetToCache(
+          asset,
+          cache,
+          maxBytesPerSec: maxRate,
+        );
       }
       await cache.enforceSpaceBudget(pinnedHashes: pinnedHashes);
       if (!mounted) return;
@@ -911,6 +1013,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _envelope = env;
         _manifest = verified;
       });
+      _evaluateLiveSchedules();
       final cfgInterval = verified.deviceConfig?.screenshotIntervalSec ?? 300;
       if (cfgInterval != _activePreviewIntervalSec) {
         _configurePreviewTimer(cfgInterval);

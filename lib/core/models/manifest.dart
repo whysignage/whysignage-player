@@ -94,6 +94,7 @@ class ZoneOverrideSpec {
   final String recurrenceRule;
   final String dailyStartHhmm;
   final String dailyEndHhmm;
+  final String timeMode;
   final int priority;
   final bool enabled;
 
@@ -109,11 +110,13 @@ class ZoneOverrideSpec {
     this.recurrenceRule = '',
     this.dailyStartHhmm = '',
     this.dailyEndHhmm = '',
+    this.timeMode = 'utc',
     this.priority = 3,
     this.enabled = true,
   });
 
   factory ZoneOverrideSpec.fromJson(Map<String, dynamic> json) {
+    final rawMode = (json['time_mode'] as String?)?.trim().toLowerCase() ?? '';
     return ZoneOverrideSpec(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
@@ -126,6 +129,7 @@ class ZoneOverrideSpec {
       recurrenceRule: json['recurrence_rule'] as String? ?? '',
       dailyStartHhmm: json['daily_start_hhmm'] as String? ?? '',
       dailyEndHhmm: json['daily_end_hhmm'] as String? ?? '',
+      timeMode: rawMode == 'local' ? 'local' : 'utc',
       priority: (json['priority'] as num?)?.toInt() ?? 3,
       enabled: json['enabled'] as bool? ?? true,
     );
@@ -143,6 +147,7 @@ class ZoneOverrideSpec {
         if (recurrenceRule.isNotEmpty) 'recurrence_rule': recurrenceRule,
         if (dailyStartHhmm.isNotEmpty) 'daily_start_hhmm': dailyStartHhmm,
         if (dailyEndHhmm.isNotEmpty) 'daily_end_hhmm': dailyEndHhmm,
+        if (timeMode.isNotEmpty) 'time_mode': timeMode,
         'priority': priority,
         'enabled': enabled,
       };
@@ -238,6 +243,7 @@ class TemplateScheduleSpec {
   final List<int> daysOfWeek;
   final String startHhmm;
   final String endHhmm;
+  final String timeMode;
   final int priority;
   final bool enabled;
 
@@ -250,11 +256,13 @@ class TemplateScheduleSpec {
     this.daysOfWeek = const [],
     this.startHhmm = '',
     this.endHhmm = '',
+    this.timeMode = 'utc',
     this.priority = 4,
     this.enabled = true,
   });
 
   factory TemplateScheduleSpec.fromJson(Map<String, dynamic> json) {
+    final rawMode = (json['time_mode'] as String?)?.trim().toLowerCase() ?? '';
     return TemplateScheduleSpec(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
@@ -266,6 +274,7 @@ class TemplateScheduleSpec {
           .toList(),
       startHhmm: json['start_hhmm'] as String? ?? '',
       endHhmm: json['end_hhmm'] as String? ?? '',
+      timeMode: rawMode == 'local' ? 'local' : 'utc',
       priority: (json['priority'] as num?)?.toInt() ?? 4,
       enabled: json['enabled'] as bool? ?? true,
     );
@@ -280,6 +289,7 @@ class TemplateScheduleSpec {
         if (daysOfWeek.isNotEmpty) 'days_of_week': daysOfWeek,
         if (startHhmm.isNotEmpty) 'start_hhmm': startHhmm,
         if (endHhmm.isNotEmpty) 'end_hhmm': endHhmm,
+        if (timeMode.isNotEmpty) 'time_mode': timeMode,
         'priority': priority,
         'enabled': enabled,
       };
@@ -288,6 +298,7 @@ class TemplateScheduleSpec {
 class BandwidthPolicySpec {
   final String windowStartHhmm;
   final String windowEndHhmm;
+  final String timeMode;
   final int maxBytesPerSec;
   final bool bypassForEmergency;
   final bool pauseOutsideWindow;
@@ -295,6 +306,7 @@ class BandwidthPolicySpec {
   const BandwidthPolicySpec({
     this.windowStartHhmm = '',
     this.windowEndHhmm = '',
+    this.timeMode = '',
     this.maxBytesPerSec = 0,
     this.bypassForEmergency = true,
     this.pauseOutsideWindow = false,
@@ -304,6 +316,7 @@ class BandwidthPolicySpec {
     return BandwidthPolicySpec(
       windowStartHhmm: json['window_start_hhmm'] as String? ?? '',
       windowEndHhmm: json['window_end_hhmm'] as String? ?? '',
+      timeMode: (json['time_mode'] as String?)?.trim().toLowerCase() ?? '',
       maxBytesPerSec: (json['max_bytes_per_sec'] as num?)?.toInt() ?? 0,
       bypassForEmergency: json['bypass_for_emergency'] as bool? ?? true,
       pauseOutsideWindow: json['pause_outside_window'] as bool? ?? false,
@@ -313,6 +326,7 @@ class BandwidthPolicySpec {
   Map<String, dynamic> toJson() => {
         if (windowStartHhmm.isNotEmpty) 'window_start_hhmm': windowStartHhmm,
         if (windowEndHhmm.isNotEmpty) 'window_end_hhmm': windowEndHhmm,
+        if (timeMode.isNotEmpty) 'time_mode': timeMode,
         'max_bytes_per_sec': maxBytesPerSec,
         'bypass_for_emergency': bypassForEmergency,
         'pause_outside_window': pauseOutsideWindow,
@@ -324,6 +338,7 @@ class PowerScheduleSpec {
   final String wakeHhmm;
   final String sleepHhmm;
   final List<int> daysOfWeek;
+  final String timeMode;
   final String defaultInput;
 
   const PowerScheduleSpec({
@@ -331,6 +346,7 @@ class PowerScheduleSpec {
     this.wakeHhmm = '',
     this.sleepHhmm = '',
     this.daysOfWeek = const [],
+    this.timeMode = '',
     this.defaultInput = '',
   });
 
@@ -343,6 +359,7 @@ class PowerScheduleSpec {
       wakeHhmm: (json['wake_hhmm'] ?? json['on_hhmm'] ?? '') as String,
       sleepHhmm: (json['sleep_hhmm'] ?? json['off_hhmm'] ?? '') as String,
       daysOfWeek: rawDays.map((e) => (e as num).toInt()).toList(),
+      timeMode: (json['time_mode'] as String?)?.trim().toLowerCase() ?? '',
       defaultInput: json['default_input'] as String? ?? '',
     );
   }
@@ -352,6 +369,7 @@ class PowerScheduleSpec {
         if (wakeHhmm.isNotEmpty) 'wake_hhmm': wakeHhmm,
         if (sleepHhmm.isNotEmpty) 'sleep_hhmm': sleepHhmm,
         if (daysOfWeek.isNotEmpty) 'days_of_week': daysOfWeek,
+        if (timeMode.isNotEmpty) 'time_mode': timeMode,
         if (defaultInput.isNotEmpty) 'default_input': defaultInput,
       };
 }
@@ -891,6 +909,7 @@ class ItemScheduleRule {
   final List<int> daysOfWeek;
   final String startHhmm;
   final String endHhmm;
+  final String timeMode;
 
   const ItemScheduleRule({
     this.startDate = '',
@@ -898,9 +917,11 @@ class ItemScheduleRule {
     this.daysOfWeek = const [],
     this.startHhmm = '',
     this.endHhmm = '',
+    this.timeMode = 'utc',
   });
 
   factory ItemScheduleRule.fromJson(Map<String, dynamic> json) {
+    final rawMode = (json['time_mode'] as String?)?.trim().toLowerCase() ?? '';
     return ItemScheduleRule(
       startDate: json['start_date'] as String? ?? '',
       endDate: json['end_date'] as String? ?? '',
@@ -909,6 +930,7 @@ class ItemScheduleRule {
           .toList(),
       startHhmm: json['start_hhmm'] as String? ?? '',
       endHhmm: json['end_hhmm'] as String? ?? '',
+      timeMode: rawMode == 'local' ? 'local' : 'utc',
     );
   }
 
@@ -918,6 +940,7 @@ class ItemScheduleRule {
         if (daysOfWeek.isNotEmpty) 'days_of_week': daysOfWeek,
         if (startHhmm.isNotEmpty) 'start_hhmm': startHhmm,
         if (endHhmm.isNotEmpty) 'end_hhmm': endHhmm,
+        if (timeMode.isNotEmpty) 'time_mode': timeMode,
       };
 }
 

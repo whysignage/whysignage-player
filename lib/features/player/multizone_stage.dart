@@ -214,7 +214,8 @@ class MultizoneStage extends StatelessWidget {
       );
       if (globalDecision.override != null &&
           globalDecision.override!.priority == 1 &&
-          globalDecision.override!.type == 'emergency') {
+          (globalDecision.override!.type == 'emergency' ||
+              globalDecision.override!.type == 'alert')) {
         Widget alert = Directionality(
           textDirection: l10n.textDirection,
           child: Scaffold(

@@ -133,7 +133,11 @@ class ServerConnector {
     );
   }
 
-  Future<void> downloadAssetToCache(AssetSpec asset, OfflineCache cache) async {
+  Future<void> downloadAssetToCache(
+    AssetSpec asset,
+    OfflineCache cache, {
+    int maxBytesPerSec = 0,
+  }) async {
     if (await cache.hasVerifiedBlob(asset.sha256Hash)) return;
 
     final edgeUrl = identity.edgeCacheUrl;
@@ -161,6 +165,43 @@ class ServerConnector {
       } catch (_) {
         // Transparent fallback to primary Server/Relay transport
       }
+    }
+
+    if (usesDirectHttp && maxBytesPerSec > 0) {
+      final base = Uri.parse(identity.serverUrl!);
+      final uri = base.replace(path: asset.downloadPath);
+      final reqHeaders = <String, String>{};
+      if (identity.deviceId != null) {
+        final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+        final sig = await SignageCrypto.signDeviceRequest(
+          ed25519SeedB64: identity.ed25519SeedB64,
+          method: 'GET',
+          path: asset.downloadPath,
+          timestampSec: ts,
+        );
+        reqHeaders['X-Device-ID'] = identity.deviceId!;
+        reqHeaders['X-Device-Timestamp'] = ts.toString();
+        reqHeaders['X-Device-Signature'] = sig;
+      }
+      final req = http.Request('GET', uri)..headers.addAll(reqHeaders);
+      final streamed = await _httpClient.send(req);
+      if (streamed.statusCode != 200) {
+        throw StateError('Blob download failed (${streamed.statusCode})');
+      }
+      final builder = BytesBuilder(copy: false);
+      final sw = Stopwatch()..start();
+      var totalBytes = 0;
+      await for (final chunk in streamed.stream) {
+        builder.add(chunk);
+        totalBytes += chunk.length;
+        final expectedMs = (totalBytes * 1000) ~/ maxBytesPerSec;
+        final diffMs = expectedMs - sw.elapsedMilliseconds;
+        if (diffMs > 10) {
+          await Future.delayed(Duration(milliseconds: diffMs));
+        }
+      }
+      await cache.storeVerifiedBytes(asset.sha256Hash, builder.takeBytes());
+      return;
     }
 
     final resp = await send(
