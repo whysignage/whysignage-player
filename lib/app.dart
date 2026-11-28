@@ -169,6 +169,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _lastAppliedOtaReleaseId;
   int _decodeErrorCount = 0;
   String _lastDecodeError = '';
+  FallbackSpec? _cachedBranding;
   WindowModeState _activeWindowMode = WindowModeState.normal;
   String _lastRemoteWindowSig = WindowModeState.normal.signature;
   bool _localKioskEscapeActive = false;
@@ -323,6 +324,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
         : (Directory('${appSupport.path}/profiles/$trimmedProfile')..createSync(recursive: true));
     final cache = OfflineCache(storageDir);
     await cache.init();
+    final savedBranding = await cache.loadCachedBranding();
+    if (savedBranding != null && mounted) {
+      setState(() => _cachedBranding = savedBranding);
+    }
     unawaited(
       cache.startTamperWatch(
         onBlobTampered: (expected, actual, qPath) async {
@@ -384,6 +389,14 @@ class _WhySignageAppState extends State<WhySignageApp> {
       inactivityTimeoutSec: 60,
       recorder: recorder,
       deviceId: id.deviceId ?? '',
+      onCustomEvent: (zoneId, name, meta) {
+        _wsClient?.sendJson('plugin_event', {
+          'zone_id': zoneId,
+          'name': name,
+          'meta': meta,
+          'occurred_at_utc': DateTime.now().toUtc().toIso8601String(),
+        });
+      },
     );
 
     await _edgeRegistry.startAll();
@@ -1089,6 +1102,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
       await cache.enforceSpaceBudget(pinnedHashes: pinnedHashes);
       if (!mounted) return;
+      if (verified.fallback != null) {
+        unawaited(cache.saveCachedBranding(verified.fallback!));
+        _cachedBranding = verified.fallback;
+      }
       setState(() {
         _envelope = env;
         _manifest = verified;
@@ -1533,8 +1550,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
     final id = _identity;
     if (id == null) {
-      return const Scaffold(
-        backgroundColor: Color(0xFF0B101B),
+      return Scaffold(
+        backgroundColor: const Color(0xFF0B101B),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1543,9 +1560,24 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 variant: BrandLogoVariant.full,
                 height: 140,
                 borderRadius: 16,
+                customLogoUrl: _cachedBranding?.logoUrl,
               ),
-              SizedBox(height: 20),
-              CircularProgressIndicator(),
+              if (_cachedBranding?.label.trim().isNotEmpty == true &&
+                  _cachedBranding!.label.trim() != 'WhySignage') ...[
+                const SizedBox(height: 12),
+                Text(
+                  _cachedBranding!.label.trim(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              CircularProgressIndicator(
+                color: parseAccentColorHex(_cachedBranding?.primaryColor),
+              ),
             ],
           ),
         ),
@@ -1567,6 +1599,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               displayStandby: _displayStandby,
               cacheRevision: _cacheRevision,
               pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
+              cachedBranding: _cachedBranding,
               onTamperDetected: _handleTamperDetected,
               onDecodeError: _handleDecodeError,
             ),
@@ -1609,6 +1642,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 displayStandby: _displayStandby,
                 cacheRevision: _cacheRevision,
                 pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
+                cachedBranding: _cachedBranding,
                 onTamperDetected: _handleTamperDetected,
                 onDecodeError: _handleDecodeError,
               ),
@@ -1653,6 +1687,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       localeCode: _onboardingLocale,
       onLocaleChanged: (loc) => setState(() => _onboardingLocale = loc),
       profileName: widget.profileName,
+      branding: _cachedBranding,
       onPairSubmit: _handlePairSubmit,
       onPollNow: _pollNow,
       onCancelPairing: _handleCancelPairing,

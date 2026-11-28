@@ -146,6 +146,7 @@ class MultizoneStage extends StatelessWidget {
   final bool displayStandby;
   final int cacheRevision;
   final String pwaBaseUrl;
+  final FallbackSpec? cachedBranding;
 
   const MultizoneStage({
     super.key,
@@ -164,6 +165,7 @@ class MultizoneStage extends StatelessWidget {
     this.displayStandby = false,
     this.cacheRevision = 0,
     this.pwaBaseUrl = 'https://signage.local',
+    this.cachedBranding,
   });
 
   @override
@@ -252,7 +254,7 @@ class MultizoneStage extends StatelessWidget {
       );
     }
 
-    final fallbackSpec = man?.fallback;
+    final fallbackSpec = man?.fallback ?? cachedBranding;
     final brandAccent = parseAccentColorHex(fallbackSpec?.primaryColor);
 
     if (man == null || activeTemplate == null || activeTemplate.zones.isEmpty) {

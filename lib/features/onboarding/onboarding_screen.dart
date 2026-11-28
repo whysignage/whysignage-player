@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
 import '../../core/models/device_identity.dart';
+import '../../core/models/manifest.dart';
 import '../../core/ui/brand_logo.dart';
+import '../player/multizone_stage.dart' show parseAccentColorHex;
 
 class OnboardingQrPayload {
   final String serverId;
@@ -40,6 +42,7 @@ class OnboardingScreen extends StatefulWidget {
   final String localeCode;
   final ValueChanged<String>? onLocaleChanged;
   final String profileName;
+  final FallbackSpec? branding;
 
   const OnboardingScreen({
     super.key,
@@ -55,6 +58,7 @@ class OnboardingScreen extends StatefulWidget {
     this.localeCode = 'it',
     this.onLocaleChanged,
     this.profileName = '',
+    this.branding,
   });
 
   static OnboardingQrPayload? parseOnboardingUri(String raw) {
@@ -244,11 +248,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0xFF1E293B)),
                           ),
-                          child: const WhySignageBrandLogo(
+                          child: WhySignageBrandLogo(
                             variant: BrandLogoVariant.icon,
                             width: 44,
                             height: 44,
                             borderRadius: 11,
+                            customLogoUrl: widget.branding?.logoUrl,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -258,8 +263,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             children: [
                               Text(
                                 widget.profileName.trim().isEmpty
-                                    ? l10n.tr('app_title')
-                                    : '${l10n.tr('app_title')} • ${widget.profileName.trim()}',
+                                    ? (widget.branding?.label.trim().isNotEmpty == true
+                                        ? widget.branding!.label.trim()
+                                        : l10n.tr('app_title'))
+                                    : '${widget.branding?.label.trim().isNotEmpty == true ? widget.branding!.label.trim() : l10n.tr('app_title')} • ${widget.profileName.trim()}',
                                 style: const TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.bold,
@@ -267,7 +274,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 ),
                               ),
                               Text(
-                                l10n.tr('subtitle'),
+                                widget.branding?.subtitle.trim().isNotEmpty == true
+                                    ? widget.branding!.subtitle.trim()
+                                    : l10n.tr('subtitle'),
                                 style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                               ),
                             ],
@@ -527,6 +536,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ],
                       const SizedBox(height: 10),
                       FilledButton.icon(
+                        style: (widget.branding?.primaryColor.trim().isNotEmpty == true)
+                            ? FilledButton.styleFrom(
+                                backgroundColor: parseAccentColorHex(widget.branding!.primaryColor),
+                              )
+                            : null,
                         onPressed: widget.busy ? null : _submitPairing,
                         icon: const Icon(Icons.link),
                         label: Text(widget.busy ? '...' : l10n.tr('connect')),

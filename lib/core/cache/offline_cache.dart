@@ -465,6 +465,35 @@ class OfflineCache {
     await _blobsWatchSub?.cancel();
     _blobsWatchSub = null;
   }
+
+  File get _brandingFile => File(p.join(rootDir.path, 'branding_cache.json'));
+
+  /// Persists white-label fallback branding so subsequent cold boots & onboarding retain custom branding.
+  Future<void> saveCachedBranding(FallbackSpec fallback) async {
+    await init();
+    final tmp = File('${_brandingFile.path}.tmp');
+    await tmp.writeAsString(jsonEncode(fallback.toJson()), flush: true);
+    await tmp.rename(_brandingFile.path);
+  }
+
+  /// Loads cached white-label branding from local disk if previously synced.
+  Future<FallbackSpec?> loadCachedBranding() async {
+    try {
+      if (!await _brandingFile.exists()) return null;
+      final raw = await _brandingFile.readAsString();
+      if (raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return FallbackSpec.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return FallbackSpec.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {
+      // Corrupt or unreadable cached branding falls back gracefully to built-in WhySignage mark.
+    }
+    return null;
+  }
 }
 
 /// Pre-Playback Gate: verifies Ed25519 manifest signature AND file SHA-256 immediately before rendering.

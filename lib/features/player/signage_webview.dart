@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -45,6 +46,33 @@ class SignageWebView extends StatefulWidget {
   /// Evaluates whether a whysignage:// URI is permitted by the zone's allowlist.
   static bool isActionAllowed(Uri uri, List<String> allowedActions) {
     return InteractiveController.isActionAllowed(uri, allowedActions);
+  }
+
+  /// Performs complete kiosk WebView privacy cleanup (cache, localStorage, cookies, sessionStorage, scroll).
+  static Future<void> performSessionCleanup({
+    required Future<void> Function() clearCache,
+    required Future<void> Function() clearLocalStorage,
+    required Future<bool> Function() clearCookies,
+    required Future<void> Function(int x, int y) scrollTo,
+    required Future<void> Function(String js) runJavaScript,
+  }) async {
+    Future<void> safeRun(Future<dynamic> Function() fn) async {
+      try {
+        await fn();
+      } catch (_) {
+        // Platform WebView backend may omit optional reset APIs; continue remaining cleanup steps.
+      }
+    }
+
+    await safeRun(clearCache);
+    await safeRun(clearLocalStorage);
+    await safeRun(clearCookies);
+    await safeRun(() => scrollTo(0, 0));
+    await safeRun(
+      () => runJavaScript(
+        'try{window.scrollTo(0,0);sessionStorage.clear();}catch(e){}',
+      ),
+    );
   }
 
   /// Parses postMessage / JavaScriptChannel JSON bridge payloads into whysignage:// URIs.
@@ -151,12 +179,19 @@ class _SignageWebViewState extends State<SignageWebView> {
     final ctrl = _controller;
     if (ctrl == null) return;
     if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
-      ctrl.clearCache();
-      ctrl.clearLocalStorage();
       final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
-      if (parsed != null) {
-        ctrl.loadRequest(parsed);
-      }
+      unawaited(() async {
+        await SignageWebView.performSessionCleanup(
+          clearCache: ctrl.clearCache,
+          clearLocalStorage: ctrl.clearLocalStorage,
+          clearCookies: () => WebViewCookieManager().clearCookies(),
+          scrollTo: ctrl.scrollTo,
+          runJavaScript: ctrl.runJavaScript,
+        );
+        if (mounted && parsed != null) {
+          await ctrl.loadRequest(parsed);
+        }
+      }());
     } else if (oldWidget.url != widget.url || oldWidget.baseUrl != widget.baseUrl) {
       final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
       if (parsed != null) {

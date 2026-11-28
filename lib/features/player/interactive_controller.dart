@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/analytics/pop_recorder.dart';
 
 typedef SessionResetCallback = Future<void> Function();
+typedef CustomEventCallback = void Function(String zoneId, String name, String meta);
 
 /// Manages interactive whysignage:// deeplink actions, locale switching, and inactivity auto-reset.
 class InteractiveController extends ChangeNotifier {
@@ -14,6 +15,7 @@ class InteractiveController extends ChangeNotifier {
   final PopRecorder? recorder;
   final String deviceId;
   final SessionResetCallback? onSessionReset;
+  final CustomEventCallback? onCustomEvent;
 
   final Map<String, String> _zonePlaylistOverrides = {};
   final Map<String, bool> _zoneMuteOverrides = {};
@@ -34,6 +36,7 @@ class InteractiveController extends ChangeNotifier {
     this.recorder,
     this.deviceId = '',
     this.onSessionReset,
+    this.onCustomEvent,
   }) : _activeLocale = defaultLocale;
 
   String get activeLocale => _activeLocale;
@@ -187,6 +190,18 @@ class InteractiveController extends ChangeNotifier {
             .trim();
         _activeWayfinderDestId = dest.isEmpty ? null : dest;
         break;
+      case 'event.emit':
+        final evName = (uri.queryParameters['name'] ?? '').trim();
+        final evMeta = (uri.queryParameters['meta'] ?? '').trim();
+        onCustomEvent?.call(sourceZoneId, evName, evMeta);
+        touchActivity(
+          zoneId: sourceZoneId,
+          contentId: evName,
+          eventType: 'custom_event',
+          deeplinkUri: uri.toString(),
+        );
+        notifyListeners();
+        return true;
     }
 
     touchActivity(
