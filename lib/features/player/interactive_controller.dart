@@ -118,6 +118,8 @@ class InteractiveController extends ChangeNotifier {
     String contentId = '',
     String eventType = 'tap',
     String deeplinkUri = '',
+    double? xNorm,
+    double? yNorm,
   }) {
     _sessionStartedAt ??= DateTime.now().toUtc();
     recorder?.recordInteraction(
@@ -127,6 +129,8 @@ class InteractiveController extends ChangeNotifier {
         contentId: contentId,
         eventType: eventType,
         deeplinkUri: deeplinkUri,
+        xNorm: xNorm?.clamp(0.0, 1.0),
+        yNorm: yNorm?.clamp(0.0, 1.0),
         occurredAtUtc: DateTime.now().toUtc().toIso8601String(),
       ),
     );

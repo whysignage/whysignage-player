@@ -50,6 +50,8 @@ class TouchInteractionEntry {
   final String eventType;
   final String deeplinkUri;
   final int sessionDurationMs;
+  final double? xNorm;
+  final double? yNorm;
   final String occurredAtUtc;
 
   const TouchInteractionEntry({
@@ -59,6 +61,8 @@ class TouchInteractionEntry {
     required this.eventType,
     this.deeplinkUri = '',
     this.sessionDurationMs = 0,
+    this.xNorm,
+    this.yNorm,
     required this.occurredAtUtc,
   });
 
@@ -70,6 +74,8 @@ class TouchInteractionEntry {
         eventType: json['event_type'] as String? ?? 'tap',
         deeplinkUri: json['deeplink_uri'] as String? ?? '',
         sessionDurationMs: (json['session_duration_ms'] as num?)?.toInt() ?? 0,
+        xNorm: (json['x_norm'] as num?)?.toDouble(),
+        yNorm: (json['y_norm'] as num?)?.toDouble(),
         occurredAtUtc: json['occurred_at_utc'] as String? ?? '',
       );
 
@@ -80,6 +86,8 @@ class TouchInteractionEntry {
         'event_type': eventType,
         'deeplink_uri': deeplinkUri,
         'session_duration_ms': sessionDurationMs,
+        if (xNorm != null) 'x_norm': xNorm,
+        if (yNorm != null) 'y_norm': yNorm,
         'occurred_at_utc': occurredAtUtc,
       };
 }

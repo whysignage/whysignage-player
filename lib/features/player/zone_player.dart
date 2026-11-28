@@ -238,6 +238,15 @@ class ZonePlayer extends StatefulWidget {
     this.onDecodeError,
   });
 
+  /// Returns true when the asset is an SVG graphic based on MIME type, original filename, or file path.
+  static bool isSvgMedia({String? mimeType, String? filename, String? filePath}) {
+    final mime = (mimeType ?? '').trim().toLowerCase();
+    if (mime.contains('svg')) return true;
+    if ((filename ?? '').trim().toLowerCase().endsWith('.svg')) return true;
+    if ((filePath ?? '').trim().toLowerCase().endsWith('.svg')) return true;
+    return false;
+  }
+
   @override
   State<ZonePlayer> createState() => _ZonePlayerState();
 }
@@ -1133,7 +1142,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
       case 'image':
         Widget imgContent;
         if (_verifiedFile != null) {
-          if (_verifiedFile!.path.toLowerCase().endsWith('.svg')) {
+          final isSvg = ZonePlayer.isSvgMedia(
+            mimeType: _activeAsset?.mimeType,
+            filename: _activeFilename.isNotEmpty ? _activeFilename : _activeAsset?.filename,
+            filePath: _verifiedFile!.path,
+          );
+          if (isSvg) {
             imgContent = SvgPicture.file(_verifiedFile!, fit: boxFit);
           } else {
             imgContent = Image.file(_verifiedFile!, fit: boxFit);
@@ -1294,14 +1308,41 @@ class _ZonePlayerState extends State<ZonePlayer> {
         ? transitioned
         : ColoredBox(color: zoneBg, child: transitioned);
 
-    return Listener(
-      onPointerDown: _activeInteractive
-          ? (_) => widget.interactiveController?.touchActivity(zoneId: widget.zone.id)
-          : null,
-      child: IgnorePointer(
-        ignoring: !_activeInteractive,
-        child: ClipRect(child: wrapped),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Listener(
+          onPointerDown: _activeInteractive
+              ? (event) {
+                  final w = constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                      ? constraints.maxWidth
+                      : (context.size?.width ?? 0);
+                  final h = constraints.maxHeight.isFinite && constraints.maxHeight > 0
+                      ? constraints.maxHeight
+                      : (context.size?.height ?? 0);
+                  double? xNorm;
+                  double? yNorm;
+                  if (w > 0 && h > 0) {
+                    xNorm = (widget.zone.x + (event.localPosition.dx / w) * widget.zone.w)
+                        .clamp(0.0, 1.0);
+                    yNorm = (widget.zone.y + (event.localPosition.dy / h) * widget.zone.h)
+                        .clamp(0.0, 1.0);
+                  }
+                  widget.interactiveController?.touchActivity(
+                    zoneId: widget.zone.id,
+                    contentId: _activeFilename.isNotEmpty
+                        ? _activeFilename
+                        : (_displayedKey ?? ''),
+                    xNorm: xNorm,
+                    yNorm: yNorm,
+                  );
+                }
+              : null,
+          child: IgnorePointer(
+            ignoring: !_activeInteractive,
+            child: ClipRect(child: wrapped),
+          ),
+        );
+      },
     );
   }
 }
