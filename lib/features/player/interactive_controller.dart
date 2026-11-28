@@ -20,6 +20,8 @@ class InteractiveController extends ChangeNotifier {
   final Map<String, int> _zoneVolumeOverrides = {};
   String? _activeTemplateOverrideId;
   String? _activeWayfinderBuildingId;
+  String? _activeWayfinderDestId;
+  int? _sessionTimeoutOverrideSec;
   int _sessionResetVersion = 0;
   String _activeLocale;
   Timer? _inactivityTimer;
@@ -37,6 +39,9 @@ class InteractiveController extends ChangeNotifier {
   String get activeLocale => _activeLocale;
   String? get activeTemplateOverrideId => _activeTemplateOverrideId;
   String? get activeWayfinderBuildingId => _activeWayfinderBuildingId;
+  String? get activeWayfinderDestId => _activeWayfinderDestId;
+  int get effectiveInactivityTimeoutSec =>
+      _sessionTimeoutOverrideSec ?? inactivityTimeoutSec;
   int get sessionResetVersion => _sessionResetVersion;
 
   void reconfigure({
@@ -73,6 +78,7 @@ class InteractiveController extends ChangeNotifier {
 
   void closeWayfinder() {
     _activeWayfinderBuildingId = null;
+    _activeWayfinderDestId = null;
     notifyListeners();
   }
 
@@ -149,6 +155,10 @@ class InteractiveController extends ChangeNotifier {
         if (id.isNotEmpty) {
           _activeTemplateOverrideId = id;
         }
+        final customTimeout = int.tryParse(uri.queryParameters['timeout'] ?? '');
+        if (customTimeout != null && customTimeout > 0) {
+          _sessionTimeoutOverrideSec = customTimeout;
+        }
         break;
       case 'zone.mute':
         final z = uri.queryParameters['zone'] ?? sourceZoneId;
@@ -171,6 +181,11 @@ class InteractiveController extends ChangeNotifier {
             uri.queryParameters['id'] ??
             'default';
         _activeWayfinderBuildingId = bldgId;
+        final dest = (uri.queryParameters['dest'] ??
+                uri.queryParameters['to'] ??
+                '')
+            .trim();
+        _activeWayfinderDestId = dest.isEmpty ? null : dest;
         break;
     }
 
@@ -185,9 +200,10 @@ class InteractiveController extends ChangeNotifier {
 
   void _armInactivityTimer() {
     _inactivityTimer?.cancel();
-    if (inactivityTimeoutSec <= 0) return;
+    final timeoutSec = effectiveInactivityTimeoutSec;
+    if (timeoutSec <= 0) return;
     _inactivityTimer = Timer(
-      Duration(seconds: inactivityTimeoutSec),
+      Duration(seconds: timeoutSec),
       () => resetSession(),
     );
   }
@@ -208,6 +224,8 @@ class InteractiveController extends ChangeNotifier {
             ? returnTemplateId
             : null;
     _activeWayfinderBuildingId = null;
+    _activeWayfinderDestId = null;
+    _sessionTimeoutOverrideSec = null;
     _activeLocale = defaultLocale;
     _sessionResetVersion++;
 

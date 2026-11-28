@@ -8,6 +8,7 @@ import 'qr_matrix_widget.dart';
 class WayfinderView extends StatefulWidget {
   final WayfinderBuilding building;
   final String kioskNodeId;
+  final String? initialDestinationId;
   final String pwaBaseUrl;
   final String locale;
   final VoidCallback? onClose;
@@ -17,6 +18,7 @@ class WayfinderView extends StatefulWidget {
     super.key,
     required this.building,
     required this.kioskNodeId,
+    this.initialDestinationId,
     this.pwaBaseUrl = 'https://signage.local',
     this.locale = 'it',
     this.onClose,
@@ -54,6 +56,27 @@ class _WayfinderViewState extends State<WayfinderView> {
   WayfinderRouteResult? _route;
   String? _routeError;
 
+  WayfinderPoi? _resolveInitialPoi(String? destId) {
+    final pois = widget.building.pois;
+    if (pois.isEmpty) return null;
+    final trimmed = destId?.trim() ?? '';
+    if (trimmed.isNotEmpty) {
+      final lower = trimmed.toLowerCase();
+      for (final p in pois) {
+        if (p.id == trimmed || p.nodeId == trimmed) {
+          return p;
+        }
+      }
+      for (final p in pois) {
+        if (p.name.toLowerCase() == lower ||
+            p.i18nNames.values.any((v) => v.toLowerCase() == lower)) {
+          return p;
+        }
+      }
+    }
+    return pois.first;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -61,19 +84,33 @@ class _WayfinderViewState extends State<WayfinderView> {
     _activeFloorId = widget.building.floors.isNotEmpty
         ? widget.building.floors.first.id
         : '';
-    if (widget.building.pois.isNotEmpty) {
-      _selectPoi(widget.building.pois.first);
+    final initialPoi = _resolveInitialPoi(widget.initialDestinationId);
+    if (initialPoi != null) {
+      _selectPoi(initialPoi);
     }
   }
 
   @override
   void didUpdateWidget(covariant WayfinderView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    var changed = false;
     if (oldWidget.locale != widget.locale &&
         _labels.containsKey(widget.locale) &&
         _activeLocale != widget.locale) {
+      _activeLocale = widget.locale;
+      changed = true;
+    }
+    if (oldWidget.initialDestinationId != widget.initialDestinationId ||
+        oldWidget.building.id != widget.building.id) {
+      final poi = _resolveInitialPoi(widget.initialDestinationId);
+      if (poi != null) {
+        _selectedPoiId = poi.id;
+        _activeFloorId = poi.floorId;
+        changed = true;
+      }
+    }
+    if (changed) {
       setState(() {
-        _activeLocale = widget.locale;
         _recompute();
       });
     }

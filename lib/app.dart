@@ -1482,6 +1482,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                   child: WayfinderView(
                     building: bldg,
                     kioskNodeId: kioskNodeId,
+                    initialDestinationId: ctrl.activeWayfinderDestId,
                     pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                     locale: ctrl.activeLocale,
                     onLocaleChanged: ctrl.setLocale,

@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../../core/analytics/pop_recorder.dart';
+import '../../core/cache/html5_bundle_server.dart';
 import '../../core/cache/offline_cache.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/deterministic_sync.dart';
@@ -686,6 +687,27 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     if (!mounted || gen != _syncGeneration) return;
 
+    if (type == 'web' &&
+        asset != null &&
+        asset.mimeType == 'application/vnd.whysignage.html5+zip') {
+      if (resolvedFile != null) {
+        try {
+          url = await LocalHtml5BundleServer.instance.prepareBundleUrl(
+            resolvedFile,
+            asset.sha256Hash,
+          );
+        } catch (_) {
+          // Fall back to authenticated server URL if offline zip unpack fails
+        }
+      } else if ((url == null || url.isEmpty || url.startsWith('/')) &&
+          widget.pwaBaseUrl.isNotEmpty) {
+        final cleanBase = widget.pwaBaseUrl.replaceAll(RegExp(r'/+$'), '');
+        url = '$cleanBase/api/v1/device/html5/${asset.id}/index.html';
+      }
+    }
+
+    if (!mounted || gen != _syncGeneration) return;
+
     final isNextVideoLike = type == 'video' || type == 'stream' || type == 'audio';
     final wasVideoLike = previousType == 'video' || previousType == 'stream' || previousType == 'audio';
     final nextSlot =
@@ -860,6 +882,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       case 'web':
         return SignageWebView(
           url: _activeUrl ?? 'about:blank',
+          baseUrl: widget.pwaBaseUrl,
           interactive: _activeInteractive,
           allowedActions: widget.zone.allowedActions,
           sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,

@@ -4,13 +4,18 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/cache/html5_bundle_server.dart';
 import 'interactive_controller.dart';
 
 typedef DeeplinkHandler = void Function(Uri uri);
 
-/// Store-Safe WebView adapter supporting whysignage:// allowlist interception and Linux offscreen PoC fallback.
+/// Store-Safe WebView adapter supporting whysignage:// allowlist interception,
+/// automatic WhySignage JS SDK injection, and Linux offscreen PoC fallback.
 class SignageWebView extends StatefulWidget {
+  static const String sdkScript = kWhySignageSdkJs;
+
   final String url;
+  final String baseUrl;
   final bool interactive;
   final List<String> allowedActions;
   final DeeplinkHandler? onDeeplink;
@@ -19,11 +24,23 @@ class SignageWebView extends StatefulWidget {
   const SignageWebView({
     super.key,
     required this.url,
+    this.baseUrl = '',
     this.interactive = false,
     this.allowedActions = const [],
     this.onDeeplink,
     this.sessionResetVersion = 0,
   });
+
+  /// Resolves relative paths (e.g. `/api/v1/device/html5/...`) against [baseUrl].
+  static Uri? resolveTargetUri(String rawUrl, {String baseUrl = ''}) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('/') && baseUrl.trim().isNotEmpty) {
+      final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      return Uri.tryParse('$cleanBase$trimmed');
+    }
+    return Uri.tryParse(trimmed);
+  }
 
   /// Evaluates whether a whysignage:// URI is permitted by the zone's allowlist.
   static bool isActionAllowed(Uri uri, List<String> allowedActions) {
@@ -86,7 +103,8 @@ class _SignageWebViewState extends State<SignageWebView> {
     super.initState();
     if (_supportsInlineWebView) {
       try {
-        final ctrl = WebViewController()
+        final ctrl = WebViewController();
+        ctrl
           ..setJavaScriptMode(JavaScriptMode.unrestricted)
           ..setNavigationDelegate(
             NavigationDelegate(
@@ -100,6 +118,9 @@ class _SignageWebViewState extends State<SignageWebView> {
                 }
                 return NavigationDecision.navigate;
               },
+              onPageFinished: (_) {
+                ctrl.runJavaScript(kWhySignageSdkJs);
+              },
             ),
           )
           ..addJavaScriptChannel(
@@ -112,7 +133,7 @@ class _SignageWebViewState extends State<SignageWebView> {
               }
             },
           );
-        final parsed = Uri.tryParse(widget.url);
+        final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
         if (parsed != null) {
           ctrl.loadRequest(parsed);
         }
@@ -132,7 +153,12 @@ class _SignageWebViewState extends State<SignageWebView> {
     if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
       ctrl.clearCache();
       ctrl.clearLocalStorage();
-      final parsed = Uri.tryParse(widget.url);
+      final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
+      if (parsed != null) {
+        ctrl.loadRequest(parsed);
+      }
+    } else if (oldWidget.url != widget.url || oldWidget.baseUrl != widget.baseUrl) {
+      final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
       if (parsed != null) {
         ctrl.loadRequest(parsed);
       }
