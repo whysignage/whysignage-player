@@ -32,12 +32,15 @@ class ServerConnector {
   final http.Client _httpClient;
   RelayTunnelClient? _tunnel;
 
-  ServerConnector({required this.identity, http.Client? httpClient})
-      : _httpClient = httpClient ?? http.Client() {
-    if ((identity.serverUrl == null || identity.serverUrl!.isEmpty) &&
-        identity.relayUrl != null &&
-        identity.relayUrl!.isNotEmpty &&
-        identity.serverId != null) {
+  ServerConnector({
+    required this.identity,
+    http.Client? httpClient,
+    RelayTunnelClient? tunnel,
+  }) : _httpClient = httpClient ?? http.Client() {
+    if (tunnel != null) {
+      _tunnel = tunnel;
+    } else if ((identity.relayUrl ?? '').trim().isNotEmpty &&
+        (identity.serverId ?? '').trim().isNotEmpty) {
       _tunnel = RelayTunnelClient(
         relayUrl: identity.relayUrl!,
         serverId: identity.serverId!,
@@ -47,6 +50,7 @@ class ServerConnector {
   }
 
   bool get usesDirectHttp => identity.serverUrl != null && identity.serverUrl!.isNotEmpty;
+  bool get hasRelayFallback => _tunnel != null;
 
   Future<ConnectorResponse> send({
     required String method,
@@ -72,30 +76,34 @@ class ServerConnector {
     }
 
     if (usesDirectHttp) {
-      final base = Uri.parse(identity.serverUrl!);
-      final uri = base.replace(
-        path: path,
-        queryParameters:
-            (queryParameters != null && queryParameters.isNotEmpty)
-                ? queryParameters
-                : null,
-      );
-      late http.Response resp;
-      switch (method.toUpperCase()) {
-        case 'GET':
-          resp = await _httpClient.get(uri, headers: reqHeaders);
-          break;
-        case 'POST':
-          resp = await _httpClient.post(uri, headers: reqHeaders, body: body);
-          break;
-        default:
-          throw UnsupportedError('Unsupported HTTP method $method');
+      try {
+        final base = Uri.parse(identity.serverUrl!);
+        final uri = base.replace(
+          path: path,
+          queryParameters:
+              (queryParameters != null && queryParameters.isNotEmpty)
+                  ? queryParameters
+                  : null,
+        );
+        late http.Response resp;
+        switch (method.toUpperCase()) {
+          case 'GET':
+            resp = await _httpClient.get(uri, headers: reqHeaders);
+            break;
+          case 'POST':
+            resp = await _httpClient.post(uri, headers: reqHeaders, body: body);
+            break;
+          default:
+            throw UnsupportedError('Unsupported HTTP method $method');
+        }
+        return ConnectorResponse(
+          statusCode: resp.statusCode,
+          bodyBytes: resp.bodyBytes,
+          headers: resp.headers,
+        );
+      } catch (_) {
+        if (_tunnel == null) rethrow;
       }
-      return ConnectorResponse(
-        statusCode: resp.statusCode,
-        bodyBytes: resp.bodyBytes,
-        headers: resp.headers,
-      );
     }
 
     if (_tunnel == null) {
@@ -171,40 +179,44 @@ class ServerConnector {
     }
 
     if (usesDirectHttp && maxBytesPerSec > 0) {
-      final base = Uri.parse(identity.serverUrl!);
-      final uri = base.replace(path: asset.downloadPath);
-      final reqHeaders = <String, String>{};
-      if (identity.deviceId != null) {
-        final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-        final sig = await SignageCrypto.signDeviceRequest(
-          ed25519SeedB64: identity.ed25519SeedB64,
-          method: 'GET',
-          path: asset.downloadPath,
-          timestampSec: ts,
-        );
-        reqHeaders['X-Device-ID'] = identity.deviceId!;
-        reqHeaders['X-Device-Timestamp'] = ts.toString();
-        reqHeaders['X-Device-Signature'] = sig;
-      }
-      final req = http.Request('GET', uri)..headers.addAll(reqHeaders);
-      final streamed = await _httpClient.send(req);
-      if (streamed.statusCode != 200) {
-        throw StateError('Blob download failed (${streamed.statusCode})');
-      }
-      final builder = BytesBuilder(copy: false);
-      final sw = Stopwatch()..start();
-      var totalBytes = 0;
-      await for (final chunk in streamed.stream) {
-        builder.add(chunk);
-        totalBytes += chunk.length;
-        final expectedMs = (totalBytes * 1000) ~/ maxBytesPerSec;
-        final diffMs = expectedMs - sw.elapsedMilliseconds;
-        if (diffMs > 10) {
-          await Future.delayed(Duration(milliseconds: diffMs));
+      try {
+        final base = Uri.parse(identity.serverUrl!);
+        final uri = base.replace(path: asset.downloadPath);
+        final reqHeaders = <String, String>{};
+        if (identity.deviceId != null) {
+          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+          final sig = await SignageCrypto.signDeviceRequest(
+            ed25519SeedB64: identity.ed25519SeedB64,
+            method: 'GET',
+            path: asset.downloadPath,
+            timestampSec: ts,
+          );
+          reqHeaders['X-Device-ID'] = identity.deviceId!;
+          reqHeaders['X-Device-Timestamp'] = ts.toString();
+          reqHeaders['X-Device-Signature'] = sig;
         }
+        final req = http.Request('GET', uri)..headers.addAll(reqHeaders);
+        final streamed = await _httpClient.send(req);
+        if (streamed.statusCode != 200) {
+          throw StateError('Blob download failed (${streamed.statusCode})');
+        }
+        final builder = BytesBuilder(copy: false);
+        final sw = Stopwatch()..start();
+        var totalBytes = 0;
+        await for (final chunk in streamed.stream) {
+          builder.add(chunk);
+          totalBytes += chunk.length;
+          final expectedMs = (totalBytes * 1000) ~/ maxBytesPerSec;
+          final diffMs = expectedMs - sw.elapsedMilliseconds;
+          if (diffMs > 10) {
+            await Future.delayed(Duration(milliseconds: diffMs));
+          }
+        }
+        await cache.storeVerifiedBytes(asset.sha256Hash, builder.takeBytes());
+        return;
+      } catch (_) {
+        if (_tunnel == null) rethrow;
       }
-      await cache.storeVerifiedBytes(asset.sha256Hash, builder.takeBytes());
-      return;
     }
 
     final resp = await send(
