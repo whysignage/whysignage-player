@@ -161,6 +161,59 @@ class SignageCrypto {
     );
   }
 
+  /// Verifies the Ed25519 signature over raw OTA manifest_bytes_b64 against the pinned server public key BEFORE decoding JSON.
+  static Future<Map<String, dynamic>> verifySignedOtaEnvelope(
+    Map<String, dynamic> envelope,
+    List<int> pinnedServerPubKey,
+  ) async {
+    if (pinnedServerPubKey.length != 32) {
+      throw const ManifestVerificationException('Invalid pinned server public key length');
+    }
+    final rawB64 = (envelope['manifest_bytes_b64'] as String? ?? '').trim();
+    final sigB64 = (envelope['signature_b64'] as String? ?? '').trim();
+    if (rawB64.isEmpty || sigB64.isEmpty) {
+      throw const ManifestVerificationException('Missing OTA manifest or signature bytes');
+    }
+    late Uint8List rawManifestBytes;
+    late Uint8List sigBytes;
+    try {
+      rawManifestBytes = base64Decode(rawB64);
+      sigBytes = base64Decode(sigB64);
+    } on FormatException catch (e) {
+      throw ManifestVerificationException('Malformed OTA envelope: ${e.message}');
+    }
+
+    final pubKey = SimplePublicKey(pinnedServerPubKey, type: KeyPairType.ed25519);
+    final ok = await _ed25519.verify(
+      rawManifestBytes,
+      signature: Signature(sigBytes, publicKey: pubKey),
+    );
+    if (!ok) {
+      throw const ManifestVerificationException('OTA manifest Ed25519 signature verification failed');
+    }
+
+    final decoded = jsonDecode(utf8.decode(rawManifestBytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw const ManifestVerificationException('Invalid OTA manifest payload type');
+    }
+    return decoded;
+  }
+
+  /// Signs an OTA release manifest map for testing.
+  static Future<Map<String, dynamic>> signOtaManifestForTest(
+    Map<String, dynamic> manifest,
+    SimpleKeyPair serverEd25519KeyPair,
+  ) async {
+    final raw = utf8.encode(jsonEncode(manifest));
+    final sig = await _ed25519.sign(raw, keyPair: serverEd25519KeyPair);
+    final pub = await serverEd25519KeyPair.extractPublicKey();
+    return {
+      'manifest_bytes_b64': base64Encode(raw),
+      'signature_b64': base64Encode(sig.bytes),
+      'server_public_key_b64': base64Encode(pub.bytes),
+    };
+  }
+
   static Future<SecretKey> deriveSessionKey({
     required String localX25519PrivateB64,
     required String remoteX25519PublicB64,

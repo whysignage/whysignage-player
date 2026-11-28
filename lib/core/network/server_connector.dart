@@ -376,7 +376,38 @@ class ServerConnector {
   }) =>
       fetchLatestOtaEnvelope(osType: osType, arch: arch);
 
-  Future<Uint8List> downloadBlobBytes(String downloadPath) async {
+  Future<Uint8List> downloadBlobBytes(
+    String downloadPath, {
+    String? edgeCacheUrl,
+  }) async {
+    final effectiveEdgeUrl = (edgeCacheUrl != null && edgeCacheUrl.trim().isNotEmpty)
+        ? edgeCacheUrl.trim()
+        : identity.edgeCacheUrl;
+    if (effectiveEdgeUrl != null && effectiveEdgeUrl.isNotEmpty) {
+      try {
+        final edgeUri = Uri.parse(effectiveEdgeUrl).replace(path: downloadPath);
+        final headers = <String, String>{};
+        if (identity.deviceId != null) {
+          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+          final sig = await SignageCrypto.signDeviceRequest(
+            ed25519SeedB64: identity.ed25519SeedB64,
+            method: 'GET',
+            path: downloadPath,
+            timestampSec: ts,
+          );
+          headers['X-Device-ID'] = identity.deviceId!;
+          headers['X-Device-Timestamp'] = ts.toString();
+          headers['X-Device-Signature'] = sig;
+        }
+        final edgeResp = await _httpClient.get(edgeUri, headers: headers);
+        if (edgeResp.statusCode == 200) {
+          return edgeResp.bodyBytes;
+        }
+      } catch (_) {
+        // Transparent fallback to primary Server/Relay transport
+      }
+    }
+
     final resp = await send(
       method: 'GET',
       path: downloadPath,

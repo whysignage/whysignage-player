@@ -166,6 +166,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   bool? _lastScheduledPowerOn;
   int _scheduleTickMinute = -1;
   int _cacheRevision = 0;
+  String? _lastAppliedOtaReleaseId;
   WindowModeState _activeWindowMode = WindowModeState.normal;
   String _lastRemoteWindowSig = WindowModeState.normal.signature;
   bool _localKioskEscapeActive = false;
@@ -1171,16 +1172,45 @@ class _WhySignageAppState extends State<WhySignageApp> {
         arch: arch,
       );
       if (env == null) return;
-      final manRaw = base64Decode(env['manifest_bytes_b64'] as String? ?? '');
-      final man = jsonDecode(utf8.decode(manRaw)) as Map<String, dynamic>;
-      final dlPath = man['download_path'] as String? ?? '';
-      if (dlPath.isEmpty) return;
-      final binBytes = await conn.downloadBlobBytes(dlPath);
-      await _supervisor.applyOtaUpdate(
+      final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!.trim());
+      final man = await SignageCrypto.verifySignedOtaEnvelope(env, pinnedPub);
+      final releaseId = (man['release_id'] as String? ?? '').trim();
+      final dlPath = (man['download_path'] as String? ?? '').trim();
+      final expectedSha = (man['binary_sha256'] as String? ?? '').trim().toLowerCase();
+      if (dlPath.isEmpty ||
+          (releaseId.isNotEmpty && releaseId == _lastAppliedOtaReleaseId)) {
+        return;
+      }
+      final binBytes = await conn.downloadBlobBytes(
+        dlPath,
+        edgeCacheUrl: _manifest?.deviceConfig?.edgeCacheUrl,
+      );
+      final actualSha = SignageCrypto.sha256Hex(binBytes);
+      if (expectedSha.isNotEmpty && actualSha != expectedSha) {
+        final tamperEvent = TamperEvent(
+          assetId: releaseId.isNotEmpty ? 'ota:$releaseId' : 'ota:binary',
+          expectedSha256: expectedSha,
+          actualSha256: actualSha,
+          quarantinedPath: 'ota-rejected-pre-apply',
+          detectedAtUtc: DateTime.now().toUtc(),
+        );
+        _wsClient?.sendJson('tamper_alert', {
+          'asset_id': tamperEvent.assetId,
+          'expected_sha256': tamperEvent.expectedSha256,
+          'actual_sha256': tamperEvent.actualSha256,
+          'quarantined_at': tamperEvent.quarantinedPath,
+        });
+        await conn.reportTamperAlert(tamperEvent);
+        return;
+      }
+      final res = await _supervisor.applyOtaUpdate(
         envelope: env,
         pinnedServerPubB64: id.pinnedServerPubEd25519B64!,
         binaryBytes: binBytes,
       );
+      if (res != null && res['rolled_back'] != true && releaseId.isNotEmpty) {
+        _lastAppliedOtaReleaseId = releaseId;
+      }
     } catch (_) {
       // Non-fatal OTA check failure
     } finally {
