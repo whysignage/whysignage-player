@@ -32,11 +32,17 @@ class DeviceWsClient {
   bool get isConnected => _ws != null && _ws!.readyState == WebSocket.open;
 
   Uri? buildWsUri() {
-    final rawBase = identity.serverUrl;
+    final rawBase = (identity.serverUrl != null && identity.serverUrl!.trim().isNotEmpty)
+        ? identity.serverUrl!.trim()
+        : identity.relayUrl?.trim();
     if (rawBase == null || rawBase.isEmpty) return null;
     final parsed = Uri.parse(rawBase);
-    final scheme = parsed.scheme == 'https' ? 'wss' : 'ws';
-    return parsed.replace(scheme: scheme, path: '/api/v1/ws/device');
+    final scheme = parsed.scheme == 'https' || parsed.scheme == 'wss' ? 'wss' : 'ws';
+    final useRelay = identity.serverUrl == null || identity.serverUrl!.trim().isEmpty;
+    final wsPath = useRelay && identity.deviceId != null
+        ? '/api/v1/relay/device/${identity.deviceId}'
+        : '/api/v1/ws/device';
+    return parsed.replace(scheme: scheme, path: wsPath);
   }
 
   Future<void> connect() async {
@@ -46,10 +52,11 @@ class DeviceWsClient {
 
     try {
       final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+      final wsPath = uri.path.isNotEmpty ? uri.path : '/api/v1/ws/device';
       final sig = await SignageCrypto.signDeviceRequest(
         ed25519SeedB64: identity.ed25519SeedB64,
         method: 'GET',
-        path: '/api/v1/ws/device',
+        path: wsPath,
         timestampSec: ts,
       );
       final headers = <String, dynamic>{
@@ -67,7 +74,10 @@ class DeviceWsClient {
 
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-        sendJson('heartbeat', {'ts_utc': DateTime.now().toUtc().toIso8601String()});
+        sendJson('heartbeat', {
+          'ts_utc': DateTime.now().toUtc().toIso8601String(),
+          'app_version': '2.24.0',
+        });
       });
 
       ws.listen(

@@ -322,8 +322,10 @@ class _WayfinderViewState extends State<WayfinderView> {
                                 (f) => ChoiceChip(
                                   label: Text(f.label),
                                   selected: f.id == activeFloor.id,
-                                  onSelected: (_) =>
-                                      setState(() => _activeFloorId = f.id),
+                                  onSelected: (_) {
+                                    setState(() => _activeFloorId = f.id);
+                                    widget.onInteraction?.call();
+                                  },
                                 ),
                               )
                               .toList(),
@@ -445,10 +447,26 @@ class _FloorGraphPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final sx = size.width / floor.widthM;
-    final sy = size.height / floor.heightM;
+    final floorAspect = floor.widthM / floor.heightM;
+    final boxAspect = size.width / (size.height > 0 ? size.height : 1);
+    double drawW = size.width;
+    double drawH = size.height;
+    double offX = 0;
+    double offY = 0;
+    if (floorAspect > 0 && size.width > 0 && size.height > 0) {
+      if (boxAspect > floorAspect) {
+        drawH = size.height;
+        drawW = drawH * floorAspect;
+        offX = (size.width - drawW) / 2.0;
+      } else {
+        drawW = size.width;
+        drawH = drawW / floorAspect;
+        offY = (size.height - drawH) / 2.0;
+      }
+    }
+    final sx = drawW / floor.widthM;
+    final sy = drawH / floor.heightM;
     final nodes = {for (final n in building.nodes) n.id: n};
-    final routeSet = routeNodeIds.toSet();
 
     final edgePaint = Paint()
       ..color = const Color(0xFF475569)
@@ -457,27 +475,42 @@ class _FloorGraphPainter extends CustomPainter {
       ..color = const Color(0xFF38BDF8)
       ..strokeWidth = 4;
 
+    bool isConsecutiveRouteEdge(String a, String b) {
+      for (var i = 0; i + 1 < routeNodeIds.length; i++) {
+        final p = routeNodeIds[i];
+        final q = routeNodeIds[i + 1];
+        if ((p == a && q == b) || (p == b && q == a)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     for (final e in building.edges) {
       final u = nodes[e.fromNodeId];
       final v = nodes[e.toNodeId];
       if (u == null || v == null) continue;
       if (u.floorId != floor.id || v.floorId != floor.id) continue;
-      final onRoute = routeSet.contains(u.id) && routeSet.contains(v.id);
+      final onRoute = isConsecutiveRouteEdge(u.id, v.id);
       canvas.drawLine(
-        Offset(u.x * sx, u.y * sy),
-        Offset(v.x * sx, v.y * sy),
+        Offset(offX + u.x * sx, offY + u.y * sy),
+        Offset(offX + v.x * sx, offY + v.y * sy),
         onRoute ? routePaint : edgePaint,
       );
     }
 
     for (final n in building.nodes.where((n) => n.floorId == floor.id)) {
+      final isOrigin = routeNodeIds.isNotEmpty && routeNodeIds.first == n.id;
+      final isDest = routeNodeIds.isNotEmpty && routeNodeIds.last == n.id;
       final p = Paint()
-        ..color = n.kind == 'kiosk'
+        ..color = isOrigin
             ? const Color(0xFF22C55E)
-            : n.kind == 'elevator'
-                ? const Color(0xFFA855F7)
-                : const Color(0xFF38BDF8);
-      canvas.drawCircle(Offset(n.x * sx, n.y * sy), 6, p);
+            : (isDest
+                ? const Color(0xFFF59E0B)
+                : (n.kind == 'elevator'
+                    ? const Color(0xFFA855F7)
+                    : const Color(0xFF38BDF8)));
+      canvas.drawCircle(Offset(offX + n.x * sx, offY + n.y * sy), isOrigin || isDest ? 7 : 6, p);
     }
   }
 

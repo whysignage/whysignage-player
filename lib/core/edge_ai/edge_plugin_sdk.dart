@@ -236,3 +236,32 @@ class EdgeAiReactiveBridge {
     return false;
   }
 }
+
+/// EdgeSensorPlugin adapter for local edge sensors & AI processes (GDPR-sanitized before telemetry).
+class LocalWebhookEdgeSensorPlugin implements EdgeSensorPlugin {
+  @override
+  final String pluginId;
+  @override
+  final EdgeSensorKind kind;
+
+  void Function(Map<String, dynamic> rawEvent)? _emit;
+
+  LocalWebhookEdgeSensorPlugin({
+    this.pluginId = 'whysignage-local-edge',
+    this.kind = EdgeSensorKind.proximity,
+  });
+
+  @override
+  Future<void> start(void Function(Map<String, dynamic> rawEvent) emit) async {
+    _emit = emit;
+  }
+
+  void pushRawSample(Map<String, dynamic> rawEvent) {
+    _emit?.call(rawEvent);
+  }
+
+  @override
+  Future<void> stop() async {
+    _emit = null;
+  }
+}

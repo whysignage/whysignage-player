@@ -252,6 +252,7 @@ class SupervisorBridge {
   Future<Map<String, dynamic>?> execShellCommand(
     String command, {
     int timeoutSec = 10,
+    String? sessionId,
   }) async {
     if (command.trim().isEmpty) return null;
     if (!_available && !await probe()) return null;
@@ -263,6 +264,7 @@ class SupervisorBridge {
             body: jsonEncode({
               'command': command,
               'timeout_sec': timeoutSec,
+              if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
             }),
           )
           .timeout(Duration(seconds: timeoutSec + 5));

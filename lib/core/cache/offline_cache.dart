@@ -85,6 +85,7 @@ class OfflineCache {
 
   final Directory rootDir;
   final int maxCacheBytes;
+  final bool enforceReadOnly;
   late final Directory _blobsDir;
   late final Directory _tmpDir;
   late final Directory _quarantineDir;
@@ -100,7 +101,12 @@ class OfflineCache {
 
   bool get isTamperWatchActive => _blobsWatchSub != null;
 
-  OfflineCache(this.rootDir, {this.maxCacheBytes = defaultMaxCacheBytes}) {
+  OfflineCache(
+    this.rootDir, {
+    this.maxCacheBytes = defaultMaxCacheBytes,
+    bool? enforceReadOnly,
+  }) : enforceReadOnly =
+            enforceReadOnly ?? !Platform.environment.containsKey('FLUTTER_TEST') {
     _blobsDir = Directory(p.join(rootDir.path, 'blobs'));
     _tmpDir = Directory(p.join(rootDir.path, 'tmp'));
     _quarantineDir = Directory(p.join(rootDir.path, 'quarantine'));
@@ -206,6 +212,15 @@ class OfflineCache {
     return count;
   }
 
+  Future<void> _setPosixReadOnly(File file, bool readOnly) async {
+    if (!enforceReadOnly || (!Platform.isMacOS && !Platform.isLinux)) return;
+    try {
+      await Process.run('chmod', [readOnly ? '0444' : '0644', file.path]);
+    } catch (_) {
+      // Best-effort on restricted filesystems
+    }
+  }
+
   Future<File> storeVerifiedBytes(String expectedSha256, List<int> bytes) async {
     await init();
     final norm = _normHash(expectedSha256);
@@ -241,14 +256,17 @@ class OfflineCache {
         final existingHash = await SignageCrypto.sha256File(dst);
         if (existingHash == norm) {
           await tmp.delete();
+          await _setPosixReadOnly(dst, true);
           await touchBlob(norm, sizeBytes: bytes.length);
           return dst;
         }
         // Replace corrupted/tampered file atomically with freshly verified original
+        await _setPosixReadOnly(dst, false);
         await dst.delete();
       }
 
       final saved = await tmp.rename(dst.path);
+      await _setPosixReadOnly(saved, true);
       await touchBlob(norm, sizeBytes: bytes.length);
       return saved;
     } finally {
@@ -263,6 +281,7 @@ class OfflineCache {
     final target = blobFileFor(norm);
     var removed = false;
     if (await target.exists()) {
+      await _setPosixReadOnly(target, false);
       await target.delete();
       removed = true;
       try {
@@ -292,6 +311,7 @@ class OfflineCache {
       if (hash.length >= 2) {
         final f = blobFileFor(hash);
         if (await f.exists()) {
+          await _setPosixReadOnly(f, false);
           await f.delete();
           removedCount++;
           try {
@@ -398,6 +418,7 @@ class OfflineCache {
         if (totalBytes + incomingBytes <= limit) break;
         final f = blobFileFor(cand.key);
         if (await f.exists()) {
+          await _setPosixReadOnly(f, false);
           await f.delete();
           try {
             if (await f.parent.list().isEmpty) {
@@ -429,6 +450,7 @@ class OfflineCache {
       '${DateTime.now().toUtc().microsecondsSinceEpoch}_${norm.substring(0, 12)}_$reason',
     );
     if (await src.exists()) {
+      await _setPosixReadOnly(src, false);
       await src.rename(dstPath);
     }
     _entries.remove(norm);
@@ -544,6 +566,26 @@ class OfflineCache {
   }
 
   File get _brandingFile => File(p.join(rootDir.path, 'branding_cache.json'));
+  File get _manifestCacheFile => File(p.join(rootDir.path, 'manifest_cache.json'));
+
+  /// Persists the last verified SignedManifestEnvelope JSON so cold boots without network start offline playback immediately.
+  Future<void> saveManifestJson(String jsonStr) async {
+    await init();
+    final tmp = File('${_manifestCacheFile.path}.tmp');
+    await tmp.writeAsString(jsonStr, flush: true);
+    await tmp.rename(_manifestCacheFile.path);
+  }
+
+  /// Loads cached SignedManifestEnvelope JSON from disk if previously persisted.
+  Future<String?> loadCachedManifestJson() async {
+    try {
+      if (!await _manifestCacheFile.exists()) return null;
+      final raw = await _manifestCacheFile.readAsString();
+      return raw.trim().isEmpty ? null : raw;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Persists white-label fallback branding so subsequent cold boots & onboarding retain custom branding.
   Future<void> saveCachedBranding(FallbackSpec fallback) async {

@@ -269,4 +269,24 @@ class SignageCrypto {
     );
     return Uint8List.fromList(plain);
   }
+
+  /// Verifies raw bytes against an Ed25519 signature and raw 32-byte public key.
+  static Future<bool> verifyEd25519Bytes({
+    required List<int> messageBytes,
+    required List<int> signatureBytes,
+    required List<int> publicKeyBytes,
+  }) async {
+    if (signatureBytes.length != 64 || publicKeyBytes.length != 32) {
+      return false;
+    }
+    try {
+      final pub = SimplePublicKey(publicKeyBytes, type: KeyPairType.ed25519);
+      return await _ed25519.verify(
+        messageBytes,
+        signature: Signature(signatureBytes, publicKey: pub),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 }

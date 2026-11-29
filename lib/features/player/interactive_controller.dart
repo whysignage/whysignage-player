@@ -13,7 +13,7 @@ class InteractiveController extends ChangeNotifier {
   int inactivityTimeoutSec;
   String? returnTemplateId;
   final PopRecorder? recorder;
-  final String deviceId;
+  String deviceId;
   final SessionResetCallback? onSessionReset;
   final CustomEventCallback? onCustomEvent;
 

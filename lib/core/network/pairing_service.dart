@@ -100,7 +100,7 @@ class PairingService {
               : '${Platform.localHostname} (${profileName.trim()})',
           'os_type': Platform.operatingSystem,
           'resolution': resolution,
-          'app_version': '2.23.0',
+          'app_version': '2.24.0',
           if (enrollmentToken != null && enrollmentToken.trim().isNotEmpty)
             'enrollment_token': enrollmentToken.trim(),
         })),

@@ -454,9 +454,78 @@ class Manifest {
     final q = displayOutput?.trim() ?? '';
     if (q.isEmpty) return this;
     final out = findDisplayOutput(q);
-    if (out == null || !out.enabled || out.templateId.isEmpty) return this;
-    final target = templateById(out.templateId);
-    if (target == null || target.id == template.id) return this;
+    if (out == null || !out.enabled) return this;
+
+    TemplateSpec target = template;
+    if (out.templateId.isNotEmpty) {
+      final matched = templateById(out.templateId);
+      if (matched != null) {
+        target = matched;
+      }
+    } else if (out.playlistId.isNotEmpty) {
+      var outW = template.width;
+      var outH = template.height;
+      final resParts = out.resolution.toLowerCase().split('x');
+      if (resParts.length == 2) {
+        outW = int.tryParse(resParts[0].trim()) ?? outW;
+        outH = int.tryParse(resParts[1].trim()) ?? outH;
+      }
+      target = TemplateSpec(
+        id: 'output-${out.id}-playlist-${out.playlistId}',
+        name: out.name.isNotEmpty ? out.name : out.outputPort,
+        width: outW,
+        height: outH,
+        zones: [
+          ZoneSpec(
+            id: 'zone-${out.outputPort}',
+            name: out.outputPort,
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+            zIndex: 0,
+            audioEnabled: true,
+            volume: 80,
+            interactive: false,
+            playlistId: out.playlistId,
+          ),
+        ],
+      );
+    }
+
+    VideowallTileSpec? resolvedTile = videowallTile;
+    if (out.mode == 'extended_videowall') {
+      if (resolvedTile == null) {
+        var tileW = 1920;
+        var tileH = 1080;
+        final resParts = out.resolution.toLowerCase().split('x');
+        if (resParts.length == 2) {
+          tileW = int.tryParse(resParts[0].trim()) ?? tileW;
+          tileH = int.tryParse(resParts[1].trim()) ?? tileH;
+        }
+        final totalW = (out.bezelConfig?.totalCanvasWidthPx ?? 0) > 0
+            ? out.bezelConfig!.totalCanvasWidthPx
+            : (out.xOffset + tileW).clamp(tileW, 65536);
+        final totalH = (out.bezelConfig?.totalCanvasHeightPx ?? 0) > 0
+            ? out.bezelConfig!.totalCanvasHeightPx
+            : (out.yOffset + tileH).clamp(tileH, 65536);
+        resolvedTile = VideowallTileSpec(
+          wallId: 'output-${out.id}',
+          wallName: out.name,
+          row: 0,
+          col: 0,
+          tileWidthPx: tileW,
+          tileHeightPx: tileH,
+          cropX: (out.xOffset / totalW).clamp(0.0, 1.0),
+          cropY: (out.yOffset / totalH).clamp(0.0, 1.0),
+          cropW: (tileW / totalW).clamp(0.0, 1.0),
+          cropH: (tileH / totalH).clamp(0.0, 1.0),
+        );
+      }
+    } else {
+      resolvedTile = null;
+    }
+
     return Manifest(
       version: version,
       manifestId: manifestId,
@@ -475,7 +544,7 @@ class Manifest {
       powerSchedule: powerSchedule,
       fallback: fallback,
       dataSources: dataSources,
-      videowallTile: null,
+      videowallTile: resolvedTile,
       wayfinderBuildings: wayfinderBuildings,
       allowedActions: allowedActions,
       purgedAssetHashes: purgedAssetHashes,
@@ -1210,6 +1279,8 @@ class AssetSpec {
   final ChromaKeySpec? chromaKey;
   final String? validFrom;
   final String? expiresAt;
+  final List<String> impressionUrls;
+  final String? nurl;
 
   const AssetSpec({
     required this.id,
@@ -1224,6 +1295,8 @@ class AssetSpec {
     this.chromaKey,
     this.validFrom,
     this.expiresAt,
+    this.impressionUrls = const [],
+    this.nurl,
   });
 
   factory AssetSpec.fromJson(Map<String, dynamic> json) {
@@ -1248,6 +1321,12 @@ class AssetSpec {
       expiresAt: (json['expires_at'] as String?)?.trim().isNotEmpty == true
           ? (json['expires_at'] as String).trim()
           : null,
+      impressionUrls: ((json['impression_urls'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      nurl: (json['nurl'] as String?)?.trim().isNotEmpty == true
+          ? (json['nurl'] as String).trim()
+          : null,
     );
   }
 
@@ -1264,6 +1343,8 @@ class AssetSpec {
         if (chromaKey != null) 'chroma_key': chromaKey!.toJson(),
         if (validFrom != null && validFrom!.isNotEmpty) 'valid_from': validFrom,
         if (expiresAt != null && expiresAt!.isNotEmpty) 'expires_at': expiresAt,
+        if (impressionUrls.isNotEmpty) 'impression_urls': impressionUrls,
+        if (nurl != null && nurl!.isNotEmpty) 'nurl': nurl,
       };
 }
 
@@ -1311,6 +1392,7 @@ class DisplayOutputSpec {
   final String outputPort;
   final String name;
   final String templateId;
+  final String playlistId;
   final String resolution;
   final String orientation;
   final int xOffset;
@@ -1324,6 +1406,7 @@ class DisplayOutputSpec {
     required this.outputPort,
     this.name = '',
     this.templateId = '',
+    this.playlistId = '',
     this.resolution = '',
     this.orientation = 'landscape',
     this.xOffset = 0,
@@ -1340,6 +1423,7 @@ class DisplayOutputSpec {
       outputPort: json['output_port'] as String? ?? '',
       name: json['name'] as String? ?? '',
       templateId: json['template_id'] as String? ?? '',
+      playlistId: json['playlist_id'] as String? ?? '',
       resolution: json['resolution'] as String? ?? '',
       orientation: json['orientation'] as String? ?? 'landscape',
       xOffset: (json['x_offset'] as num?)?.toInt() ?? 0,
@@ -1359,6 +1443,7 @@ class DisplayOutputSpec {
         'output_port': outputPort,
         if (name.isNotEmpty) 'name': name,
         if (templateId.isNotEmpty) 'template_id': templateId,
+        if (playlistId.isNotEmpty) 'playlist_id': playlistId,
         if (resolution.isNotEmpty) 'resolution': resolution,
         if (orientation.isNotEmpty) 'orientation': orientation,
         if (xOffset != 0) 'x_offset': xOffset,

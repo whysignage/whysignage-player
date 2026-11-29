@@ -20,6 +20,7 @@ class SignageWebView extends StatefulWidget {
   final bool interactive;
   final List<String> allowedActions;
   final DeeplinkHandler? onDeeplink;
+  final void Function(String message)? onWebError;
   final int sessionResetVersion;
 
   const SignageWebView({
@@ -29,8 +30,22 @@ class SignageWebView extends StatefulWidget {
     this.interactive = false,
     this.allowedActions = const [],
     this.onDeeplink,
+    this.onWebError,
     this.sessionResetVersion = 0,
   });
+
+  static bool isBridgeActionAllowed(Uri uri, List<String> allowedActions) {
+    final host = uri.host.toLowerCase();
+    if (host == 'ai' || host == 'sensors') {
+      if (allowedActions.isEmpty) return true;
+      return allowedActions.any((a) {
+            final clean = a.trim().toLowerCase();
+            return clean == host || clean == '$host.*' || clean == '*';
+          }) ||
+          InteractiveController.isActionAllowed(uri, allowedActions);
+    }
+    return InteractiveController.isActionAllowed(uri, allowedActions);
+  }
 
   /// Resolves relative paths (e.g. `/api/v1/device/html5/...`) against [baseUrl].
   static Uri? resolveTargetUri(String rawUrl, {String baseUrl = ''}) {
@@ -80,14 +95,14 @@ class SignageWebView extends StatefulWidget {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
-        final rawUri = decoded['uri'] as String?;
+        final rawUri = (decoded['uri'] ?? decoded['deeplinkUri']) as String?;
         if (rawUri != null && rawUri.startsWith('whysignage://')) {
           return Uri.tryParse(rawUri);
         }
         final action = decoded['action'] as String?;
         if (action != null && action.isNotEmpty) {
           final cleanAction = action.replaceAll('.', '/').replaceFirst(RegExp(r'^/+'), '');
-          final paramsRaw = decoded['params'];
+          final paramsRaw = decoded['params'] ?? decoded['payload'];
           final qp = <String, String>{};
           if (paramsRaw is Map) {
             for (final entry in paramsRaw.entries) {
@@ -126,6 +141,25 @@ class _SignageWebViewState extends State<SignageWebView> {
   bool get _supportsInlineWebView =>
       Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows;
 
+  void _handleBridgeRawMessage(String raw) {
+    final uri = SignageWebView.parseBridgeMessage(raw);
+    if (uri != null &&
+        SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
+      widget.onDeeplink?.call(uri);
+    }
+  }
+
+  Future<void> _loadCurrentTarget(WebViewController ctrl) async {
+    var effectiveUrl = widget.url;
+    if (effectiveUrl.startsWith('/api/v1/device/')) {
+      effectiveUrl = await LocalHtml5BundleServer.instance.resolveSignedProxyUrl(effectiveUrl);
+    }
+    final parsed = SignageWebView.resolveTargetUri(effectiveUrl, baseUrl: widget.baseUrl);
+    if (parsed != null && mounted) {
+      await ctrl.loadRequest(parsed);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -139,12 +173,15 @@ class _SignageWebViewState extends State<SignageWebView> {
               onNavigationRequest: (req) {
                 final uri = Uri.tryParse(req.url);
                 if (uri != null && uri.scheme == 'whysignage') {
-                  if (SignageWebView.isActionAllowed(uri, widget.allowedActions)) {
+                  if (SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
                     widget.onDeeplink?.call(uri);
                   }
                   return NavigationDecision.prevent;
                 }
                 return NavigationDecision.navigate;
+              },
+              onWebResourceError: (err) {
+                widget.onWebError?.call('WebView error (${err.errorCode}): ${err.description}');
               },
               onPageFinished: (_) {
                 ctrl.runJavaScript(kWhySignageSdkJs);
@@ -153,18 +190,13 @@ class _SignageWebViewState extends State<SignageWebView> {
           )
           ..addJavaScriptChannel(
             'WhySignageBridge',
-            onMessageReceived: (JavaScriptMessage msg) {
-              final uri = SignageWebView.parseBridgeMessage(msg.message);
-              if (uri != null &&
-                  SignageWebView.isActionAllowed(uri, widget.allowedActions)) {
-                widget.onDeeplink?.call(uri);
-              }
-            },
+            onMessageReceived: (JavaScriptMessage msg) => _handleBridgeRawMessage(msg.message),
+          )
+          ..addJavaScriptChannel(
+            'WhySignageNative',
+            onMessageReceived: (JavaScriptMessage msg) => _handleBridgeRawMessage(msg.message),
           );
-        final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
-        if (parsed != null) {
-          ctrl.loadRequest(parsed);
-        }
+        unawaited(_loadCurrentTarget(ctrl));
         _controller = ctrl;
       } catch (_) {
         // Fallback cleanly in widget test environments without platform WebView impl.

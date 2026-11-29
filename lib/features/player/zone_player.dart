@@ -628,7 +628,28 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
       _flushActivePop();
       _itemStartedAt = null;
-      if (_displayedKey != null ||
+      final hasAssignedItems =
+          widget.playlist != null && widget.playlist!.items.isNotEmpty;
+      if (hasAssignedItems) {
+        if (mounted &&
+            (_activeType != 'fallback' || _displayedKey != 'fallback:empty')) {
+          setState(() {
+            _loadingKey = null;
+            _activeType = 'fallback';
+            _displayedKey = 'fallback:empty';
+            _displayedItem = null;
+            _activeAsset = null;
+            _verifiedFile = null;
+            _activeOverride = null;
+            _activeMediaId = null;
+            _activeUrl = null;
+            _activeDataSourceId = null;
+            _activeWayfinderBuildingId = null;
+            _activeClockConfig = null;
+            _tamperNotice = null;
+          });
+        }
+      } else if (_displayedKey != null ||
           _loadingKey != null ||
           _verifiedFile != null ||
           _activeOverride != null ||
@@ -690,6 +711,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
       if (activeItems.isEmpty) {
         _boundaryTimer?.cancel();
         _boundaryTimer = null;
+        if (mounted && (_activeType != 'fallback' || _displayedKey != 'fallback:empty')) {
+          setState(() {
+            _activeType = 'fallback';
+            _displayedKey = 'fallback:empty';
+            _verifiedFile = null;
+          });
+        }
         return;
       }
 
@@ -788,15 +816,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
         _applyAudio();
       }
 
-      // Ongoing deterministic video drift speed correction & K+1 pre-buffering
+      // Ongoing deterministic video drift speed correction (skip seek/rate on live streams)
       final pl = widget.playlist;
       if (pl != null &&
           pl.syncEnabled &&
           _displayedItem?.infinite != true &&
-          (_activeType == 'video' || _activeType == 'stream') &&
+          _activeType == 'video' &&
           _players.isNotEmpty) {
         final activePlayer = _players[_activeVideoSlot];
-        final standbyPlayer = _players.length > 1 ? _players[1 - _activeVideoSlot] : null;
         final actualMs = activePlayer.state.position.inMilliseconds;
         final drift = (seekMs - actualMs).abs();
         if (drift > 1500) {
@@ -809,9 +836,19 @@ class _ZonePlayerState extends State<ZonePlayer> {
           );
           await activePlayer.setRate(rate);
         }
-
-        if (standbyPlayer != null && pl.items.length > 1) {
-          final orderedItems = [...pl.items]..sort((a, b) => a.order.compareTo(b.order));
+      }
+      // K+1 pre-buffering even when the active zone is currently showing image/web/pdf
+      final standbyPlayer = _players.length > 1 ? _players[1 - _activeVideoSlot] : null;
+      if (pl != null && standbyPlayer != null && pl.items.length > 1) {
+        final orderedItems = [...pl.items]
+            .where((it) => PlaybackPriorityEngine.isPlaylistItemActive(
+                  now,
+                  it,
+                  assetsById: widget.assetsById,
+                ))
+            .toList()
+          ..sort((a, b) => a.order.compareTo(b.order));
+        if (orderedItems.length > 1) {
           final syncItems =
               orderedItems.map((e) => SyncItem(id: e.id, durationMs: e.durationMs)).toList();
           final syncState = DeterministicSyncEngine.computePlaybackState(
@@ -996,8 +1033,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     final isNextVideoLike = type == 'video' || type == 'stream' || type == 'audio';
     final wasVideoLike = previousType == 'video' || previousType == 'stream' || previousType == 'audio';
-    final nextSlot =
-        (_players.length > 1 && isNextVideoLike && wasVideoLike) ? (1 - previousSlot) : previousSlot;
+    final nextSlot = (_players.length > 1 && isNextVideoLike)
+        ? (_prebufferedKey == itemKey && _prebufferedSlot >= 0
+            ? _prebufferedSlot
+            : (wasVideoLike ? (1 - previousSlot) : previousSlot))
+        : previousSlot;
 
     final animMs = zoneTransitionDuration(resolvedTransition.type).inMilliseconds;
     _outgoingPauseTimer?.cancel();
@@ -1030,14 +1070,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
         await targetPlayer.setVolume(incomingVol);
         _applyMpvChromaFallback(targetPlayer, asset?.chromaKey);
         if (alreadyPrebuffered) {
-          if (seekMs > 250) {
+          if (type == 'video' && seekMs > 250) {
             await targetPlayer.seek(Duration(milliseconds: seekMs));
           }
           await targetPlayer.play();
         } else {
           await targetPlayer.open(Media(mediaTarget), play: true);
           if (!mounted || gen != _syncGeneration) return;
-          await targetPlayer.seek(Duration(milliseconds: seekMs > 250 ? seekMs : 0));
+          if (type == 'video') {
+            await targetPlayer.seek(Duration(milliseconds: seekMs > 250 ? seekMs : 0));
+          }
         }
         if (type != 'audio' && (targetPlayer.state.width ?? 0) <= 0) {
           try {
@@ -1268,8 +1310,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
             subtitle: 'Edificio in attesa di sincronizzazione',
           );
         }
-        final kioskNodeId =
-            targetBldg.nodes.isNotEmpty ? targetBldg.nodes.first.id : 'kiosk';
+        final kioskNodeId = targetBldg.nodes
+                .where((n) => n.kind == 'kiosk')
+                .map((n) => n.id)
+                .firstOrNull ??
+            (targetBldg.nodes.isNotEmpty ? targetBldg.nodes.first.id : 'kiosk');
         return WayfinderView(
           building: targetBldg,
           kioskNodeId: kioskNodeId,
@@ -1302,6 +1347,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
           title: 'ALLERTA EMERGENZA',
           subtitle: _activeUrl ?? 'Avviso prioritario',
           isWarning: true,
+        );
+      case 'fallback':
+        return _ZonePlaceholder(
+          title: widget.zone.name.isNotEmpty ? widget.zone.name : 'WhySignage',
+          subtitle: 'Contenuto non attivo o scaduto in questa fascia oraria',
         );
       default:
         return _ZonePlaceholder(title: widget.zone.name, subtitle: _activeType);

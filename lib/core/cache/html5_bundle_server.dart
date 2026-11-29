@@ -181,6 +181,32 @@ class LocalHtml5BundleServer {
   Future<Uri>? _starting;
   final Map<String, Directory> _bundleDirs = {};
   final Map<String, Map<String, File>> _pluginFiles = {};
+  Uri? _proxyUpstreamBase;
+  Future<Map<String, String>> Function(String method, String path, List<int> body)? _proxySigner;
+
+  /// Configures signed upstream device proxy credentials for `/auth-proxy/*` and `/device-proxy/*`.
+  void configureDeviceProxy({
+    required Uri upstreamServerUri,
+    required Future<Map<String, String>> Function(String method, String path, List<int> body) signHeaders,
+  }) {
+    _proxyUpstreamBase = upstreamServerUri;
+    _proxySigner = signHeaders;
+  }
+
+  /// Rewrites relative device endpoints (`/api/v1/device/auth-proxy/...`) to localhost signed loopback URLs.
+  Future<String> resolveSignedProxyUrl(String rawUrl) async {
+    final trimmed = rawUrl.trim();
+    if (_proxyUpstreamBase == null || _proxySigner == null) return trimmed;
+    final uri = await ensureStarted();
+    if (trimmed.startsWith('/api/v1/device/auth-proxy/')) {
+      final rest = trimmed.substring('/api/v1/device/auth-proxy/'.length);
+      return '${uri.toString()}/auth-proxy/$rest';
+    }
+    if (trimmed.startsWith('/api/v1/device/')) {
+      return '${uri.toString()}/device-proxy$trimmed';
+    }
+    return trimmed;
+  }
 
   Uri? get baseUri =>
       _server == null ? null : Uri.parse('http://127.0.0.1:${_server!.port}');
@@ -284,6 +310,11 @@ class LocalHtml5BundleServer {
         req.response.headers.set('Content-Type', 'application/javascript; charset=utf-8');
         req.response.write(kWhySignageSdkJs);
         await req.response.close();
+        return;
+      }
+
+      if (pathStr.startsWith('/auth-proxy/') || pathStr.startsWith('/device-proxy/')) {
+        await _handleSignedProxy(req, pathStr);
         return;
       }
 
@@ -392,6 +423,47 @@ class LocalHtml5BundleServer {
         req.response.statusCode = HttpStatus.internalServerError;
         await req.response.close();
       } catch (_) {}
+    }
+  }
+
+  Future<void> _handleSignedProxy(HttpRequest req, String pathStr) async {
+    final base = _proxyUpstreamBase;
+    final signer = _proxySigner;
+    if (base == null || signer == null) {
+      req.response.statusCode = HttpStatus.serviceUnavailable;
+      req.response.write('Device proxy not configured');
+      await req.response.close();
+      return;
+    }
+    final upstreamPath = pathStr.startsWith('/auth-proxy/')
+        ? '/api/v1/device/auth-proxy/${pathStr.substring('/auth-proxy/'.length)}'
+        : () {
+            final raw = pathStr.substring('/device-proxy'.length);
+            return raw.startsWith('/api/') ? raw : '/api/v1/device$raw';
+          }();
+    final bodyBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+    final signedHeaders = await signer(req.method, upstreamPath, bodyBytes);
+    final upstreamUri = base.replace(
+      path: upstreamPath,
+      query: req.uri.hasQuery ? req.uri.query : null,
+    );
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final upReq = await client.openUrl(req.method, upstreamUri);
+      signedHeaders.forEach((k, v) => upReq.headers.set(k, v));
+      if (bodyBytes.isNotEmpty) {
+        upReq.add(bodyBytes);
+      }
+      final upResp = await upReq.close();
+      req.response.statusCode = upResp.statusCode;
+      final ct = upResp.headers.value(HttpHeaders.contentTypeHeader);
+      if (ct != null) {
+        req.response.headers.set(HttpHeaders.contentTypeHeader, ct);
+      }
+      await req.response.addStream(upResp);
+      await req.response.close();
+    } finally {
+      client.close(force: true);
     }
   }
 

@@ -27,12 +27,14 @@ void main(List<String> args) {
   MediaKit.ensureInitialized();
   final profile = _resolveArgOrEnv(args, '--profile=', 'WHYSIGNAGE_PROFILE', _defineProfile);
   final displayOutput = _resolveArgOrEnv(args, '--output=', 'WHYSIGNAGE_OUTPUT', _defineOutput);
+  final initFilePath = _resolveArgOrEnv(args, '--init-file=', 'WHYSIGNAGE_INIT_FILE', '');
   final hwConfig = parseHardwareTriggerConfig(args: args, env: Platform.environment);
   runApp(
     WhySignageApp(
       startInPoc: _pocLinux,
       profileName: profile,
       displayOutput: displayOutput,
+      initFilePath: initFilePath,
       gpioPaths: hwConfig.gpioPaths,
       serialPaths: hwConfig.serialPaths,
     ),

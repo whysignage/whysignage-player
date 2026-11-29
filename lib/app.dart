@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'core/analytics/pop_recorder.dart';
+import 'core/cache/html5_bundle_server.dart';
 import 'core/cache/offline_cache.dart';
+import 'core/config/appliance_init.dart';
 import 'core/crypto/signage_crypto.dart';
+import 'core/diagnostics/support_bundle.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
 import 'core/i18n/app_localizations.dart';
 import 'core/kiosk/kiosk_window_controller.dart';
@@ -96,6 +100,7 @@ class WhySignageApp extends StatefulWidget {
   final List<String> serialPaths;
   final String profileName;
   final String displayOutput;
+  final String initFilePath;
 
   const WhySignageApp({
     super.key,
@@ -109,6 +114,7 @@ class WhySignageApp extends StatefulWidget {
     this.serialPaths = const [],
     this.profileName = '',
     this.displayOutput = '',
+    this.initFilePath = '',
   });
 
   @override
@@ -184,16 +190,24 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String _onboardingLocale = 'it';
   final SystemTelemetryCollector _sysTelemetry = SystemTelemetryCollector();
   final List<Map<String, dynamic>> _playerLogs = [];
+  bool _logsSubscribed = false;
+  final Map<String, String> _standaloneShellCwd = {};
 
   void _recordPlayerLog(String level, String source, String message) {
-    _playerLogs.add({
+    final entry = <String, dynamic>{
       'timestamp': DateTime.now().toUtc().toIso8601String(),
       'level': level,
       'source': source,
       'message': message,
-    });
+    };
+    _playerLogs.add(entry);
     if (_playerLogs.length > 200) {
       _playerLogs.removeAt(0);
+    }
+    if (_logsSubscribed) {
+      _wsClient?.sendJson('device_log', {
+        'entries': [entry]
+      });
     }
   }
   final DateTime _startedAt = DateTime.now().toUtc();
@@ -217,6 +231,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
       _hwWatcher = watcher;
     }
+    _edgeRegistry.register(LocalWebhookEdgeSensorPlugin());
     _edgeSub = _edgeRegistry.events.listen((ev) {
       _edgeAiQueue.add(ev.toJson());
       _handleEdgeAiEvent(ev);
@@ -328,7 +343,38 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Future<void> _bootstrap() async {
-    final id = await _pairingService.loadOrCreateIdentity();
+    var id = await _pairingService.loadOrCreateIdentity();
+    if (id.pairingState == PairingState.unpaired) {
+      try {
+        final verifiedInit = await ApplianceInitLoader.discoverAndVerify(
+          explicitPath: widget.initFilePath,
+        );
+        if (verifiedInit != null && verifiedInit.payload.serverUrl.isNotEmpty) {
+          final startRes = await _pairingService.requestPairing(
+            identity: id,
+            serverId: verifiedInit.payload.serverId.isNotEmpty
+                ? verifiedInit.payload.serverId
+                : 'default',
+            serverUrl: verifiedInit.payload.serverUrl,
+            relayUrl: verifiedInit.payload.relayUrl.isNotEmpty
+                ? verifiedInit.payload.relayUrl
+                : null,
+            enrollmentToken: verifiedInit.payload.enrollmentToken.isNotEmpty
+                ? verifiedInit.payload.enrollmentToken
+                : null,
+            resolution: _detectedResolution.isNotEmpty ? _detectedResolution : '1920x1080',
+          );
+          id = startRes.identity;
+          _recordPlayerLog(
+            'info',
+            'appliance',
+            'Zero-touch init loaded from ${verifiedInit.sourcePath}',
+          );
+        }
+      } catch (e) {
+        _recordPlayerLog('warn', 'appliance', 'Init bundle rejected: $e');
+      }
+    }
     Directory appSupport;
     try {
       appSupport = await getApplicationSupportDirectory();
@@ -344,6 +390,25 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final savedBranding = await cache.loadCachedBranding();
     if (savedBranding != null && mounted) {
       setState(() => _cachedBranding = savedBranding);
+    }
+
+    SignedManifestEnvelope? initialEnvelope;
+    Manifest? initialManifest;
+    if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
+      try {
+        final rawCached = await cache.loadCachedManifestJson();
+        if (rawCached != null && rawCached.isNotEmpty) {
+          final parsedEnv = SignedManifestEnvelope.fromJson(
+            jsonDecode(rawCached) as Map<String, dynamic>,
+          );
+          final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
+          initialManifest = (await SignageCrypto.verifySignedManifest(parsedEnv, pinnedPub))
+              .forDisplayOutput(widget.displayOutput);
+          initialEnvelope = parsedEnv;
+        }
+      } catch (_) {
+        // Ignore corrupt cached manifest and fetch fresh copy from server
+      }
     }
     unawaited(
       cache.startTamperWatch(
@@ -440,6 +505,34 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _detectedResolution = detectedRes;
     }
 
+    void configureProxyFor(DeviceIdentity devId) {
+      if (devId.pairingState != PairingState.approved ||
+          devId.deviceId == null ||
+          devId.serverUrl == null) {
+        return;
+      }
+      final parsedUri = Uri.tryParse(devId.serverUrl!);
+      if (parsedUri == null) return;
+      LocalHtml5BundleServer.instance.configureDeviceProxy(
+        upstreamServerUri: parsedUri,
+        signHeaders: (method, path, body) async {
+          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+          final sig = await SignageCrypto.signDeviceRequest(
+            ed25519SeedB64: devId.ed25519SeedB64,
+            method: method,
+            path: path,
+            timestampSec: ts,
+            body: body,
+          );
+          return {
+            'X-Device-ID': devId.deviceId!,
+            'X-Device-Timestamp': ts.toString(),
+            'X-Device-Signature': sig,
+          };
+        },
+      );
+    }
+
     if (!mounted) return;
     setState(() {
       _identity = id;
@@ -447,7 +540,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _gate = gate;
       _popRecorder = recorder;
       _interactiveCtrl = interactive;
+      if (initialEnvelope != null && initialManifest != null) {
+        _envelope = initialEnvelope;
+        _manifest = initialManifest;
+      }
     });
+    configureProxyFor(id);
 
     if (id.pairingState == PairingState.approved) {
       unawaited(_syncManifestAndAssets());
@@ -521,7 +619,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.23.0',
+        'app_version': '2.24.0',
         'supports_hevc': Platform.isMacOS || Platform.isIOS,
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
@@ -664,6 +762,30 @@ class _WhySignageAppState extends State<WhySignageApp> {
       if (!mounted) return;
       setState(() => _identity = updated);
       if (updated.pairingState == PairingState.approved) {
+        _interactiveCtrl?.deviceId = updated.deviceId ?? '';
+        if (updated.deviceId != null && updated.serverUrl != null) {
+          final parsedUri = Uri.tryParse(updated.serverUrl!);
+          if (parsedUri != null) {
+            LocalHtml5BundleServer.instance.configureDeviceProxy(
+              upstreamServerUri: parsedUri,
+              signHeaders: (method, path, body) async {
+                final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+                final sig = await SignageCrypto.signDeviceRequest(
+                  ed25519SeedB64: updated.ed25519SeedB64,
+                  method: method,
+                  path: path,
+                  timestampSec: ts,
+                  body: body,
+                );
+                return {
+                  'X-Device-ID': updated.deviceId!,
+                  'X-Device-Timestamp': ts.toString(),
+                  'X-Device-Signature': sig,
+                };
+              },
+            );
+          }
+        }
         _pollTimer?.cancel();
         _startDeviceWs(updated);
         _manifestSyncTimer ??= Timer.periodic(
@@ -934,14 +1056,21 @@ class _WhySignageAppState extends State<WhySignageApp> {
       case 'shell_exec':
         final reqId = (payload['request_id'] as String?) ?? '';
         final cmd = (payload['command'] as String?) ?? '';
+        final sessionId = (payload['session_id'] as String?) ?? 'default';
         final timeoutSec = (payload['timeout_sec'] as num?)?.toInt() ?? 10;
         if (reqId.isNotEmpty && cmd.isNotEmpty) {
           _recordPlayerLog('warn', 'ws', 'remote shell_exec: $cmd');
           unawaited(() async {
-            final res = await _supervisor.execShellCommand(cmd, timeoutSec: timeoutSec);
+            final res = await _supervisor.execShellCommand(
+              cmd,
+              timeoutSec: timeoutSec,
+              sessionId: sessionId,
+            );
             if (res != null) {
               _wsClient?.sendJson('shell_output', {
                 'request_id': reqId,
+                'session_id': res['session_id'] ?? sessionId,
+                if (res['cwd'] != null) 'cwd': res['cwd'],
                 'exit_code': res['exit_code'] ?? 0,
                 'stdout': res['stdout'] ?? '',
                 'stderr': res['stderr'] ?? '',
@@ -949,18 +1078,52 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 'truncated': res['truncated'] ?? false,
               });
             } else {
-              _wsClient?.sendJson('shell_output', {
-                'request_id': reqId,
-                'exit_code': 126,
-                'stdout': '',
-                'stderr': 'whysignage-helper daemon unavailable in current environment',
-                'duration_ms': 0,
-              });
+              // Standalone desktop fallback preserving cwd per session_id
+              final sw = Stopwatch()..start();
+              final prevCwd = _standaloneShellCwd[sessionId];
+              const cwdMarker = '__WS_CWD__=';
+              final wrapped = Platform.isWindows
+                  ? '$cmd & echo $cwdMarker%CD%'
+                  : '$cmd; __ws_ec=\$?; printf "\\n$cwdMarker%s\\n" "\$PWD"; exit \$__ws_ec';
+              try {
+                final procRes = await Process.run(
+                  Platform.isWindows ? 'cmd' : 'sh',
+                  [Platform.isWindows ? '/C' : '-c', wrapped],
+                  workingDirectory: prevCwd,
+                ).timeout(Duration(seconds: timeoutSec));
+                var stdoutStr = procRes.stdout.toString();
+                var cwdOut = prevCwd ?? Directory.current.path;
+                final idx = stdoutStr.lastIndexOf(cwdMarker);
+                if (idx >= 0) {
+                  cwdOut = stdoutStr.substring(idx + cwdMarker.length).trim();
+                  stdoutStr = stdoutStr.substring(0, idx);
+                  _standaloneShellCwd[sessionId] = cwdOut;
+                }
+                _wsClient?.sendJson('shell_output', {
+                  'request_id': reqId,
+                  'session_id': sessionId,
+                  'cwd': cwdOut,
+                  'exit_code': procRes.exitCode,
+                  'stdout': stdoutStr,
+                  'stderr': procRes.stderr.toString(),
+                  'duration_ms': sw.elapsedMilliseconds,
+                });
+              } catch (e) {
+                _wsClient?.sendJson('shell_output', {
+                  'request_id': reqId,
+                  'session_id': sessionId,
+                  'exit_code': 124,
+                  'stdout': '',
+                  'stderr': e.toString(),
+                  'duration_ms': sw.elapsedMilliseconds,
+                });
+              }
             }
           }());
         }
         break;
       case 'logs_subscribe':
+        _logsSubscribed = true;
         final tail = (payload['tail'] as num?)?.toInt() ?? 200;
         unawaited(() async {
           final helperLogs = await _supervisor.fetchLogs(tail: tail);
@@ -971,23 +1134,33 @@ class _WhySignageAppState extends State<WhySignageApp> {
           _wsClient?.sendJson('device_log', {'entries': combined});
         }());
         break;
+      case 'logs_unsubscribe':
+        _logsSubscribed = false;
+        break;
       case 'support_bundle_request':
         final reqId = (payload['request_id'] as String?) ?? '';
         if (reqId.isNotEmpty) {
           unawaited(() async {
-            final bytes = await _supervisor.fetchSupportBundleBytes();
-            if (bytes != null && bytes.isNotEmpty) {
-              _wsClient?.sendJson('support_bundle_ready', {
-                'request_id': reqId,
-                'filename': 'support-bundle-${_identity?.deviceId ?? "node"}.zip',
-                'zip_b64': base64Encode(bytes),
-              });
-            } else {
-              _wsClient?.sendJson('support_bundle_ready', {
-                'request_id': reqId,
-                'error': 'supervisor helper unavailable',
-              });
-            }
+            var bytes = await _supervisor.fetchSupportBundleBytes();
+            bytes ??= PureDartZipBuilder.buildZip({
+              'logs/player_logs.json': Uint8List.fromList(utf8.encode(jsonEncode(_playerLogs))),
+              'meta/device_info.json': Uint8List.fromList(
+                utf8.encode(
+                  jsonEncode({
+                    'device_id': _identity?.deviceId ?? '',
+                    'app_version': '2.24.0',
+                    'os': Platform.operatingSystem,
+                    'display_output': widget.displayOutput,
+                    'started_at': _startedAt.toIso8601String(),
+                  }),
+                ),
+              ),
+            });
+            _wsClient?.sendJson('support_bundle_ready', {
+              'request_id': reqId,
+              'filename': 'support-bundle-${_identity?.deviceId ?? "node"}.zip',
+              'zip_b64': base64Encode(bytes),
+            });
           }());
         }
         break;
@@ -1209,6 +1382,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _envelope = env;
         _manifest = verified;
       });
+      unawaited(cache.saveManifestJson(jsonEncode(env.toJson())));
+      _recordPlayerLog('info', 'manifest', 'Verified manifest ${verified.manifestId}');
       _evaluateLiveSchedules();
       final cfgInterval = verified.deviceConfig?.screenshotIntervalSec ?? 300;
       if (cfgInterval != _activePreviewIntervalSec) {
@@ -1754,7 +1929,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 manifestBuilding ??
                 _fallbackWayfinderBuilding;
             final kioskNodeId =
-                bldg.nodes.isNotEmpty ? bldg.nodes.first.id : 'kiosk';
+                bldg.nodes.where((n) => n.kind == 'kiosk').firstOrNull?.id ??
+                    (bldg.nodes.isNotEmpty ? bldg.nodes.first.id : 'kiosk');
             return Stack(
               children: [
                 stage,
