@@ -183,6 +183,19 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final FocusNode _kioskPasswordFocus = FocusNode();
   String _onboardingLocale = 'it';
   final SystemTelemetryCollector _sysTelemetry = SystemTelemetryCollector();
+  final List<Map<String, dynamic>> _playerLogs = [];
+
+  void _recordPlayerLog(String level, String source, String message) {
+    _playerLogs.add({
+      'timestamp': DateTime.now().toUtc().toIso8601String(),
+      'level': level,
+      'source': source,
+      'message': message,
+    });
+    if (_playerLogs.length > 200) {
+      _playerLogs.removeAt(0);
+    }
+  }
   final DateTime _startedAt = DateTime.now().toUtc();
 
   @override
@@ -508,7 +521,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.22.0',
+        'app_version': '2.23.0',
+        'supports_hevc': Platform.isMacOS || Platform.isIOS,
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
         'utc_offset_min': localNow.timeZoneOffset.inMinutes,
@@ -916,6 +930,66 @@ class _WhySignageAppState extends State<WhySignageApp> {
         break;
       case 'live_stream_stop':
         _stopLiveStream();
+        break;
+      case 'shell_exec':
+        final reqId = (payload['request_id'] as String?) ?? '';
+        final cmd = (payload['command'] as String?) ?? '';
+        final timeoutSec = (payload['timeout_sec'] as num?)?.toInt() ?? 10;
+        if (reqId.isNotEmpty && cmd.isNotEmpty) {
+          _recordPlayerLog('warn', 'ws', 'remote shell_exec: $cmd');
+          unawaited(() async {
+            final res = await _supervisor.execShellCommand(cmd, timeoutSec: timeoutSec);
+            if (res != null) {
+              _wsClient?.sendJson('shell_output', {
+                'request_id': reqId,
+                'exit_code': res['exit_code'] ?? 0,
+                'stdout': res['stdout'] ?? '',
+                'stderr': res['stderr'] ?? '',
+                'duration_ms': res['duration_ms'] ?? 0,
+                'truncated': res['truncated'] ?? false,
+              });
+            } else {
+              _wsClient?.sendJson('shell_output', {
+                'request_id': reqId,
+                'exit_code': 126,
+                'stdout': '',
+                'stderr': 'whysignage-helper daemon unavailable in current environment',
+                'duration_ms': 0,
+              });
+            }
+          }());
+        }
+        break;
+      case 'logs_subscribe':
+        final tail = (payload['tail'] as num?)?.toInt() ?? 200;
+        unawaited(() async {
+          final helperLogs = await _supervisor.fetchLogs(tail: tail);
+          final combined = <Map<String, dynamic>>[
+            ..._playerLogs,
+            if (helperLogs != null) ...helperLogs,
+          ];
+          _wsClient?.sendJson('device_log', {'entries': combined});
+        }());
+        break;
+      case 'support_bundle_request':
+        final reqId = (payload['request_id'] as String?) ?? '';
+        if (reqId.isNotEmpty) {
+          unawaited(() async {
+            final bytes = await _supervisor.fetchSupportBundleBytes();
+            if (bytes != null && bytes.isNotEmpty) {
+              _wsClient?.sendJson('support_bundle_ready', {
+                'request_id': reqId,
+                'filename': 'support-bundle-${_identity?.deviceId ?? "node"}.zip',
+                'zip_b64': base64Encode(bytes),
+              });
+            } else {
+              _wsClient?.sendJson('support_bundle_ready', {
+                'request_id': reqId,
+                'error': 'supervisor helper unavailable',
+              });
+            }
+          }());
+        }
         break;
       case 'command':
         final cmd = (payload['command'] ?? payload['action']) as String?;

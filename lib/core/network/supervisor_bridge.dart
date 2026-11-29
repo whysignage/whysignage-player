@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models/manifest.dart';
@@ -245,6 +246,57 @@ class SupervisorBridge {
       return resp.statusCode == 200;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> execShellCommand(
+    String command, {
+    int timeoutSec = 10,
+  }) async {
+    if (command.trim().isEmpty) return null;
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/shell/exec'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'command': command,
+              'timeout_sec': timeoutSec,
+            }),
+          )
+          .timeout(Duration(seconds: timeoutSec + 5));
+      if (resp.statusCode != 200) return null;
+      return jsonDecode(resp.body) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>?> fetchLogs({int tail = 200}) async {
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .get(baseUri.replace(path: '/local/v1/logs', queryParameters: {'tail': '$tail'}))
+          .timeout(const Duration(seconds: 3));
+      if (resp.statusCode != 200) return null;
+      final decoded = jsonDecode(resp.body) as List<dynamic>;
+      return decoded.cast<Map<String, dynamic>>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> fetchSupportBundleBytes() async {
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .get(baseUri.replace(path: '/local/v1/support-bundle.zip'))
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return null;
+      return resp.bodyBytes;
+    } catch (_) {
+      return null;
     }
   }
 }

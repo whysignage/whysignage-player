@@ -1267,6 +1267,45 @@ class AssetSpec {
       };
 }
 
+class BezelConfigSpec {
+  final double topMm;
+  final double rightMm;
+  final double bottomMm;
+  final double leftMm;
+  final int totalCanvasWidthPx;
+  final int totalCanvasHeightPx;
+
+  const BezelConfigSpec({
+    this.topMm = 0,
+    this.rightMm = 0,
+    this.bottomMm = 0,
+    this.leftMm = 0,
+    this.totalCanvasWidthPx = 0,
+    this.totalCanvasHeightPx = 0,
+  });
+
+  factory BezelConfigSpec.fromJson(Map<String, dynamic> json) {
+    return BezelConfigSpec(
+      topMm: (json['top_mm'] as num?)?.toDouble() ?? 0,
+      rightMm: (json['right_mm'] as num?)?.toDouble() ?? 0,
+      bottomMm: (json['bottom_mm'] as num?)?.toDouble() ?? 0,
+      leftMm: (json['left_mm'] as num?)?.toDouble() ?? 0,
+      totalCanvasWidthPx: (json['total_canvas_width_px'] as num?)?.toInt() ?? 0,
+      totalCanvasHeightPx: (json['total_canvas_height_px'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (topMm != 0) 'top_mm': topMm,
+        if (rightMm != 0) 'right_mm': rightMm,
+        if (bottomMm != 0) 'bottom_mm': bottomMm,
+        if (leftMm != 0) 'left_mm': leftMm,
+        if (totalCanvasWidthPx != 0) 'total_canvas_width_px': totalCanvasWidthPx,
+        if (totalCanvasHeightPx != 0)
+          'total_canvas_height_px': totalCanvasHeightPx,
+      };
+}
+
 class DisplayOutputSpec {
   final String id;
   final String outputPort;
@@ -1276,6 +1315,8 @@ class DisplayOutputSpec {
   final String orientation;
   final int xOffset;
   final int yOffset;
+  final String mode;
+  final BezelConfigSpec? bezelConfig;
   final bool enabled;
 
   const DisplayOutputSpec({
@@ -1287,10 +1328,13 @@ class DisplayOutputSpec {
     this.orientation = 'landscape',
     this.xOffset = 0,
     this.yOffset = 0,
+    this.mode = 'independent',
+    this.bezelConfig,
     this.enabled = true,
   });
 
   factory DisplayOutputSpec.fromJson(Map<String, dynamic> json) {
+    final rawMode = (json['mode'] as String?)?.trim() ?? '';
     return DisplayOutputSpec(
       id: json['id'] as String? ?? '',
       outputPort: json['output_port'] as String? ?? '',
@@ -1300,6 +1344,12 @@ class DisplayOutputSpec {
       orientation: json['orientation'] as String? ?? 'landscape',
       xOffset: (json['x_offset'] as num?)?.toInt() ?? 0,
       yOffset: (json['y_offset'] as num?)?.toInt() ?? 0,
+      mode: rawMode.isNotEmpty ? rawMode : 'independent',
+      bezelConfig: json['bezel_config'] != null
+          ? BezelConfigSpec.fromJson(
+              json['bezel_config'] as Map<String, dynamic>,
+            )
+          : null,
       enabled: json['enabled'] as bool? ?? true,
     );
   }
@@ -1313,6 +1363,8 @@ class DisplayOutputSpec {
         if (orientation.isNotEmpty) 'orientation': orientation,
         if (xOffset != 0) 'x_offset': xOffset,
         if (yOffset != 0) 'y_offset': yOffset,
+        if (mode.isNotEmpty && mode != 'independent') 'mode': mode,
+        if (bezelConfig != null) 'bezel_config': bezelConfig!.toJson(),
         'enabled': enabled,
       };
 }
