@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +35,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(SvgPicture), findsNWidgets(2));
+  });
+
+  test('Dark SVG assets use high-contrast grayscale shades without blue/red', () {
+    for (final path in [
+      'assets/brand/whysignage-icon-dark.svg',
+      'assets/brand/whysignage-logo-dark.svg',
+    ]) {
+      final svg = File(path).readAsStringSync();
+      expect(svg.contains('#F2F4F7'), isTrue, reason: '$path missing #F2F4F7');
+      expect(svg.contains('#9CA3AF'), isTrue, reason: '$path missing #9CA3AF');
+      expect(svg.contains('#2563EB'), isFalse, reason: '$path still has #2563EB');
+      expect(svg.contains('#FF0000'), isFalse, reason: '$path still has #FF0000');
+    }
   });
 
   testWidgets('OnboardingScreen uses WhySignageBrandLogo instead of generic TV icon',
