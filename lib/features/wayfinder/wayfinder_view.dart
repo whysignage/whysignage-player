@@ -2,6 +2,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/cache/offline_cache.dart';
+import '../../core/i18n/app_localizations.dart';
 import '../../core/wayfinder/astar_router.dart';
 import '../../core/wayfinder/wayfinder_models.dart';
 import 'qr_matrix_widget.dart';
@@ -54,6 +55,56 @@ class _WayfinderViewState extends State<WayfinderView> {
       'accessible': 'Accessible Route (PMR)',
       'search': 'Search destination...',
       'handoff': 'Open route on Smartphone:',
+    },
+    'es': {
+      'accessible': 'Ruta Accesible (PMR)',
+      'search': 'Buscar destino...',
+      'handoff': 'Abrir ruta en el móvil:',
+    },
+    'fr': {
+      'accessible': 'Itinéraire Accessible (PMR)',
+      'search': 'Rechercher une destination...',
+      'handoff': 'Ouvrir sur Smartphone :',
+    },
+    'de': {
+      'accessible': 'Barrierefreie Route',
+      'search': 'Ziel suchen...',
+      'handoff': 'Route auf Smartphone öffnen:',
+    },
+    'pt-PT': {
+      'accessible': 'Percurso Acessível (PMR)',
+      'search': 'Pesquisar destino...',
+      'handoff': 'Abrir no Smartphone:',
+    },
+    'pt-BR': {
+      'accessible': 'Rota Acessível (PMR)',
+      'search': 'Buscar destino...',
+      'handoff': 'Abrir rota no celular:',
+    },
+    'pl': {
+      'accessible': 'Trasa Dostępna',
+      'search': 'Szukaj celu...',
+      'handoff': 'Otwórz trasę na smartfonie:',
+    },
+    'ru': {
+      'accessible': 'Доступный маршрут',
+      'search': 'Поиск пункта назначения...',
+      'handoff': 'Открыть на смартфоне:',
+    },
+    'zh': {
+      'accessible': '无障碍路线',
+      'search': '搜索目的地...',
+      'handoff': '在手机上打开路线：',
+    },
+    'hi': {
+      'accessible': 'सुगम मार्ग',
+      'search': 'गंतव्य खोजें...',
+      'handoff': 'स्मार्टफ़ोन पर मार्ग खोलें:',
+    },
+    'ja': {
+      'accessible': 'バリアフリー経路',
+      'search': '目的地を検索...',
+      'handoff': 'スマートフォンで経路を開く：',
     },
     'ar': {
       'accessible': 'مسار ميسر لذوي الهمم',
@@ -119,7 +170,7 @@ class _WayfinderViewState extends State<WayfinderView> {
   @override
   void initState() {
     super.initState();
-    _activeLocale = _labels.containsKey(widget.locale) ? widget.locale : 'it';
+    _activeLocale = AppLocalizations.normalize(widget.locale);
     _activeFloorId = widget.building.floors.isNotEmpty
         ? widget.building.floors.first.id
         : '';
@@ -140,7 +191,7 @@ class _WayfinderViewState extends State<WayfinderView> {
     super.didUpdateWidget(oldWidget);
     var changed = false;
     if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
-      _activeLocale = _labels.containsKey(widget.locale) ? widget.locale : 'it';
+      _activeLocale = AppLocalizations.normalize(widget.locale);
       _searchQuery = '';
       _searchCtrl.clear();
       _accessibleOnly = false;
@@ -153,10 +204,9 @@ class _WayfinderViewState extends State<WayfinderView> {
       }
       changed = true;
     } else {
-      if (oldWidget.locale != widget.locale &&
-          _labels.containsKey(widget.locale) &&
-          _activeLocale != widget.locale) {
-        _activeLocale = widget.locale;
+      final normalizedNext = AppLocalizations.normalize(widget.locale);
+      if (oldWidget.locale != widget.locale && _activeLocale != normalizedNext) {
+        _activeLocale = normalizedNext;
         changed = true;
       }
       if (oldWidget.initialDestinationId != widget.initialDestinationId ||
@@ -253,21 +303,6 @@ class _WayfinderViewState extends State<WayfinderView> {
                       ),
                     ),
                   ),
-                  for (final code in const ['it', 'en', 'ar', 'he']) ...[
-                    ChoiceChip(
-                      label: Text(code.toUpperCase()),
-                      selected: _activeLocale == code,
-                      onSelected: (_) {
-                        setState(() {
-                          _activeLocale = code;
-                          _recompute();
-                        });
-                        widget.onLocaleChanged?.call(code);
-                      },
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  const SizedBox(width: 4),
                   FilterChip(
                     selected: _accessibleOnly,
                     label: Text(ui['accessible']!),
@@ -286,6 +321,25 @@ class _WayfinderViewState extends State<WayfinderView> {
                       icon: const Icon(Icons.close, color: Colors.white),
                     ),
                   ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final code in AppLocalizations.supportedLocales)
+                    ChoiceChip(
+                      label: Text(code.toUpperCase()),
+                      selected: _activeLocale == code,
+                      onSelected: (_) {
+                        setState(() {
+                          _activeLocale = code;
+                          _recompute();
+                        });
+                        widget.onLocaleChanged?.call(code);
+                      },
+                    ),
                 ],
               ),
               const SizedBox(height: 12),

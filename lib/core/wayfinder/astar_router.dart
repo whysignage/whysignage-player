@@ -195,7 +195,8 @@ class WayfinderRouter {
   ) {
     final targetName = (to.label != null && to.label!.isNotEmpty) ? to.label! : to.id;
     final toFloor = floorLabel[to.floorId] ?? to.floorId;
-    if (locale.startsWith('en')) {
+    final loc = locale.trim().replaceAll('_', '-').toLowerCase();
+    if (loc.startsWith('en')) {
       if (from.floorId != to.floorId) {
         if (edge.kind == 'elevator') {
           return 'Take elevator to $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
@@ -204,7 +205,127 @@ class WayfinderRouter {
       }
       return 'Proceed ${edge.distanceM.toStringAsFixed(1)}m to $targetName';
     }
-    if (locale.startsWith('ar')) {
+    if (loc.startsWith('es')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'Toma el ascensor hasta $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'Sube o baja por las escaleras hasta $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        return 'Dirígete a $toFloor por ${edge.kind} (${edge.distanceM.toStringAsFixed(0)}m)';
+      }
+      return 'Avanza ${edge.distanceM.toStringAsFixed(1)}m hacia $targetName';
+    }
+    if (loc.startsWith('fr')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return "Prenez l'ascenseur jusqu'à $toFloor (${edge.distanceM.toStringAsFixed(0)}m)";
+        }
+        if (edge.kind == 'stairs') {
+          return "Prenez les escaliers jusqu'à $toFloor (${edge.distanceM.toStringAsFixed(0)}m)";
+        }
+        return 'Rejoignez $toFloor via ${edge.kind} (${edge.distanceM.toStringAsFixed(0)}m)';
+      }
+      return 'Continuez sur ${edge.distanceM.toStringAsFixed(1)}m vers $targetName';
+    }
+    if (loc.startsWith('de')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'Nehmen Sie den Aufzug nach $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'Nehmen Sie die Treppe nach $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        return 'Wechseln Sie nach $toFloor über ${edge.kind} (${edge.distanceM.toStringAsFixed(0)}m)';
+      }
+      return 'Gehen Sie ${edge.distanceM.toStringAsFixed(1)}m weiter bis $targetName';
+    }
+    if (loc == 'pt-br') {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'Pegue o elevador até $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'Pegue as escadas até $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        return 'Siga até $toFloor por ${edge.kind} (${edge.distanceM.toStringAsFixed(0)}m)';
+      }
+      return 'Siga ${edge.distanceM.toStringAsFixed(1)}m até $targetName';
+    }
+    if (loc.startsWith('pt')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'Apanhe o elevador até $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'Suba ou desça pelas escadas até $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        return 'Aceda a $toFloor através de ${edge.kind} (${edge.distanceM.toStringAsFixed(0)}m)';
+      }
+      return 'Prossiga ${edge.distanceM.toStringAsFixed(1)}m até $targetName';
+    }
+    if (loc.startsWith('pl')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'Wjedź windą na $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'Wejdź po schodach na $toFloor (${edge.distanceM.toStringAsFixed(0)}m)';
+        }
+        return 'Przejdź na $toFloor przez ${edge.kind} (${edge.distanceM.toStringAsFixed(0)}m)';
+      }
+      return 'Idź ${edge.distanceM.toStringAsFixed(1)}m w kierunku $targetName';
+    }
+    if (loc.startsWith('ru')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'Поднимитесь на лифте на $toFloor (${edge.distanceM.toStringAsFixed(0)}м)';
+        }
+        if (edge.kind == 'stairs') {
+          return 'Пройдите по лестнице на $toFloor (${edge.distanceM.toStringAsFixed(0)}м)';
+        }
+        return 'Перейдите на $toFloor (${edge.kind}, ${edge.distanceM.toStringAsFixed(0)}м)';
+      }
+      return 'Пройдите ${edge.distanceM.toStringAsFixed(1)}м до $targetName';
+    }
+    if (loc.startsWith('zh')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return '乘电梯前往 $toFloor（${edge.distanceM.toStringAsFixed(0)}米）';
+        }
+        if (edge.kind == 'stairs') {
+          return '走楼梯前往 $toFloor（${edge.distanceM.toStringAsFixed(0)}米）';
+        }
+        return '通过 ${edge.kind} 前往 $toFloor（${edge.distanceM.toStringAsFixed(0)}米）';
+      }
+      return '直行 ${edge.distanceM.toStringAsFixed(1)}米 至 $targetName';
+    }
+    if (loc.startsWith('hi')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return '$toFloor तक लिफ्ट लें (${edge.distanceM.toStringAsFixed(0)}मी)';
+        }
+        if (edge.kind == 'stairs') {
+          return '$toFloor तक सीढ़ियों से जाएँ (${edge.distanceM.toStringAsFixed(0)}मी)';
+        }
+        return '$toFloor पर ${edge.kind} से जाएँ (${edge.distanceM.toStringAsFixed(0)}मी)';
+      }
+      return '$targetName की ओर ${edge.distanceM.toStringAsFixed(1)}मी आगे बढ़ें';
+    }
+    if (loc.startsWith('ja')) {
+      if (from.floorId != to.floorId) {
+        if (edge.kind == 'elevator') {
+          return 'エレベーターで $toFloor へ移動（${edge.distanceM.toStringAsFixed(0)}m）';
+        }
+        if (edge.kind == 'stairs') {
+          return '階段で $toFloor へ移動（${edge.distanceM.toStringAsFixed(0)}m）';
+        }
+        return '${edge.kind} で $toFloor へ移動（${edge.distanceM.toStringAsFixed(0)}m）';
+      }
+      return '$targetName まで ${edge.distanceM.toStringAsFixed(1)}m 進んでください';
+    }
+    if (loc.startsWith('ar')) {
       if (from.floorId != to.floorId) {
         if (edge.kind == 'elevator') {
           return 'استخدم المصعد إلى $toFloor (${edge.distanceM.toStringAsFixed(0)}م)';
@@ -213,7 +334,7 @@ class WayfinderRouter {
       }
       return 'تابع السير ${edge.distanceM.toStringAsFixed(1)}م نحو $targetName';
     }
-    if (locale.startsWith('he')) {
+    if (loc.startsWith('he')) {
       if (from.floorId != to.floorId) {
         if (edge.kind == 'elevator') {
           return 'עלה במעלית אל $toFloor (${edge.distanceM.toStringAsFixed(0)}מ׳)';

@@ -228,11 +228,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540),
+              constraints: const BoxConstraints(maxWidth: 640),
               child: Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: BoxDecoration(
                   color: const Color(0xFF0F172A),
                   borderRadius: BorderRadius.circular(20),
@@ -293,20 +293,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     Wrap(
                       alignment: WrapAlignment.end,
-                      spacing: 4,
-                      runSpacing: 4,
+                      spacing: 3,
+                      runSpacing: 3,
                       children: [
-                        for (final code in const ['it', 'en', 'ar', 'he'])
+                        for (final code in AppLocalizations.supportedLocales)
                           ChoiceChip(
                             key: ValueKey('onboarding-locale-$code'),
                             label: Text(
                               code.toUpperCase(),
-                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+                              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600),
                             ),
-                            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                            labelPadding: const EdgeInsets.symmetric(horizontal: 3),
                             padding: EdgeInsets.zero,
                             visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
                             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -321,7 +321,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
                     if (isRevoked) ...[
                       Container(
                         padding: const EdgeInsets.all(14),
