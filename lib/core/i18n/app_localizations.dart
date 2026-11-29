@@ -56,6 +56,7 @@ class AppLocalizations {
       'kiosk_invalid_password': 'Password non valida',
       'cancel': 'Annulla',
       'unlock': 'Sblocca',
+      'sas_fingerprint_label': 'Fingerprint SAS:',
     },
     'en': {
       'app_title': 'WhySignage Player',
@@ -102,6 +103,7 @@ class AppLocalizations {
       'kiosk_invalid_password': 'Invalid password',
       'cancel': 'Cancel',
       'unlock': 'Unlock',
+      'sas_fingerprint_label': 'SAS Fingerprint:',
     },
     'ar': {
       'app_title': 'مشغل WhySignage',
@@ -146,6 +148,7 @@ class AppLocalizations {
       'kiosk_invalid_password': 'كلمة المرور غير صحيحة',
       'cancel': 'إلغاء',
       'unlock': 'فتح القفل',
+      'sas_fingerprint_label': 'بصمة التحقق SAS:',
     },
     'he': {
       'app_title': 'נגן WhySignage',
@@ -190,6 +193,7 @@ class AppLocalizations {
       'kiosk_invalid_password': 'סיסמה שגויה',
       'cancel': 'ביטול',
       'unlock': 'שחרר',
+      'sas_fingerprint_label': 'טביעת אצבע SAS:',
     },
   };
 

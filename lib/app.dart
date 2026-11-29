@@ -152,6 +152,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Timer? _manifestSyncTimer;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
+  Timer? _watchdogTimer;
   String _lastNtpServer = '';
   int _lastNetLatencyMs = 0;
   Timer? _previewTimer;
@@ -236,6 +237,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _manifestSyncTimer?.cancel();
     _analyticsTimer?.cancel();
     _telemetryTimer?.cancel();
+    _watchdogTimer?.cancel();
     _previewTimer?.cancel();
     _scheduleEvalTimer?.cancel();
     _stopLiveStream();
@@ -369,6 +371,24 @@ class _WhySignageAppState extends State<WhySignageApp> {
     } else {
       unawaited(_clock.sync().catchError((_) => 0));
     }
+    if (_supervisor.isAvailable && mounted) {
+      unawaited(
+        _supervisor.sendWatchdogHeartbeat(
+          deviceId: id.deviceId,
+          templateId: _manifest?.template.id,
+        ),
+      );
+      _watchdogTimer?.cancel();
+      _watchdogTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => unawaited(
+          _supervisor.sendWatchdogHeartbeat(
+            deviceId: _identity?.deviceId,
+            templateId: _manifest?.template.id,
+          ),
+        ),
+      );
+    }
 
     final gate = PrePlaybackGate(
       cache: cache,
@@ -486,7 +506,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.15.0',
+        'app_version': '2.21.0',
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
         'utc_offset_min': localNow.timeZoneOffset.inMinutes,
@@ -950,6 +970,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _analyticsTimer = null;
         _telemetryTimer?.cancel();
         _telemetryTimer = null;
+        _watchdogTimer?.cancel();
+        _watchdogTimer = null;
         _previewTimer?.cancel();
         _previewTimer = null;
         _scheduleEvalTimer?.cancel();

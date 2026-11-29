@@ -100,7 +100,7 @@ class PairingService {
               : '${Platform.localHostname} (${profileName.trim()})',
           'os_type': Platform.operatingSystem,
           'resolution': resolution,
-          'app_version': '0.1.0',
+          'app_version': '2.21.0',
           if (enrollmentToken != null && enrollmentToken.trim().isNotEmpty)
             'enrollment_token': enrollmentToken.trim(),
         })),
@@ -150,6 +150,12 @@ class PairingService {
         final revoked = identity.copyWith(pairingState: PairingState.revoked);
         await saveIdentity(revoked);
         return revoked;
+      }
+      final pendingSas = (data['sas'] as String? ?? '').trim();
+      if (pendingSas.isNotEmpty && pendingSas != identity.sas) {
+        final updatedPending = identity.copyWith(sas: pendingSas);
+        await saveIdentity(updatedPending);
+        return updatedPending;
       }
       return identity;
     } finally {

@@ -224,4 +224,27 @@ class SupervisorBridge {
       return false;
     }
   }
+
+  Future<bool> sendWatchdogHeartbeat({
+    String? deviceId,
+    String? templateId,
+  }) async {
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/watchdog/heartbeat'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+              if (templateId != null && templateId.isNotEmpty)
+                'template_id': templateId,
+            }),
+          )
+          .timeout(const Duration(seconds: 2));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
 }

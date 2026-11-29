@@ -374,6 +374,32 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               'Server ID: ${widget.identity.serverId ?? '-'}',
                               style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                             ),
+                            if ((widget.identity.sas ?? '').trim().isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                key: const Key('pairing-sas-badge'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF451A03),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${l10n.tr('sas_fingerprint_label')} ${widget.identity.sas}',
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFFDE68A),
+                                  ),
+                                ),
+                              ),
+                            ],
                             if ((widget.identity.serverUrl ?? '').isNotEmpty) ...[
                               const SizedBox(height: 4),
                               Text(
