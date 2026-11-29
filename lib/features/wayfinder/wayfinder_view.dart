@@ -14,6 +14,13 @@ class WayfinderView extends StatefulWidget {
   final String locale;
   final VoidCallback? onClose;
   final ValueChanged<String>? onLocaleChanged;
+  final int sessionResetVersion;
+  final void Function(
+    WayfinderBuilding building,
+    WayfinderPoi poi,
+    WayfinderRouteResult? route,
+  )? onRouteSelected;
+  final VoidCallback? onInteraction;
 
   const WayfinderView({
     super.key,
@@ -24,6 +31,9 @@ class WayfinderView extends StatefulWidget {
     this.locale = 'it',
     this.onClose,
     this.onLocaleChanged,
+    this.sessionResetVersion = 0,
+    this.onRouteSelected,
+    this.onInteraction,
   });
 
   @override
@@ -56,6 +66,7 @@ class _WayfinderViewState extends State<WayfinderView> {
 
   late String _activeFloorId;
   late String _activeLocale;
+  final TextEditingController _searchCtrl = TextEditingController();
   String? _selectedPoiId;
   bool _accessibleOnly = false;
   String _searchQuery = '';
@@ -92,27 +103,48 @@ class _WayfinderViewState extends State<WayfinderView> {
         : '';
     final initialPoi = _resolveInitialPoi(widget.initialDestinationId);
     if (initialPoi != null) {
-      _selectPoi(initialPoi);
+      _selectPoi(initialPoi, notify: false);
     }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant WayfinderView oldWidget) {
     super.didUpdateWidget(oldWidget);
     var changed = false;
-    if (oldWidget.locale != widget.locale &&
-        _labels.containsKey(widget.locale) &&
-        _activeLocale != widget.locale) {
-      _activeLocale = widget.locale;
-      changed = true;
-    }
-    if (oldWidget.initialDestinationId != widget.initialDestinationId ||
-        oldWidget.building.id != widget.building.id) {
+    if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
+      _activeLocale = _labels.containsKey(widget.locale) ? widget.locale : 'it';
+      _searchQuery = '';
+      _searchCtrl.clear();
+      _accessibleOnly = false;
       final poi = _resolveInitialPoi(widget.initialDestinationId);
       if (poi != null) {
         _selectedPoiId = poi.id;
         _activeFloorId = poi.floorId;
+      } else if (widget.building.floors.isNotEmpty) {
+        _activeFloorId = widget.building.floors.first.id;
+      }
+      changed = true;
+    } else {
+      if (oldWidget.locale != widget.locale &&
+          _labels.containsKey(widget.locale) &&
+          _activeLocale != widget.locale) {
+        _activeLocale = widget.locale;
         changed = true;
+      }
+      if (oldWidget.initialDestinationId != widget.initialDestinationId ||
+          oldWidget.building.id != widget.building.id) {
+        final poi = _resolveInitialPoi(widget.initialDestinationId);
+        if (poi != null) {
+          _selectedPoiId = poi.id;
+          _activeFloorId = poi.floorId;
+          changed = true;
+        }
       }
     }
     if (changed) {
@@ -122,12 +154,15 @@ class _WayfinderViewState extends State<WayfinderView> {
     }
   }
 
-  void _selectPoi(WayfinderPoi poi) {
+  void _selectPoi(WayfinderPoi poi, {bool notify = true}) {
     setState(() {
       _selectedPoiId = poi.id;
       _activeFloorId = poi.floorId;
       _recompute();
     });
+    if (notify) {
+      widget.onRouteSelected?.call(widget.building, poi, _route);
+    }
   }
 
   void _recompute() {
@@ -215,6 +250,7 @@ class _WayfinderViewState extends State<WayfinderView> {
                         _accessibleOnly = v;
                         _recompute();
                       });
+                      widget.onInteraction?.call();
                     },
                   ),
                   if (widget.onClose != null) ...[
@@ -235,13 +271,17 @@ class _WayfinderViewState extends State<WayfinderView> {
                       child: Column(
                         children: [
                           TextField(
+                            controller: _searchCtrl,
                             style: const TextStyle(color: Colors.white),
                             decoration: InputDecoration(
                               hintText: ui['search'],
                               hintStyle: const TextStyle(color: Colors.white54),
                               prefixIcon: const Icon(Icons.search, color: Colors.white54),
                             ),
-                            onChanged: (q) => setState(() => _searchQuery = q),
+                            onChanged: (q) {
+                              setState(() => _searchQuery = q);
+                              widget.onInteraction?.call();
+                            },
                           ),
                           const SizedBox(height: 8),
                           Expanded(

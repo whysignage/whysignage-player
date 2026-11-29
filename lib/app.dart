@@ -1667,6 +1667,20 @@ class _WhySignageAppState extends State<WhySignageApp> {
                     pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                     locale: ctrl.activeLocale,
                     onLocaleChanged: ctrl.setLocale,
+                    sessionResetVersion: ctrl.sessionResetVersion,
+                    onInteraction: () => ctrl.touchActivity(
+                      zoneId: 'wayfinder',
+                      eventType: 'wayfinder_interact',
+                    ),
+                    onRouteSelected: (selectedBldg, poi, route) {
+                      ctrl.touchActivity(
+                        zoneId: 'wayfinder',
+                        contentId: '${selectedBldg.name} → ${poi.name}',
+                        eventType: 'wayfinder_route',
+                        deeplinkUri:
+                            'whysignage://wayfinder/route?building=${Uri.encodeQueryComponent(selectedBldg.id)}&dest=${Uri.encodeQueryComponent(poi.name)}',
+                      );
+                    },
                     onClose: ctrl.closeWayfinder,
                   ),
                 ),

@@ -460,7 +460,6 @@ class OfflineCache {
               _checkingWatchHashes.contains(norm)) {
             return;
           }
-          _verifiedFingerprints.remove(norm);
           _checkingWatchHashes.add(norm);
           try {
             final file = blobFileFor(norm);
@@ -604,9 +603,11 @@ class PrePlaybackGate {
     if (!await file.exists()) {
       throw FileSystemException('Asset not cached locally', file.path);
     }
-    final st = await file.stat();
-    if (cache.isTamperWatchActive && st.size >= largeFileFastPathBytes) {
-      if (await cache.hasValidFastPathFingerprint(expected, file)) {
+    FileStat? st;
+    if (cache.isTamperWatchActive) {
+      st = await file.stat();
+      if (st.size >= largeFileFastPathBytes &&
+          await cache.hasValidFastPathFingerprint(expected, file)) {
         cache.fastPathVerificationHits++;
         await cache.touchBlob(expected, sizeBytes: st.size);
         return file;
@@ -630,10 +631,11 @@ class PrePlaybackGate {
       throw TamperDetectedException(event);
     }
 
-    if (st.size >= largeFileFastPathBytes) {
+    final sizeBytes = st?.size ?? await file.length();
+    if (cache.isTamperWatchActive && sizeBytes >= largeFileFastPathBytes) {
       await cache.recordVerifiedFingerprint(expected, file);
     }
-    await cache.touchBlob(expected, sizeBytes: st.size);
+    await cache.touchBlob(expected, sizeBytes: sizeBytes);
     return file;
   }
 }

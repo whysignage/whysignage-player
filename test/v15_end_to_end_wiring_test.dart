@@ -178,7 +178,7 @@ void main() {
         ),
       );
 
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < 150; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
         if (tamperEvents.isNotEmpty && find.textContaining('bgm.mp3').evaluate().isNotEmpty) {

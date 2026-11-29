@@ -1269,6 +1269,20 @@ class _ZonePlayerState extends State<ZonePlayer> {
           pwaBaseUrl: widget.pwaBaseUrl,
           locale: widget.locale,
           onLocaleChanged: widget.interactiveController?.setLocale,
+          sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
+          onInteraction: () => widget.interactiveController?.touchActivity(
+            zoneId: widget.zone.id,
+            eventType: 'wayfinder_interact',
+          ),
+          onRouteSelected: (bldg, poi, route) {
+            widget.interactiveController?.touchActivity(
+              zoneId: widget.zone.id,
+              contentId: '${bldg.name} → ${poi.name}',
+              eventType: 'wayfinder_route',
+              deeplinkUri:
+                  'whysignage://wayfinder/route?building=${Uri.encodeQueryComponent(bldg.id)}&dest=${Uri.encodeQueryComponent(poi.name)}',
+            );
+          },
         );
       case 'emergency':
         if (_activeOverride != null) {
