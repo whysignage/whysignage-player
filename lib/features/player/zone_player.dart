@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -208,6 +209,8 @@ class ZonePlayer extends StatefulWidget {
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final void Function(String error)? onDecodeError;
+  final void Function(String error)? onWebError;
+  final Future<void> Function(Uri uri)? onBeaconUrl;
 
   const ZonePlayer({
     super.key,
@@ -236,6 +239,8 @@ class ZonePlayer extends StatefulWidget {
     this.onDeeplink,
     this.onTamperDetected,
     this.onDecodeError,
+    this.onWebError,
+    this.onBeaconUrl,
   });
 
   /// Returns true when the asset is an SVG graphic based on MIME type, original filename, or file path.
@@ -532,6 +537,30 @@ class _ZonePlayerState extends State<ZonePlayer> {
         unawaited((player.platform as dynamic).setProperty('vf', ''));
       }
     } catch (_) {}
+  }
+
+  void _fireDoohBeacons(AssetSpec asset) {
+    final targets = <String>{
+      for (final u in asset.impressionUrls)
+        if (u.trim().isNotEmpty) u.trim(),
+      if (asset.nurl != null && asset.nurl!.trim().isNotEmpty) asset.nurl!.trim(),
+    };
+    if (targets.isEmpty) return;
+    for (final raw in targets) {
+      final uri = Uri.tryParse(raw);
+      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) continue;
+      if (widget.onBeaconUrl != null) {
+        unawaited(widget.onBeaconUrl!(uri).catchError((_) {}));
+      } else {
+        unawaited(
+          http
+              .get(uri)
+              .timeout(const Duration(seconds: 4))
+              .then((_) {})
+              .catchError((_) {}),
+        );
+      }
+    }
   }
 
   void _flushActivePop() {
@@ -839,7 +868,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
       // K+1 pre-buffering even when the active zone is currently showing image/web/pdf
       final standbyPlayer = _players.length > 1 ? _players[1 - _activeVideoSlot] : null;
-      if (pl != null && standbyPlayer != null && pl.items.length > 1) {
+      if (pl != null &&
+          pl.syncEnabled &&
+          _displayedItem?.infinite != true &&
+          standbyPlayer != null &&
+          pl.items.length > 1) {
         final orderedItems = [...pl.items]
             .where((it) => PlaybackPriorityEngine.isPlaylistItemActive(
                   now,
@@ -849,8 +882,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
             .toList()
           ..sort((a, b) => a.order.compareTo(b.order));
         if (orderedItems.length > 1) {
-          final syncItems =
-              orderedItems.map((e) => SyncItem(id: e.id, durationMs: e.durationMs)).toList();
+          final syncItems = orderedItems
+              .map((e) => SyncItem(
+                    id: e.id,
+                    durationMs: e.durationMs > 0 ? e.durationMs : 10000,
+                  ))
+              .toList();
           final syncState = DeterministicSyncEngine.computePlaybackState(
             nowUtcMs: now.millisecondsSinceEpoch,
             epochAnchorMs: pl.epochAnchorMs,
@@ -884,11 +921,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
                       standbySlot >= _players.length) {
                     return;
                   }
+                  await standbyPlayer.setVolume(0.0);
+                  await standbyPlayer.open(Media(nextTarget), play: false);
+                  if (!mounted || standbySlot == _activeVideoSlot) {
+                    return;
+                  }
                   _prebufferedKey = nextKey;
                   _prebufferedSlot = standbySlot;
                   _prebufferedTarget = nextTarget;
-                  await standbyPlayer.setVolume(0.0);
-                  await standbyPlayer.open(Media(nextTarget), play: false);
                 } finally {
                   if (_prebufferInFlightKey == nextKey) {
                     _prebufferInFlightKey = null;
@@ -921,8 +961,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final previousSlot = _activeVideoSlot;
 
     _flushActivePop();
-    _itemStartedAt = DateTime.now().toUtc();
-    _activeMediaId = mediaId;
+    _itemStartedAt = null;
+    _activeMediaId = null;
     _activeFilename = '';
 
     File? resolvedFile;
@@ -930,7 +970,6 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final asset = (mediaId != null && mediaId.isNotEmpty) ? widget.assetsById[mediaId] : null;
 
     if (asset != null) {
-      _activeFilename = asset.filename;
       if (widget.gate != null &&
           widget.signedEnvelope != null &&
           widget.pinnedServerPubKey != null) {
@@ -1092,6 +1131,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     if (!mounted || gen != _syncGeneration) return;
+    _itemStartedAt = tamperErr == null ? DateTime.now().toUtc() : null;
+    _activeMediaId = tamperErr == null ? mediaId : null;
+    _activeFilename = tamperErr == null ? (asset?.filename ?? '') : '';
+    if (tamperErr == null && asset != null) {
+      _fireDoohBeacons(asset);
+    }
     setState(() {
       _loadingKey = null;
       _displayedKey = itemKey;
@@ -1273,6 +1318,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           interactive: _activeInteractive,
           allowedActions: widget.zone.allowedActions,
           sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
+          onWebError: widget.onWebError,
           onDeeplink: (uri) {
             widget.interactiveController?.handleDeeplink(
               uri,
@@ -1296,6 +1342,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
         return ClockWidget(
           config: _activeClockConfig ?? const ClockConfigSpec(),
           clock: widget.clock,
+          locale: widget.locale,
         );
       case 'wayfinder':
         final targetBldg = (_activeWayfinderBuildingId != null &&
@@ -1384,12 +1431,18 @@ class _ZonePlayerState extends State<ZonePlayer> {
         return Listener(
           onPointerDown: _activeInteractive
               ? (event) {
-                  final w = constraints.maxWidth.isFinite && constraints.maxWidth > 0
-                      ? constraints.maxWidth
-                      : (context.size?.width ?? 0);
-                  final h = constraints.maxHeight.isFinite && constraints.maxHeight > 0
-                      ? constraints.maxHeight
-                      : (context.size?.height ?? 0);
+                  final box = context.findRenderObject() as RenderBox?;
+                  final sz = (box != null && box.hasSize) ? box.size : null;
+                  final w = (sz != null && sz.width > 0)
+                      ? sz.width
+                      : (constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                          ? constraints.maxWidth
+                          : (context.size?.width ?? 0));
+                  final h = (sz != null && sz.height > 0)
+                      ? sz.height
+                      : (constraints.maxHeight.isFinite && constraints.maxHeight > 0
+                          ? constraints.maxHeight
+                          : (context.size?.height ?? 0));
                   double? xNorm;
                   double? yNorm;
                   if (w > 0 && h > 0) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
 import '../crypto/signage_crypto.dart';
@@ -96,6 +97,8 @@ class OfflineCache {
   final Set<String> _checkingWatchHashes = <String>{};
   StreamSubscription<FileSystemEvent>? _blobsWatchSub;
   bool _indexLoaded = false;
+  int _tmpSeq = 0;
+  Future<void> _indexSaveChain = Future<void>.value();
   int fullHashVerificationCount = 0;
   int fastPathVerificationHits = 0;
 
@@ -148,23 +151,29 @@ class OfflineCache {
     }
   }
 
-  Future<void> _saveIndex() async {
-    try {
-      final encoded = jsonEncode({
-        for (final e in _entries.entries) e.key: e.value.toJson(),
-      });
-      await _tmpDir.create(recursive: true);
-      final tmpIdx = File(
-        p.join(_tmpDir.path, 'idx_${DateTime.now().microsecondsSinceEpoch}.json'),
-      );
-      await tmpIdx.writeAsString(encoded, flush: true);
-      if (await _indexFile.exists()) {
-        await _indexFile.delete();
+  Future<void> _saveIndex() {
+    _indexSaveChain = _indexSaveChain.then((_) async {
+      try {
+        final encoded = jsonEncode({
+          for (final e in _entries.entries) e.key: e.value.toJson(),
+        });
+        await _tmpDir.create(recursive: true);
+        final tmpIdx = File(
+          p.join(
+            _tmpDir.path,
+            'idx_${DateTime.now().microsecondsSinceEpoch}_${_tmpSeq++}.json',
+          ),
+        );
+        await tmpIdx.writeAsString(encoded, flush: true);
+        if (Platform.isWindows && await _indexFile.exists()) {
+          await _indexFile.delete();
+        }
+        await tmpIdx.rename(_indexFile.path);
+      } catch (_) {
+        // Non-fatal index persistence failure
       }
-      await tmpIdx.rename(_indexFile.path);
-    } catch (_) {
-      // Non-fatal index persistence failure
-    }
+    });
+    return _indexSaveChain;
   }
 
   Future<void> touchBlob(String sha256Hex, {int? sizeBytes, int? nowMs}) async {
@@ -246,7 +255,9 @@ class OfflineCache {
 
     final dst = blobFileFor(norm);
     await dst.parent.create(recursive: true);
-    final tmp = File(p.join(_tmpDir.path, '${DateTime.now().microsecondsSinceEpoch}_$norm'));
+    final tmp = File(
+      p.join(_tmpDir.path, '${DateTime.now().microsecondsSinceEpoch}_${_tmpSeq++}_$norm'),
+    );
     _verifiedFingerprints.remove(norm);
     _writingHashes.add(norm);
     try {
@@ -260,15 +271,112 @@ class OfflineCache {
           await touchBlob(norm, sizeBytes: bytes.length);
           return dst;
         }
-        // Replace corrupted/tampered file atomically with freshly verified original
         await _setPosixReadOnly(dst, false);
-        await dst.delete();
+        if (Platform.isWindows) {
+          await dst.delete();
+        }
       }
 
       final saved = await tmp.rename(dst.path);
       await _setPosixReadOnly(saved, true);
       await touchBlob(norm, sizeBytes: bytes.length);
       return saved;
+    } finally {
+      _writingHashes.remove(norm);
+    }
+  }
+
+  /// Streams bytes to a temporary file while incrementally hashing SHA-256 and enforcing optional throttling.
+  Future<File> storeVerifiedStream(
+    String expectedSha256,
+    Stream<List<int>> stream, {
+    int maxBytesPerSec = 0,
+  }) async {
+    await init();
+    final norm = _normHash(expectedSha256);
+    final dst = blobFileFor(norm);
+    await dst.parent.create(recursive: true);
+    final tmp = File(
+      p.join(_tmpDir.path, 'stream_${DateTime.now().microsecondsSinceEpoch}_${_tmpSeq++}_$norm'),
+    );
+    crypto.Digest? finalDigest;
+    final digestSink = crypto.sha256.startChunkedConversion(
+      _SingleDigestSink((d) => finalDigest = d),
+    );
+    final sink = tmp.openWrite();
+    final sw = Stopwatch()..start();
+    var totalBytes = 0;
+    _verifiedFingerprints.remove(norm);
+    _writingHashes.add(norm);
+    try {
+      await for (final chunk in stream) {
+        if (chunk.isEmpty) continue;
+        sink.add(chunk);
+        digestSink.add(chunk);
+        totalBytes += chunk.length;
+        if (maxBytesPerSec > 0) {
+          final expectedMs = (totalBytes * 1000) ~/ maxBytesPerSec;
+          final diffMs = expectedMs - sw.elapsedMilliseconds;
+          if (diffMs > 10) {
+            await Future.delayed(Duration(milliseconds: diffMs));
+          }
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      digestSink.close();
+
+      final actual = finalDigest?.toString() ?? '';
+      if (actual != norm) {
+        final prefixLen = norm.length >= 12 ? 12 : norm.length;
+        final qFile = File(
+          p.join(
+            _quarantineDir.path,
+            '${DateTime.now().toUtc().millisecondsSinceEpoch}_${norm.substring(0, prefixLen)}_dl',
+          ),
+        );
+        try {
+          if (await tmp.exists()) {
+            await tmp.rename(qFile.path);
+          }
+        } catch (_) {}
+        throw TamperDetectedException(
+          TamperEvent(
+            assetId: '',
+            expectedSha256: norm,
+            actualSha256: actual,
+            quarantinedPath: qFile.path,
+            detectedAtUtc: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
+      if (await dst.exists()) {
+        final existingHash = await SignageCrypto.sha256File(dst);
+        if (existingHash == norm) {
+          if (await tmp.exists()) await tmp.delete();
+          await _setPosixReadOnly(dst, true);
+          await touchBlob(norm, sizeBytes: totalBytes);
+          return dst;
+        }
+        await _setPosixReadOnly(dst, false);
+        if (Platform.isWindows) {
+          await dst.delete();
+        }
+      }
+
+      final saved = await tmp.rename(dst.path);
+      await _setPosixReadOnly(saved, true);
+      await touchBlob(norm, sizeBytes: totalBytes);
+      return saved;
+    } catch (e) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      rethrow;
     } finally {
       _writingHashes.remove(norm);
     }
@@ -680,4 +788,15 @@ class PrePlaybackGate {
     await cache.touchBlob(expected, sizeBytes: sizeBytes);
     return file;
   }
+}
+
+class _SingleDigestSink implements Sink<crypto.Digest> {
+  final void Function(crypto.Digest digest) onDone;
+  _SingleDigestSink(this.onDone);
+
+  @override
+  void add(crypto.Digest data) => onDone(data);
+
+  @override
+  void close() {}
 }

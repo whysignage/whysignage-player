@@ -30,6 +30,7 @@ class _FakeRelayTunnelClient extends RelayTunnelClient {
     required String path,
     Map<String, String> headers = const {},
     List<int> body = const [],
+    String? frameClass,
   }) async {
     calls++;
     lastPath = path;

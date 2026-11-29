@@ -33,9 +33,75 @@ class SystemTelemetryCollector {
 
   final MethodChannel _channel;
   ProcStatTicks? _prevLinuxTicks;
+  bool? _cachedSupportsHevc;
 
   SystemTelemetryCollector([MethodChannel? channel])
       : _channel = channel ?? defaultChannel;
+
+  Future<bool> detectSupportsHevc() async {
+    if (_cachedSupportsHevc != null) return _cachedSupportsHevc!;
+    if (Platform.isMacOS || Platform.isIOS) {
+      _cachedSupportsHevc = true;
+      return true;
+    }
+    try {
+      final raw = await _channel.invokeMethod<Object?>('supportsHevc');
+      if (raw is bool) {
+        _cachedSupportsHevc = raw;
+        return raw;
+      }
+    } on MissingPluginException {
+      // Fall through to ffmpeg probe on desktop Linux/Windows
+    } on PlatformException {
+      // Fall through
+    }
+    if (Platform.isLinux || Platform.isWindows) {
+      try {
+        final res = await Process.run('ffmpeg', ['-hide_banner', '-decoders'])
+            .timeout(const Duration(seconds: 2));
+        if (res.exitCode == 0) {
+          final out = res.stdout.toString().toLowerCase();
+          final ok = out.contains('hevc') || out.contains('h265');
+          _cachedSupportsHevc = ok;
+          return ok;
+        }
+      } catch (_) {}
+    }
+    _cachedSupportsHevc = false;
+    return false;
+  }
+
+  Future<List<Map<String, dynamic>>> detectDisplayOutputs({
+    String fallbackPort = 'HDMI-1',
+    String fallbackResolution = '',
+  }) async {
+    try {
+      final raw = await _channel.invokeListMethod<Object?>('getDisplayOutputs');
+      if (raw != null && raw.isNotEmpty) {
+        final list = <Map<String, dynamic>>[];
+        for (final item in raw) {
+          if (item is Map) {
+            list.add(Map<String, dynamic>.from(item));
+          }
+        }
+        if (list.isNotEmpty) return list;
+      }
+    } on MissingPluginException {
+      // Fallback below
+    } on PlatformException {
+      // Fallback below
+    }
+    if (fallbackResolution.trim().isNotEmpty) {
+      return [
+        {
+          'output_port': fallbackPort,
+          'connected': true,
+          'detected_resolution': fallbackResolution.trim(),
+        }
+      ];
+    }
+    return const [];
+  }
 
   static ProcStatTicks? parseLinuxProcStatCpu(String content) {
     for (final line in content.split('\n')) {

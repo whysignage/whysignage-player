@@ -139,16 +139,56 @@ class ApplianceInitLoader {
     );
   }
 
+  static List<String> _discoverRemovableInitPaths() {
+    final found = <String>[];
+    for (final base in const ['/Volumes', '/mnt']) {
+      try {
+        final d = Directory(base);
+        if (!d.existsSync()) continue;
+        for (final entry in d.listSync(followLinks: false)) {
+          if (entry is Directory) {
+            found.add('${entry.path}/whysignage-init.json');
+          }
+        }
+      } catch (_) {}
+    }
+    try {
+      final mediaDir = Directory('/media');
+      if (mediaDir.existsSync()) {
+        for (final userDir in mediaDir.listSync(followLinks: false)) {
+          if (userDir is Directory) {
+            found.add('${userDir.path}/whysignage-init.json');
+            for (final volDir in userDir.listSync(followLinks: false)) {
+              if (volDir is Directory) {
+                found.add('${volDir.path}/whysignage-init.json');
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return found;
+  }
+
   static Future<VerifiedApplianceInit?> discoverAndVerify({
     String? explicitPath,
     Map<String, String>? env,
     List<int>? expectedServerPubKey,
   }) async {
+    final resolvedEnv = env ?? Platform.environment;
+    var pinnedPub = expectedServerPubKey;
+    if (pinnedPub == null || pinnedPub.isEmpty) {
+      final rawPubB64 = (resolvedEnv['WHYSIGNAGE_INIT_PUBKEY_B64'] ?? '').trim();
+      if (rawPubB64.isNotEmpty) {
+        pinnedPub = base64Decode(rawPubB64);
+      }
+    }
     final candidates = <String>[
       if (explicitPath != null && explicitPath.trim().isNotEmpty) explicitPath.trim(),
-      if (((env ?? Platform.environment)['WHYSIGNAGE_INIT_FILE'] ?? '').trim().isNotEmpty)
-        ((env ?? Platform.environment)['WHYSIGNAGE_INIT_FILE'] ?? '').trim(),
+      if ((resolvedEnv['WHYSIGNAGE_INIT_FILE'] ?? '').trim().isNotEmpty)
+        (resolvedEnv['WHYSIGNAGE_INIT_FILE'] ?? '').trim(),
       ...defaultSearchPaths,
+      ..._discoverRemovableInitPaths(),
     ];
     for (final path in candidates) {
       final f = File(path);
@@ -158,7 +198,7 @@ class ApplianceInitLoader {
         return verifyRawJson(
           Map<String, dynamic>.from(parsed),
           sourcePath: path,
-          expectedServerPubKey: expectedServerPubKey,
+          expectedServerPubKey: pinnedPub,
         );
       }
     }

@@ -89,6 +89,7 @@ class ZoneOverrideSpec {
   final String? mediaId;
   final String type;
   final String? url;
+  final String? templateId;
   final String startTimeUtc;
   final String endTimeUtc;
   final String recurrenceRule;
@@ -105,6 +106,7 @@ class ZoneOverrideSpec {
     this.mediaId,
     required this.type,
     this.url,
+    this.templateId,
     this.startTimeUtc = '',
     this.endTimeUtc = '',
     this.recurrenceRule = '',
@@ -124,6 +126,9 @@ class ZoneOverrideSpec {
       mediaId: json['media_id'] as String?,
       type: json['type'] as String? ?? 'image',
       url: json['url'] as String?,
+      templateId: (json['template_id'] as String?)?.trim().isNotEmpty == true
+          ? (json['template_id'] as String).trim()
+          : null,
       startTimeUtc: json['start_time_utc'] as String? ?? '',
       endTimeUtc: json['end_time_utc'] as String? ?? '',
       recurrenceRule: json['recurrence_rule'] as String? ?? '',
@@ -142,6 +147,7 @@ class ZoneOverrideSpec {
         if (mediaId != null) 'media_id': mediaId,
         'type': type,
         if (url != null) 'url': url,
+        if (templateId != null && templateId!.isNotEmpty) 'template_id': templateId,
         if (startTimeUtc.isNotEmpty) 'start_time_utc': startTimeUtc,
         if (endTimeUtc.isNotEmpty) 'end_time_utc': endTimeUtc,
         if (recurrenceRule.isNotEmpty) 'recurrence_rule': recurrenceRule,
@@ -495,25 +501,42 @@ class Manifest {
 
     VideowallTileSpec? resolvedTile = videowallTile;
     if (out.mode == 'extended_videowall') {
-      if (resolvedTile == null) {
-        var tileW = 1920;
-        var tileH = 1080;
-        final resParts = out.resolution.toLowerCase().split('x');
-        if (resParts.length == 2) {
-          tileW = int.tryParse(resParts[0].trim()) ?? tileW;
-          tileH = int.tryParse(resParts[1].trim()) ?? tileH;
-        }
-        final totalW = (out.bezelConfig?.totalCanvasWidthPx ?? 0) > 0
-            ? out.bezelConfig!.totalCanvasWidthPx
-            : (out.xOffset + tileW).clamp(tileW, 65536);
-        final totalH = (out.bezelConfig?.totalCanvasHeightPx ?? 0) > 0
-            ? out.bezelConfig!.totalCanvasHeightPx
-            : (out.yOffset + tileH).clamp(tileH, 65536);
+      var tileW = 1920;
+      var tileH = 1080;
+      final resParts = out.resolution.toLowerCase().split('x');
+      if (resParts.length == 2) {
+        tileW = int.tryParse(resParts[0].trim()) ?? tileW;
+        tileH = int.tryParse(resParts[1].trim()) ?? tileH;
+      }
+      if (out.cropW > 0 && out.cropH > 0) {
         resolvedTile = VideowallTileSpec(
           wallId: 'output-${out.id}',
           wallName: out.name,
           row: 0,
           col: 0,
+          orientation: out.orientation,
+          tileWidthPx: tileW,
+          tileHeightPx: tileH,
+          cropX: out.cropX.clamp(0.0, 1.0),
+          cropY: out.cropY.clamp(0.0, 1.0),
+          cropW: out.cropW.clamp(0.0, 1.0),
+          cropH: out.cropH.clamp(0.0, 1.0),
+        );
+      } else if (resolvedTile == null) {
+        final hGapPx = (((out.bezelConfig?.leftMm ?? 0) + (out.bezelConfig?.rightMm ?? 0)) * 3.0).round();
+        final vGapPx = (((out.bezelConfig?.topMm ?? 0) + (out.bezelConfig?.bottomMm ?? 0)) * 3.0).round();
+        final totalW = (out.bezelConfig?.totalCanvasWidthPx ?? 0) > 0
+            ? out.bezelConfig!.totalCanvasWidthPx
+            : (out.xOffset + tileW + hGapPx).clamp(tileW, 65536);
+        final totalH = (out.bezelConfig?.totalCanvasHeightPx ?? 0) > 0
+            ? out.bezelConfig!.totalCanvasHeightPx
+            : (out.yOffset + tileH + vGapPx).clamp(tileH, 65536);
+        resolvedTile = VideowallTileSpec(
+          wallId: 'output-${out.id}',
+          wallName: out.name,
+          row: 0,
+          col: 0,
+          orientation: out.orientation,
           tileWidthPx: tileW,
           tileHeightPx: tileH,
           cropX: (out.xOffset / totalW).clamp(0.0, 1.0),
@@ -524,6 +547,33 @@ class Manifest {
       }
     } else {
       resolvedTile = null;
+    }
+
+    var effectiveConfig = deviceConfig;
+    final orientRot = switch (out.orientation.trim().toLowerCase()) {
+      'portrait' => 90,
+      'landscape_inverted' => 180,
+      'portrait_inverted' => 270,
+      _ => 0,
+    };
+    if (orientRot != 0 && deviceConfig != null) {
+      effectiveConfig = DeviceConfigSpec(
+        rotationDegrees: orientRot,
+        masterVolume: deviceConfig!.masterVolume,
+        bandwidthKbps: deviceConfig!.bandwidthKbps,
+        screenshotIntervalSec: deviceConfig!.screenshotIntervalSec,
+        resolution: out.resolution.isNotEmpty ? out.resolution : deviceConfig!.resolution,
+        ntpServer: deviceConfig!.ntpServer,
+        fullscreen: deviceConfig!.fullscreen,
+        alwaysOnTop: deviceConfig!.alwaysOnTop,
+        kioskMode: deviceConfig!.kioskMode,
+        forceTemplateResolution: deviceConfig!.forceTemplateResolution,
+        displayFit: deviceConfig!.displayFit,
+        letterboxColor: deviceConfig!.letterboxColor,
+        kioskUnlockPasswordHash: deviceConfig!.kioskUnlockPasswordHash,
+        emergencyArrowDirection: deviceConfig!.emergencyArrowDirection,
+        edgeCacheUrl: deviceConfig!.edgeCacheUrl,
+      );
     }
 
     return Manifest(
@@ -539,7 +589,7 @@ class Manifest {
       playlists: playlists,
       assets: assets,
       zoneOverrides: zoneOverrides,
-      deviceConfig: deviceConfig,
+      deviceConfig: effectiveConfig,
       bandwidthPolicy: bandwidthPolicy,
       powerSchedule: powerSchedule,
       fallback: fallback,
@@ -1400,6 +1450,10 @@ class DisplayOutputSpec {
   final String mode;
   final BezelConfigSpec? bezelConfig;
   final bool enabled;
+  final double cropX;
+  final double cropY;
+  final double cropW;
+  final double cropH;
 
   const DisplayOutputSpec({
     required this.id,
@@ -1414,6 +1468,10 @@ class DisplayOutputSpec {
     this.mode = 'independent',
     this.bezelConfig,
     this.enabled = true,
+    this.cropX = 0,
+    this.cropY = 0,
+    this.cropW = 0,
+    this.cropH = 0,
   });
 
   factory DisplayOutputSpec.fromJson(Map<String, dynamic> json) {
@@ -1435,6 +1493,10 @@ class DisplayOutputSpec {
             )
           : null,
       enabled: json['enabled'] as bool? ?? true,
+      cropX: (json['crop_x'] as num?)?.toDouble() ?? 0,
+      cropY: (json['crop_y'] as num?)?.toDouble() ?? 0,
+      cropW: (json['crop_w'] as num?)?.toDouble() ?? 0,
+      cropH: (json['crop_h'] as num?)?.toDouble() ?? 0,
     );
   }
 
@@ -1451,5 +1513,9 @@ class DisplayOutputSpec {
         if (mode.isNotEmpty && mode != 'independent') 'mode': mode,
         if (bezelConfig != null) 'bezel_config': bezelConfig!.toJson(),
         'enabled': enabled,
+        if (cropX != 0) 'crop_x': cropX,
+        if (cropY != 0) 'crop_y': cropY,
+        if (cropW != 0) 'crop_w': cropW,
+        if (cropH != 0) 'crop_h': cropH,
       };
 }

@@ -143,6 +143,7 @@ class MultizoneStage extends StatelessWidget {
   final DeeplinkHandler? onDeeplink;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final void Function(String error)? onDecodeError;
+  final void Function(String error)? onWebError;
   final bool displayStandby;
   final int cacheRevision;
   final String pwaBaseUrl;
@@ -162,6 +163,7 @@ class MultizoneStage extends StatelessWidget {
     this.onDeeplink,
     this.onTamperDetected,
     this.onDecodeError,
+    this.onWebError,
     this.displayStandby = false,
     this.cacheRevision = 0,
     this.pwaBaseUrl = 'https://signage.local',
@@ -241,11 +243,17 @@ class MultizoneStage extends StatelessWidget {
     if (man != null) {
       final overrideId = interactiveController?.activeTemplateOverrideId;
       if (overrideId != null && overrideId.isNotEmpty) {
-        for (final t in [man.template, ...man.extraTemplates]) {
-          if (t.id == overrideId) {
-            activeTemplate = t;
-            break;
-          }
+        activeTemplate = man.templateById(overrideId);
+      }
+      if (activeTemplate == null && man.zoneOverrides.isNotEmpty) {
+        final tplDecision = PlaybackPriorityEngine.resolveZonePlayback(
+          nowUtc: nowUtc,
+          zoneId: '*',
+          overrides: man.zoneOverrides,
+        );
+        final ovTplId = tplDecision.override?.templateId?.trim() ?? '';
+        if (ovTplId.isNotEmpty) {
+          activeTemplate = man.templateById(ovTplId);
         }
       }
       activeTemplate ??= PlaybackPriorityEngine.resolveActiveTemplate(
@@ -267,7 +275,7 @@ class MultizoneStage extends StatelessWidget {
       final logoUrl = fallbackSpec?.logoUrl.trim() ?? '';
       final hidePowered = fallbackSpec?.hidePoweredBy ?? false;
 
-      return Directionality(
+      Widget fallbackScreen = Directionality(
         textDirection: l10n.textDirection,
         child: Scaffold(
           backgroundColor: const Color(0xFF0A0C10),
@@ -331,6 +339,10 @@ class MultizoneStage extends StatelessWidget {
           ),
         ),
       );
+      if (screenshotBoundaryKey != null) {
+        fallbackScreen = RepaintBoundary(key: screenshotBoundaryKey, child: fallbackScreen);
+      }
+      return fallbackScreen;
     }
 
     final resolvedTemplate = activeTemplate;
@@ -435,6 +447,7 @@ class MultizoneStage extends StatelessWidget {
                           onDeeplink: onDeeplink,
                           onTamperDetected: onTamperDetected,
                           onDecodeError: onDecodeError,
+                          onWebError: onWebError,
                         );
 
                         if (z.borderRadius > 0) {

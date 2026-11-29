@@ -39,10 +39,23 @@ class DeviceWsClient {
     final parsed = Uri.parse(rawBase);
     final scheme = parsed.scheme == 'https' || parsed.scheme == 'wss' ? 'wss' : 'ws';
     final useRelay = identity.serverUrl == null || identity.serverUrl!.trim().isEmpty;
-    final wsPath = useRelay && identity.deviceId != null
-        ? '/api/v1/relay/device/${identity.deviceId}'
-        : '/api/v1/ws/device';
-    return parsed.replace(scheme: scheme, path: wsPath);
+    if (useRelay) {
+      final sid = (identity.serverId ?? '').trim().toLowerCase();
+      if (sid.isNotEmpty) {
+        return parsed.replace(
+          scheme: scheme,
+          path: '/ws/client',
+          queryParameters: {'server_id': sid},
+        );
+      }
+      if (identity.deviceId != null) {
+        return parsed.replace(
+          scheme: scheme,
+          path: '/api/v1/relay/device/${identity.deviceId}',
+        );
+      }
+    }
+    return parsed.replace(scheme: scheme, path: '/api/v1/ws/device');
   }
 
   Future<void> connect() async {
@@ -76,7 +89,7 @@ class DeviceWsClient {
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
         sendJson('heartbeat', {
           'ts_utc': DateTime.now().toUtc().toIso8601String(),
-          'app_version': '2.24.0',
+          'app_version': '2.25.0',
         });
       });
 

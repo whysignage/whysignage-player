@@ -9,7 +9,8 @@ import 'package:path/path.dart' as p;
 /// and locally served HTML5 .ZIP bundles.
 const String kWhySignageSdkJs = r'''
 (function () {
-  if (window.WhySignage && window.WhySignage.__initialized) {
+  var existing = window.WhySignage || {};
+  if (existing.__initialized) {
     return;
   }
   function postBridge(action, params) {
@@ -24,9 +25,9 @@ const String kWhySignageSdkJs = r'''
     }
     return false;
   }
-  window.WhySignage = {
+  var fallback = {
     __initialized: true,
-    version: '2.6.0',
+    version: '2.25.0',
     post: postBridge,
     switchPlaylist: function (id, zone) {
       var params = { id: id };
@@ -64,8 +65,16 @@ const String kWhySignageSdkJs = r'''
       return postBridge('event.emit', params);
     }
   };
+  for (var k in fallback) {
+    if (Object.prototype.hasOwnProperty.call(fallback, k) && existing[k] === undefined) {
+      existing[k] = fallback[k];
+    }
+  }
+  existing.__initialized = true;
+  if (!existing.version) existing.version = '2.25.0';
+  window.WhySignage = existing;
   try {
-    window.dispatchEvent(new CustomEvent('whysignage:ready', { detail: { version: '2.6.0' } }));
+    window.dispatchEvent(new CustomEvent('whysignage:ready', { detail: { version: existing.version } }));
   } catch (_) {}
 })();
 ''';
@@ -183,6 +192,7 @@ class LocalHtml5BundleServer {
   final Map<String, Map<String, File>> _pluginFiles = {};
   Uri? _proxyUpstreamBase;
   Future<Map<String, String>> Function(String method, String path, List<int> body)? _proxySigner;
+  void Function(Map<String, dynamic> event)? onEdgeSensorEvent;
 
   /// Configures signed upstream device proxy credentials for `/auth-proxy/*` and `/device-proxy/*`.
   void configureDeviceProxy({
@@ -309,6 +319,25 @@ class LocalHtml5BundleServer {
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.set('Content-Type', 'application/javascript; charset=utf-8');
         req.response.write(kWhySignageSdkJs);
+        await req.response.close();
+        return;
+      }
+
+      if (pathStr == '/edge-sensor' && req.method.toUpperCase() == 'POST') {
+        final rawBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+        try {
+          final parsed = jsonDecode(utf8.decode(rawBytes));
+          if (parsed is Map) {
+            onEdgeSensorEvent?.call(Map<String, dynamic>.from(parsed));
+            req.response.statusCode = HttpStatus.accepted;
+            req.response.headers.set('Content-Type', 'application/json; charset=utf-8');
+            req.response.write('{"status":"accepted"}');
+            await req.response.close();
+            return;
+          }
+        } catch (_) {}
+        req.response.statusCode = HttpStatus.badRequest;
+        req.response.write('Invalid JSON sensor payload');
         await req.response.close();
         return;
       }
@@ -450,15 +479,38 @@ class LocalHtml5BundleServer {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
       final upReq = await client.openUrl(req.method, upstreamUri);
+      upReq.followRedirects = false;
+      for (final h in const ['cookie', 'accept', 'content-type', 'x-requested-with']) {
+        final vals = req.headers[h];
+        if (vals != null && vals.isNotEmpty) {
+          upReq.headers.set(h, vals.join(', '));
+        }
+      }
       signedHeaders.forEach((k, v) => upReq.headers.set(k, v));
       if (bodyBytes.isNotEmpty) {
         upReq.add(bodyBytes);
       }
       final upResp = await upReq.close();
       req.response.statusCode = upResp.statusCode;
-      final ct = upResp.headers.value(HttpHeaders.contentTypeHeader);
-      if (ct != null) {
-        req.response.headers.set(HttpHeaders.contentTypeHeader, ct);
+      for (final h in const ['content-type', 'cache-control', 'etag']) {
+        final v = upResp.headers.value(h);
+        if (v != null && v.isNotEmpty) {
+          req.response.headers.set(h, v);
+        }
+      }
+      final setCookies = upResp.headers[HttpHeaders.setCookieHeader];
+      if (setCookies != null) {
+        for (final sc in setCookies) {
+          req.response.headers.add(HttpHeaders.setCookieHeader, sc);
+        }
+      }
+      final loc = upResp.headers.value(HttpHeaders.locationHeader);
+      if (loc != null && loc.isNotEmpty) {
+        final rewrittenLoc = loc.replaceFirst(
+          '/api/v1/device/auth-proxy/',
+          '/auth-proxy/',
+        );
+        req.response.headers.set(HttpHeaders.locationHeader, rewrittenLoc);
       }
       await req.response.addStream(upResp);
       await req.response.close();

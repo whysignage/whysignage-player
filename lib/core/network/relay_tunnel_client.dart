@@ -93,6 +93,24 @@ class RelayTunnelClient {
 
     final ack = await ackCompleter.future.timeout(const Duration(seconds: 8));
     final serverX25519 = ack['server_x25519_b64'] as String? ?? '';
+    final pinnedPubB64 = (identity.pinnedServerPubEd25519B64 ?? '').trim();
+    if (pinnedPubB64.isNotEmpty) {
+      final sigB64 = (ack['signature_b64'] as String? ?? '').trim();
+      if (sigB64.isEmpty) {
+        throw StateError('Relay server handshake missing Ed25519 signature');
+      }
+      final signedMsg = utf8.encode(
+        'whysignage-x25519:${serverId.trim().toLowerCase()}:$_sessionId:$serverX25519',
+      );
+      final okSig = await SignageCrypto.verifyEd25519Bytes(
+        messageBytes: signedMsg,
+        signatureBytes: base64Decode(sigB64),
+        publicKeyBytes: base64Decode(pinnedPubB64),
+      );
+      if (!okSig) {
+        throw StateError('Relay server X25519 signature invalid');
+      }
+    }
     _sessionKey = await SignageCrypto.deriveSessionKey(
       localX25519PrivateB64: identity.x25519PrivateB64,
       remoteX25519PublicB64: serverX25519,
@@ -106,6 +124,7 @@ class RelayTunnelClient {
     required String path,
     Map<String, String> headers = const {},
     List<int> body = const [],
+    String? frameClass,
   }) async {
     if (!isConnected) {
       await connect();
@@ -128,9 +147,11 @@ class RelayTunnelClient {
       aad: utf8.encode(_sessionId!),
     );
 
+    final effectiveClass =
+        frameClass ?? (path.contains('/blobs/') ? 'media' : 'control');
     _channel!.sink.add(jsonEncode({
       'type': 'relay_data',
-      'frame_class': 'control',
+      'frame_class': effectiveClass,
       'ciphertext_b64': base64Encode(sealed),
     }));
 

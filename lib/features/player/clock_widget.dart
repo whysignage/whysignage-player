@@ -44,27 +44,89 @@ DateTime resolveClockTimeForTimezone(int utcMs, String timezone) {
     return !dtUtc.isBefore(dstStart) && dtUtc.isBefore(dstEnd);
   }
 
-  int offsetHours = 0;
-  switch (tz) {
-    case 'Europe/Rome':
-    case 'Europe/Paris':
-    case 'Europe/Berlin':
-    case 'Europe/Madrid':
-      offsetHours = isEuDst(utc) ? 2 : 1;
-      break;
-    case 'Europe/London':
-      offsetHours = isEuDst(utc) ? 1 : 0;
-      break;
-    case 'America/New_York':
-      offsetHours = isUsDst(utc) ? -4 : -5;
-      break;
-    case 'Asia/Tokyo':
-      offsetHours = 9;
-      break;
-    default:
-      return utc.toLocal();
+  int offsetMinutes = 0;
+  final fixedUtcMatch =
+      RegExp(r'^(?:UTC|GMT)([+-]\d{1,2})(?::?(\d{2}))?$', caseSensitive: false)
+          .firstMatch(tz);
+  if (fixedUtcMatch != null) {
+    final h = int.tryParse(fixedUtcMatch.group(1)!) ?? 0;
+    final m = int.tryParse(fixedUtcMatch.group(2) ?? '0') ?? 0;
+    offsetMinutes = h * 60 + (h < 0 ? -m : m);
+  } else {
+    final etcMatch = RegExp(r'^Etc/GMT([+-]\d{1,2})$', caseSensitive: false).firstMatch(tz);
+    if (etcMatch != null) {
+      // POSIX Etc/GMT sign is inverted vs ISO-8601 (Etc/GMT-2 == UTC+2).
+      offsetMinutes = -(int.tryParse(etcMatch.group(1)!) ?? 0) * 60;
+    } else {
+      switch (tz) {
+        case 'Europe/Rome':
+        case 'Europe/Paris':
+        case 'Europe/Berlin':
+        case 'Europe/Madrid':
+        case 'Europe/Amsterdam':
+        case 'Europe/Zurich':
+        case 'Europe/Vienna':
+          offsetMinutes = (isEuDst(utc) ? 2 : 1) * 60;
+          break;
+        case 'Europe/Athens':
+        case 'Europe/Helsinki':
+        case 'Asia/Jerusalem':
+          offsetMinutes = (isEuDst(utc) ? 3 : 2) * 60;
+          break;
+        case 'Europe/London':
+        case 'Europe/Dublin':
+        case 'Europe/Lisbon':
+          offsetMinutes = (isEuDst(utc) ? 1 : 0) * 60;
+          break;
+        case 'Europe/Istanbul':
+        case 'Europe/Moscow':
+        case 'Asia/Riyadh':
+          offsetMinutes = 180;
+          break;
+        case 'Asia/Dubai':
+          offsetMinutes = 240;
+          break;
+        case 'Asia/Kolkata':
+          offsetMinutes = 330;
+          break;
+        case 'Asia/Singapore':
+        case 'Asia/Shanghai':
+        case 'Asia/Hong_Kong':
+        case 'Australia/Perth':
+          offsetMinutes = 480;
+          break;
+        case 'Asia/Tokyo':
+        case 'Asia/Seoul':
+          offsetMinutes = 540;
+          break;
+        case 'Australia/Sydney':
+        case 'Australia/Melbourne':
+          offsetMinutes = 600;
+          break;
+        case 'America/New_York':
+        case 'America/Toronto':
+          offsetMinutes = (isUsDst(utc) ? -4 : -5) * 60;
+          break;
+        case 'America/Chicago':
+          offsetMinutes = (isUsDst(utc) ? -5 : -6) * 60;
+          break;
+        case 'America/Denver':
+          offsetMinutes = (isUsDst(utc) ? -6 : -7) * 60;
+          break;
+        case 'America/Los_Angeles':
+        case 'America/Vancouver':
+          offsetMinutes = (isUsDst(utc) ? -7 : -8) * 60;
+          break;
+        case 'America/Sao_Paulo':
+        case 'America/Argentina/Buenos_Aires':
+          offsetMinutes = -180;
+          break;
+        default:
+          return utc.toLocal();
+      }
+    }
   }
-  final shifted = utc.add(Duration(hours: offsetHours));
+  final shifted = utc.add(Duration(minutes: offsetMinutes));
   return DateTime.utc(
     shifted.year,
     shifted.month,
@@ -88,40 +150,43 @@ Color _parseHexColor(String hexRaw, Color fallback) {
   return val == null ? fallback : Color(val);
 }
 
-const _weekdaysIt = <String>[
-  'Lunedì',
-  'Martedì',
-  'Mercoledì',
-  'Giovedì',
-  'Venerdì',
-  'Sabato',
-  'Domenica',
-];
+const _weekdaysByLocale = <String, List<String>>{
+  'it': ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'],
+  'en': ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+  'ar': ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'],
+  'he': ['שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'ראשון'],
+};
 
-const _monthsIt = <String>[
-  'Gennaio',
-  'Febbraio',
-  'Marzo',
-  'Aprile',
-  'Maggio',
-  'Giugno',
-  'Luglio',
-  'Agosto',
-  'Settembre',
-  'Ottobre',
-  'Novembre',
-  'Dicembre',
-];
+const _monthsByLocale = <String, List<String>>{
+  'it': [
+    'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
+    'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre',
+  ],
+  'en': [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ],
+  'ar': [
+    'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+    'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+  ],
+  'he': [
+    'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
+    'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר',
+  ],
+};
 
 /// Native NTP-synchronized analog, digital, or hybrid Clock widget.
 class ClockWidget extends StatefulWidget {
   final ClockConfigSpec config;
   final NtpClock clock;
+  final String locale;
 
   const ClockWidget({
     super.key,
     required this.config,
     required this.clock,
+    this.locale = 'it',
   });
 
   @override
@@ -181,14 +246,17 @@ class _ClockWidgetState extends State<ClockWidget> {
 
   String _formatDate() {
     String two(int v) => v.toString().padLeft(2, '0');
+    final loc = widget.locale.trim().toLowerCase();
+    final weekdays = _weekdaysByLocale[loc] ?? _weekdaysByLocale['it']!;
+    final months = _monthsByLocale[loc] ?? _monthsByLocale['it']!;
     switch (widget.config.dateFormat) {
       case 'short':
         return '${two(_now.day)}/${two(_now.month)}/${_now.year}';
       case 'long':
-        return '${_now.day} ${_monthsIt[_now.month - 1]} ${_now.year}';
+        return '${_now.day} ${months[_now.month - 1]} ${_now.year}';
       case 'weekday_date':
       default:
-        return '${_weekdaysIt[_now.weekday - 1]}, ${_now.day} ${_monthsIt[_now.month - 1]}';
+        return '${weekdays[_now.weekday - 1]}, ${_now.day} ${months[_now.month - 1]}';
     }
   }
 

@@ -119,6 +119,7 @@ class ServerConnector {
       path: tunnelPath,
       headers: reqHeaders,
       body: body,
+      frameClass: path.contains('/blobs/') ? 'media' : 'control',
     );
     return ConnectorResponse(
       statusCode: tResp.statusCode,
@@ -202,19 +203,11 @@ class ServerConnector {
         if (streamed.statusCode != 200) {
           throw StateError('Blob download failed (${streamed.statusCode})');
         }
-        final builder = BytesBuilder(copy: false);
-        final sw = Stopwatch()..start();
-        var totalBytes = 0;
-        await for (final chunk in streamed.stream) {
-          builder.add(chunk);
-          totalBytes += chunk.length;
-          final expectedMs = (totalBytes * 1000) ~/ maxBytesPerSec;
-          final diffMs = expectedMs - sw.elapsedMilliseconds;
-          if (diffMs > 10) {
-            await Future.delayed(Duration(milliseconds: diffMs));
-          }
-        }
-        await cache.storeVerifiedBytes(asset.sha256Hash, builder.takeBytes());
+        await cache.storeVerifiedStream(
+          asset.sha256Hash,
+          streamed.stream,
+          maxBytesPerSec: maxBytesPerSec,
+        );
         return;
       } catch (_) {
         if (_tunnel == null) rethrow;

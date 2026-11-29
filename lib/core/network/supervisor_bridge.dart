@@ -275,6 +275,24 @@ class SupervisorBridge {
     }
   }
 
+  Future<bool> interruptShell({String? sessionId}) async {
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/shell/interrupt'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+      return resp.statusCode == 200 || resp.statusCode == 202;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<Map<String, dynamic>>?> fetchLogs({int tail = 200}) async {
     if (!_available && !await probe()) return null;
     try {

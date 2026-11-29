@@ -80,31 +80,51 @@ class NtpClock {
     if (addrs.isEmpty) {
       throw const SocketException('NTP lookup returned no addresses');
     }
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    final targetAddr = addrs.first;
+    final bindAddr = targetAddr.type == InternetAddressType.IPv6
+        ? InternetAddress.anyIPv6
+        : InternetAddress.anyIPv4;
+    final socket = await RawDatagramSocket.bind(bindAddr, 0);
     try {
       final packet = Uint8List(48);
       packet[0] = 0x23; // LI=0, VN=4, Mode=3 (Client)
 
       final t1 = DateTime.now().toUtc();
       _encodeTimestamp(packet, 40, t1);
-      socket.send(packet, addrs.first, port);
+      socket.send(packet, targetAddr, port);
 
       final completer = Completer<int>();
       final sub = socket.listen((event) {
         if (event == RawSocketEvent.read) {
           final dg = socket.receive();
           if (dg != null && dg.data.length >= 48) {
+            final stratum = dg.data[1];
+            if (stratum == 0) {
+              if (!completer.isCompleted) {
+                completer.completeError(
+                  const SocketException('SNTP Stratum 0 Kiss-o\'-Death packet rejected'),
+                );
+              }
+              return;
+            }
             final t4 = DateTime.now().toUtc();
             final t2 = _decodeTimestamp(dg.data, 32);
             final t3 = _decodeTimestamp(dg.data, 40);
-            final offset =
+            final measuredOffset =
                 ((t2.difference(t1).inMicroseconds + t3.difference(t4).inMicroseconds) / 2000)
                     .round();
-            _offsetMs = offset;
+            if (_synchronized && (measuredOffset - _offsetMs).abs() <= 500) {
+              // Slew small drift adjustments smoothly rather than stepping abruptly.
+              final delta = measuredOffset - _offsetMs;
+              final step = delta.abs() <= 20 ? delta : (delta * 0.25).round();
+              _offsetMs += step;
+            } else {
+              _offsetMs = measuredOffset;
+            }
             _synchronized = true;
             _lastMeasuredAt = t4;
             if (!completer.isCompleted) {
-              completer.complete(offset);
+              completer.complete(_offsetMs);
             }
           }
         }

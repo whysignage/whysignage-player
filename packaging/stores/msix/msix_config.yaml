@@ -1,7 +1,7 @@
 display_name: WhySignage Player
 publisher_display_name: WhySignage
 identity_name: com.whysignage.player
-msix_version: 0.2.0.0
+msix_version: 2.25.0.0
 capabilities: internetClient,privateNetworkClientServer
 protocol_activation: whysignage
 store: true

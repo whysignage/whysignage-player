@@ -211,7 +211,6 @@ class _SignageWebViewState extends State<SignageWebView> {
     final ctrl = _controller;
     if (ctrl == null) return;
     if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
-      final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
       unawaited(() async {
         await SignageWebView.performSessionCleanup(
           clearCache: ctrl.clearCache,
@@ -220,15 +219,12 @@ class _SignageWebViewState extends State<SignageWebView> {
           scrollTo: ctrl.scrollTo,
           runJavaScript: ctrl.runJavaScript,
         );
-        if (mounted && parsed != null) {
-          await ctrl.loadRequest(parsed);
+        if (mounted) {
+          await _loadCurrentTarget(ctrl);
         }
       }());
     } else if (oldWidget.url != widget.url || oldWidget.baseUrl != widget.baseUrl) {
-      final parsed = SignageWebView.resolveTargetUri(widget.url, baseUrl: widget.baseUrl);
-      if (parsed != null) {
-        ctrl.loadRequest(parsed);
-      }
+      unawaited(_loadCurrentTarget(ctrl));
     }
   }
 

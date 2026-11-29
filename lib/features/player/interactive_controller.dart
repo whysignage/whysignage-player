@@ -104,6 +104,19 @@ class InteractiveController extends ChangeNotifier {
     if (actionKey == 'event.emit' && allowedActions.contains('events.emit')) {
       return true;
     }
+    if ((actionKey == 'ai' || actionKey.startsWith('ai.')) &&
+        (allowedActions.contains('ai') ||
+            allowedActions.contains('ai.*') ||
+            allowedActions.contains('ai.vision.anonymous') ||
+            allowedActions.contains('ai.voice.local'))) {
+      return true;
+    }
+    if ((actionKey == 'sensors' || actionKey.startsWith('sensors.')) &&
+        (allowedActions.contains('sensors') ||
+            allowedActions.contains('sensors.*') ||
+            allowedActions.contains('sensors.read'))) {
+      return true;
+    }
     return false;
   }
 
@@ -206,6 +219,19 @@ class InteractiveController extends ChangeNotifier {
         );
         notifyListeners();
         return true;
+      default:
+        if (actionKey == 'ai' ||
+            actionKey.startsWith('ai.') ||
+            actionKey == 'sensors' ||
+            actionKey.startsWith('sensors.')) {
+          final meta = uri.queryParameters.isEmpty
+              ? ''
+              : uri.queryParameters.entries
+                  .map((e) => '${e.key}=${e.value}')
+                  .join('&');
+          onCustomEvent?.call(sourceZoneId, actionKey, meta);
+        }
+        break;
     }
 
     touchActivity(

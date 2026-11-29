@@ -167,6 +167,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Timer? _liveStreamTimer;
   Timer? _liveStreamStopTimer;
   Timer? _scheduleEvalTimer;
+  Timer? _otaTimer;
+  Timer? _supervisorProbeTimer;
   int _activePreviewIntervalSec = 300;
   String? _activeStreamId;
   int _liveFrameSeq = 0;
@@ -189,9 +191,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final FocusNode _kioskPasswordFocus = FocusNode();
   String _onboardingLocale = 'it';
   final SystemTelemetryCollector _sysTelemetry = SystemTelemetryCollector();
+  final LocalWebhookEdgeSensorPlugin _localWebhookSensor = LocalWebhookEdgeSensorPlugin();
   final List<Map<String, dynamic>> _playerLogs = [];
   bool _logsSubscribed = false;
   final Map<String, String> _standaloneShellCwd = {};
+  final Map<String, Process> _activeShellProcesses = {};
 
   void _recordPlayerLog(String level, String source, String message) {
     final entry = <String, dynamic>{
@@ -231,7 +235,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
       _hwWatcher = watcher;
     }
-    _edgeRegistry.register(LocalWebhookEdgeSensorPlugin());
+    _edgeRegistry.register(_localWebhookSensor);
+    LocalHtml5BundleServer.instance.onEdgeSensorEvent = (ev) {
+      _localWebhookSensor.pushRawSample(ev);
+    };
     _edgeSub = _edgeRegistry.events.listen((ev) {
       _edgeAiQueue.add(ev.toJson());
       _handleEdgeAiEvent(ev);
@@ -270,6 +277,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _watchdogTimer?.cancel();
     _previewTimer?.cancel();
     _scheduleEvalTimer?.cancel();
+    _otaTimer?.cancel();
+    _supervisorProbeTimer?.cancel();
+    for (final p in _activeShellProcesses.values) {
+      p.kill();
+    }
+    _activeShellProcesses.clear();
+    if (LocalHtml5BundleServer.instance.onEdgeSensorEvent != null) {
+      LocalHtml5BundleServer.instance.onEdgeSensorEvent = null;
+    }
     _stopLiveStream();
     if (_hwWatcher != null) {
       unawaited(_hwWatcher!.dispose());
@@ -468,6 +484,27 @@ class _WhySignageAppState extends State<WhySignageApp> {
           ),
         ),
       );
+    } else if (mounted) {
+      _supervisorProbeTimer?.cancel();
+      _supervisorProbeTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
+        if (_supervisor.isAvailable) {
+          _supervisorProbeTimer?.cancel();
+          return;
+        }
+        if (await _supervisor.probe() && mounted) {
+          _supervisorProbeTimer?.cancel();
+          _watchdogTimer?.cancel();
+          _watchdogTimer = Timer.periodic(
+            const Duration(seconds: 15),
+            (_) => unawaited(
+              _supervisor.sendWatchdogHeartbeat(
+                deviceId: _identity?.deviceId,
+                templateId: _manifest?.template.id,
+              ),
+            ),
+          );
+        }
+      });
     }
 
     final gate = PrePlaybackGate(
@@ -559,6 +596,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
           Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
       _scheduleEvalTimer =
           Timer.periodic(const Duration(seconds: 15), (_) => _evaluateLiveSchedules());
+      _otaTimer?.cancel();
+      _otaTimer =
+          Timer.periodic(const Duration(minutes: 30), (_) => unawaited(_checkAndApplyOta()));
       _configurePreviewTimer(_activePreviewIntervalSec);
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
@@ -611,6 +651,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
       final cacheStatus = totalAssets == 0
           ? 'empty'
           : (cachedAssets >= totalAssets ? 'synced' : 'syncing');
+      final supportsHevc = await _sysTelemetry.detectSupportsHevc();
+      final displayOutputs = await _sysTelemetry.detectDisplayOutputs(
+        fallbackPort: (widget.displayOutput ?? '').trim().isNotEmpty
+            ? widget.displayOutput!.trim()
+            : 'HDMI-1',
+        fallbackResolution: _detectedResolution,
+      );
       await conn.uploadTelemetry({
         'cpu_percent': cpuPct,
         'memory_free_mb': memFreeMb,
@@ -619,8 +666,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.24.0',
-        'supports_hevc': Platform.isMacOS || Platform.isIOS,
+        'app_version': '2.25.0',
+        'supports_hevc': supportsHevc,
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
         'utc_offset_min': localNow.timeZoneOffset.inMinutes,
@@ -631,10 +678,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
         if (_lastDecodeError.isNotEmpty) 'last_decode_error': _lastDecodeError,
         if (_detectedResolution.isNotEmpty)
           'screen_resolution': _detectedResolution,
+        if (displayOutputs.isNotEmpty) 'display_outputs': displayOutputs,
       });
       _lastNetLatencyMs = sw.elapsedMilliseconds;
-    } catch (_) {
-      // Telemetry upload failures never disrupt offline playback
+    } catch (e) {
+      _recordPlayerLog('warn', 'network', 'telemetry upload failed: $e');
     } finally {
       await conn.close();
     }
@@ -1078,7 +1126,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 'truncated': res['truncated'] ?? false,
               });
             } else {
-              // Standalone desktop fallback preserving cwd per session_id
+              // Standalone desktop fallback preserving cwd per session_id & supporting interrupt
               final sw = Stopwatch()..start();
               final prevCwd = _standaloneShellCwd[sessionId];
               const cwdMarker = '__WS_CWD__=';
@@ -1086,12 +1134,26 @@ class _WhySignageAppState extends State<WhySignageApp> {
                   ? '$cmd & echo $cwdMarker%CD%'
                   : '$cmd; __ws_ec=\$?; printf "\\n$cwdMarker%s\\n" "\$PWD"; exit \$__ws_ec';
               try {
-                final procRes = await Process.run(
+                final proc = await Process.start(
                   Platform.isWindows ? 'cmd' : 'sh',
                   [Platform.isWindows ? '/C' : '-c', wrapped],
                   workingDirectory: prevCwd,
-                ).timeout(Duration(seconds: timeoutSec));
-                var stdoutStr = procRes.stdout.toString();
+                );
+                _activeShellProcesses[sessionId] = proc;
+                final stdoutFuture = proc.stdout.transform(utf8.decoder).join();
+                final stderrFuture = proc.stderr.transform(utf8.decoder).join();
+                final exitCode = await proc.exitCode.timeout(
+                  Duration(seconds: timeoutSec),
+                  onTimeout: () {
+                    proc.kill();
+                    return 124;
+                  },
+                );
+                var stdoutStr = await stdoutFuture;
+                final stderrStr = await stderrFuture;
+                if (_activeShellProcesses[sessionId] == proc) {
+                  _activeShellProcesses.remove(sessionId);
+                }
                 var cwdOut = prevCwd ?? Directory.current.path;
                 final idx = stdoutStr.lastIndexOf(cwdMarker);
                 if (idx >= 0) {
@@ -1103,12 +1165,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
                   'request_id': reqId,
                   'session_id': sessionId,
                   'cwd': cwdOut,
-                  'exit_code': procRes.exitCode,
+                  'exit_code': exitCode,
                   'stdout': stdoutStr,
-                  'stderr': procRes.stderr.toString(),
+                  'stderr': stderrStr,
                   'duration_ms': sw.elapsedMilliseconds,
                 });
               } catch (e) {
+                _activeShellProcesses.remove(sessionId);
                 _wsClient?.sendJson('shell_output', {
                   'request_id': reqId,
                   'session_id': sessionId,
@@ -1121,6 +1184,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
             }
           }());
         }
+        break;
+      case 'shell_interrupt':
+        final intSession = (payload['session_id'] as String?) ?? 'default';
+        _recordPlayerLog('warn', 'ws', 'remote shell_interrupt ($intSession)');
+        final activeProc = _activeShellProcesses.remove(intSession);
+        if (activeProc != null) {
+          activeProc.kill(ProcessSignal.sigint);
+        }
+        unawaited(_supervisor.interruptShell(sessionId: intSession));
         break;
       case 'logs_subscribe':
         _logsSubscribed = true;
@@ -1148,7 +1220,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 utf8.encode(
                   jsonEncode({
                     'device_id': _identity?.deviceId ?? '',
-                    'app_version': '2.24.0',
+                    'app_version': '2.25.0',
                     'os': Platform.operatingSystem,
                     'display_output': widget.displayOutput,
                     'started_at': _startedAt.toIso8601String(),
@@ -1542,6 +1614,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     if (clean.isEmpty) return;
     _decodeErrorCount++;
     _lastDecodeError = clean.length > 200 ? clean.substring(0, 200) : clean;
+    _recordPlayerLog('error', 'decode', _lastDecodeError);
   }
 
   Future<void> _handleTamperDetected(TamperEvent event, AssetSpec asset) async {
@@ -1660,6 +1733,21 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Widget _wrapVideowallIfConfigured(Widget stage) {
+    final man = _manifest;
+    if (man != null && man.zoneOverrides.isNotEmpty) {
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(_clock.nowUtcMs(), isUtc: true);
+      final globalDecision = PlaybackPriorityEngine.resolveZonePlayback(
+        nowUtc: nowUtc,
+        zoneId: '*',
+        overrides: man.zoneOverrides,
+      );
+      if (globalDecision.override != null &&
+          globalDecision.override!.priority == 1 &&
+          (globalDecision.override!.type == 'emergency' ||
+              globalDecision.override!.type == 'alert')) {
+        return stage;
+      }
+    }
     Widget current = stage;
     final vw = widget.videowallLayout;
     final manifestTile = _manifest?.videowallTile;
@@ -1876,6 +1964,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               cachedBranding: _cachedBranding,
               onTamperDetected: _handleTamperDetected,
               onDecodeError: _handleDecodeError,
+              onWebError: (err) => _recordPlayerLog('error', 'webview', err),
             ),
           ),
         );
@@ -1919,6 +2008,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 cachedBranding: _cachedBranding,
                 onTamperDetected: _handleTamperDetected,
                 onDecodeError: _handleDecodeError,
+                onWebError: (err) => _recordPlayerLog('error', 'webview', err),
               ),
             );
             if (wfId == null) return stage;

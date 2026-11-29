@@ -185,10 +185,12 @@ class _WayfinderViewState extends State<WayfinderView> {
   @override
   Widget build(BuildContext context) {
     final floors = widget.building.floors;
-    final activeFloor = floors.firstWhere(
-      (f) => f.id == _activeFloorId,
-      orElse: () => floors.first,
-    );
+    final activeFloor = floors.isEmpty
+        ? null
+        : floors.firstWhere(
+            (f) => f.id == _activeFloorId,
+            orElse: () => floors.first,
+          );
     final filteredPois = widget.building.pois.where((p) {
       if (_searchQuery.trim().isEmpty) return true;
       return p
@@ -321,7 +323,7 @@ class _WayfinderViewState extends State<WayfinderView> {
                               .map(
                                 (f) => ChoiceChip(
                                   label: Text(f.label),
-                                  selected: f.id == activeFloor.id,
+                                  selected: activeFloor != null && f.id == activeFloor.id,
                                   onSelected: (_) {
                                     setState(() => _activeFloorId = f.id);
                                     widget.onInteraction?.call();
@@ -341,6 +343,14 @@ class _WayfinderViewState extends State<WayfinderView> {
                             clipBehavior: Clip.antiAlias,
                             child: Builder(
                               builder: (_) {
+                                if (activeFloor == null) {
+                                  return const Center(
+                                    child: Text(
+                                      'Nessun piano configurato',
+                                      style: TextStyle(color: Colors.white60),
+                                    ),
+                                  );
+                                }
                                 final svgXml = decodeFloorSvgXml(activeFloor.svgData);
                                 return Stack(
                                   fit: StackFit.expand,

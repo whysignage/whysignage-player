@@ -139,14 +139,17 @@ class PopRecorder {
     if (_popQueue.isNotEmpty) {
       final batch = List<ProofOfPlayEntry>.from(_popQueue);
       await sendPop(batch);
-      _popQueue.clear();
-      await _persist(_popFile, const []);
+      final removeCount = batch.length <= _popQueue.length ? batch.length : _popQueue.length;
+      _popQueue.removeRange(0, removeCount);
+      await _persist(_popFile, _popQueue.map((e) => e.toJson()).toList());
     }
     if (_touchQueue.isNotEmpty) {
       final batch = List<TouchInteractionEntry>.from(_touchQueue);
       await sendTouch(batch);
-      _touchQueue.clear();
-      await _persist(_touchFile, const []);
+      final removeCount =
+          batch.length <= _touchQueue.length ? batch.length : _touchQueue.length;
+      _touchQueue.removeRange(0, removeCount);
+      await _persist(_touchFile, _touchQueue.map((e) => e.toJson()).toList());
     }
   }
 
