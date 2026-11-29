@@ -13,22 +13,48 @@ const String kWhySignageSdkJs = r'''
   if (existing.__initialized) {
     return;
   }
-  function postBridge(action, params) {
-    var payload = JSON.stringify({ action: action, params: params || {} });
+  var callbacks = window.__wsBridgeCallbacks || {};
+  var seq = 0;
+  window.__wsBridgeCallbacks = callbacks;
+  window.__wsBridgeResolve = function (id, err, result) {
+    var entry = callbacks[id];
+    if (!entry) return;
+    delete callbacks[id];
+    if (err) {
+      entry.reject(new Error(typeof err === 'string' ? err : JSON.stringify(err)));
+    } else {
+      entry.resolve(result);
+    }
+  };
+  function postBridge(action, params, requestId) {
+    var payloadObj = { action: action, params: params || {} };
+    if (requestId) payloadObj.requestId = requestId;
+    var payload = JSON.stringify(payloadObj);
     if (window.WhySignageBridge && typeof window.WhySignageBridge.postMessage === 'function') {
       window.WhySignageBridge.postMessage(payload);
       return true;
     }
     if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
-      window.parent.postMessage({ type: 'whysignage:deeplink', action: action, params: params || {} }, '*');
+      window.parent.postMessage({ type: 'whysignage:deeplink', action: action, params: params || {}, requestId: requestId || null }, '*');
       return true;
     }
     return false;
   }
+  function requestBridge(action, params) {
+    return new Promise(function (resolve, reject) {
+      var id = 'ws_' + (++seq) + '_' + Date.now();
+      callbacks[id] = { resolve: resolve, reject: reject };
+      if (!postBridge(action, params, id)) {
+        delete callbacks[id];
+        reject(new Error('WhySignage bridge unavailable'));
+      }
+    });
+  }
   var fallback = {
     __initialized: true,
-    version: '2.25.0',
+    version: '2.26.0',
     post: postBridge,
+    request: requestBridge,
     switchPlaylist: function (id, zone) {
       var params = { id: id };
       if (zone) params.zone = zone;
@@ -63,6 +89,63 @@ const String kWhySignageSdkJs = r'''
         params.data = typeof data === 'string' ? data : JSON.stringify(data);
       }
       return postBridge('event.emit', params);
+    },
+    playlist: {
+      switch: function (id, zone) { return fallback.switchPlaylist(id, zone); }
+    },
+    template: {
+      load: function (id, timeoutSec) { return fallback.loadTemplate(id, timeoutSec); }
+    },
+    zone: {
+      mute: function (muted, zone) { return fallback.setMute(muted, zone); },
+      volume: function (volume, zone) { return fallback.setVolume(volume, zone); },
+      switchPlaylist: function (id, zone) { return fallback.switchPlaylist(id, zone); }
+    },
+    locale: {
+      set: function (lang) { return fallback.setLocale(lang); }
+    },
+    wayfinder: {
+      open: function (buildingId, dest) { return fallback.openWayfinder(buildingId, dest); }
+    },
+    events: {
+      emit: function (name, data) { return fallback.emitEvent(name, data); }
+    },
+    storage: {
+      get: function (key) { return requestBridge('kv.get', { key: String(key || '') }); },
+      set: function (key, value) { return requestBridge('kv.set', { key: String(key || ''), value: value === undefined ? null : value }); },
+      remove: function (key) { return requestBridge('kv.remove', { key: String(key || '') }); },
+      delete: function (key) { return requestBridge('kv.delete', { key: String(key || '') }); },
+      clear: function () { return requestBridge('kv.clear', {}); }
+    },
+    kv: {
+      get: function (key) { return requestBridge('kv.get', { key: String(key || '') }); },
+      set: function (key, value) { return requestBridge('kv.set', { key: String(key || ''), value: value === undefined ? null : value }); },
+      remove: function (key) { return requestBridge('kv.remove', { key: String(key || '') }); },
+      delete: function (key) { return requestBridge('kv.delete', { key: String(key || '') }); },
+      clear: function () { return requestBridge('kv.clear', {}); }
+    },
+    http: {
+      fetch: function (url, opts) {
+        opts = opts || {};
+        return requestBridge('http.fetch', {
+          url: String(url || ''),
+          method: String(opts.method || 'GET').toUpperCase(),
+          headers: opts.headers || {},
+          body: opts.body === undefined ? null : opts.body
+        });
+      }
+    },
+    ai: {
+      getTelemetry: function () { return requestBridge('ai.getTelemetry', {}); }
+    },
+    sensors: {
+      getState: function () { return requestBridge('sensors.getState', {}); },
+      emit: function (sensorType, payload) {
+        return postBridge('sensors.emit', {
+          type: String(sensorType || ''),
+          payload: typeof payload === 'string' ? payload : JSON.stringify(payload || {})
+        });
+      }
     }
   };
   for (var k in fallback) {
@@ -71,7 +154,7 @@ const String kWhySignageSdkJs = r'''
     }
   }
   existing.__initialized = true;
-  if (!existing.version) existing.version = '2.25.0';
+  if (!existing.version) existing.version = '2.26.0';
   window.WhySignage = existing;
   try {
     window.dispatchEvent(new CustomEvent('whysignage:ready', { detail: { version: existing.version } }));
@@ -181,6 +264,13 @@ Future<Directory> extractZipArchive(Uint8List zipBytes, Directory destDir) async
   return destDir;
 }
 
+typedef ProxyFallbackHandler = Future<({int statusCode, Map<String, List<String>> headers, List<int> bodyBytes})> Function(
+  String method,
+  String pathWithQuery,
+  Map<String, String> headers,
+  List<int>? bodyBytes,
+);
+
 /// Localhost loopback HTTP server that unpacks cached HTML5 .ZIP bundles on disk
 /// and serves them offline with Content-Type headers and WhySignage JS SDK injection.
 class LocalHtml5BundleServer {
@@ -192,21 +282,26 @@ class LocalHtml5BundleServer {
   final Map<String, Map<String, File>> _pluginFiles = {};
   Uri? _proxyUpstreamBase;
   Future<Map<String, String>> Function(String method, String path, List<int> body)? _proxySigner;
+  ProxyFallbackHandler? _proxyFallback;
   void Function(Map<String, dynamic> event)? onEdgeSensorEvent;
 
   /// Configures signed upstream device proxy credentials for `/auth-proxy/*` and `/device-proxy/*`.
   void configureDeviceProxy({
-    required Uri upstreamServerUri,
-    required Future<Map<String, String>> Function(String method, String path, List<int> body) signHeaders,
+    Uri? upstreamServerUri,
+    Future<Map<String, String>> Function(String method, String path, List<int> body)? signHeaders,
+    ProxyFallbackHandler? relayFallback,
   }) {
     _proxyUpstreamBase = upstreamServerUri;
     _proxySigner = signHeaders;
+    _proxyFallback = relayFallback;
   }
 
   /// Rewrites relative device endpoints (`/api/v1/device/auth-proxy/...`) to localhost signed loopback URLs.
   Future<String> resolveSignedProxyUrl(String rawUrl) async {
     final trimmed = rawUrl.trim();
-    if (_proxyUpstreamBase == null || _proxySigner == null) return trimmed;
+    if ((_proxyUpstreamBase == null || _proxySigner == null) && _proxyFallback == null) {
+      return trimmed;
+    }
     final uri = await ensureStarted();
     if (trimmed.startsWith('/api/v1/device/auth-proxy/')) {
       final rest = trimmed.substring('/api/v1/device/auth-proxy/'.length);
@@ -455,10 +550,31 @@ class LocalHtml5BundleServer {
     }
   }
 
+  static String rewriteProxySetCookie(String rawCookie, String pathStr) {
+    final parts = rawCookie
+        .split(';')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return rawCookie;
+    final filtered = <String>[parts.first];
+    for (var i = 1; i < parts.length; i++) {
+      final attr = parts[i];
+      final lower = attr.toLowerCase();
+      if (lower.startsWith('domain=') || lower == 'secure') continue;
+      if (lower.startsWith('path=')) continue;
+      filtered.add(attr);
+    }
+    final targetPath = pathStr.startsWith('/auth-proxy/') ? '/auth-proxy/' : '/';
+    filtered.add('Path=$targetPath');
+    return filtered.join('; ');
+  }
+
   Future<void> _handleSignedProxy(HttpRequest req, String pathStr) async {
     final base = _proxyUpstreamBase;
     final signer = _proxySigner;
-    if (base == null || signer == null) {
+    final fallback = _proxyFallback;
+    if ((base == null || signer == null) && fallback == null) {
       req.response.statusCode = HttpStatus.serviceUnavailable;
       req.response.write('Device proxy not configured');
       await req.response.close();
@@ -471,51 +587,98 @@ class LocalHtml5BundleServer {
             return raw.startsWith('/api/') ? raw : '/api/v1/device$raw';
           }();
     final bodyBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
-    final signedHeaders = await signer(req.method, upstreamPath, bodyBytes);
-    final upstreamUri = base.replace(
-      path: upstreamPath,
-      query: req.uri.hasQuery ? req.uri.query : null,
-    );
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final upReq = await client.openUrl(req.method, upstreamUri);
-      upReq.followRedirects = false;
-      for (final h in const ['cookie', 'accept', 'content-type', 'x-requested-with']) {
-        final vals = req.headers[h];
-        if (vals != null && vals.isNotEmpty) {
-          upReq.headers.set(h, vals.join(', '));
+    final fwdHeaders = <String, String>{};
+    for (final h in const ['cookie', 'accept', 'content-type', 'x-requested-with']) {
+      final vals = req.headers[h];
+      if (vals != null && vals.isNotEmpty) {
+        fwdHeaders[h] = vals.join(', ');
+      }
+    }
+    if (base != null && signer != null) {
+      final signedHeaders = await signer(req.method, upstreamPath, bodyBytes);
+      final upstreamUri = base.replace(
+        path: upstreamPath,
+        query: req.uri.hasQuery ? req.uri.query : null,
+      );
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      try {
+        final upReq = await client.openUrl(req.method, upstreamUri);
+        upReq.followRedirects = false;
+        fwdHeaders.forEach((k, v) => upReq.headers.set(k, v));
+        signedHeaders.forEach((k, v) => upReq.headers.set(k, v));
+        if (bodyBytes.isNotEmpty) {
+          upReq.add(bodyBytes);
         }
-      }
-      signedHeaders.forEach((k, v) => upReq.headers.set(k, v));
-      if (bodyBytes.isNotEmpty) {
-        upReq.add(bodyBytes);
-      }
-      final upResp = await upReq.close();
-      req.response.statusCode = upResp.statusCode;
-      for (final h in const ['content-type', 'cache-control', 'etag']) {
-        final v = upResp.headers.value(h);
-        if (v != null && v.isNotEmpty) {
-          req.response.headers.set(h, v);
+        final upResp = await upReq.close();
+        req.response.statusCode = upResp.statusCode;
+        for (final h in const ['content-type', 'cache-control', 'etag']) {
+          final v = upResp.headers.value(h);
+          if (v != null && v.isNotEmpty) {
+            req.response.headers.set(h, v);
+          }
         }
-      }
-      final setCookies = upResp.headers[HttpHeaders.setCookieHeader];
-      if (setCookies != null) {
-        for (final sc in setCookies) {
-          req.response.headers.add(HttpHeaders.setCookieHeader, sc);
+        final setCookies = upResp.headers[HttpHeaders.setCookieHeader];
+        if (setCookies != null) {
+          for (final sc in setCookies) {
+            req.response.headers.add(
+              HttpHeaders.setCookieHeader,
+              rewriteProxySetCookie(sc, pathStr),
+            );
+          }
         }
+        final loc = upResp.headers.value(HttpHeaders.locationHeader);
+        if (loc != null && loc.isNotEmpty) {
+          final rewrittenLoc = loc.replaceFirst(
+            '/api/v1/device/auth-proxy/',
+            '/auth-proxy/',
+          );
+          req.response.headers.set(HttpHeaders.locationHeader, rewrittenLoc);
+        }
+        await req.response.addStream(upResp);
+        await req.response.close();
+        return;
+      } catch (_) {
+        if (fallback == null) {
+          req.response.statusCode = HttpStatus.badGateway;
+          req.response.write('Device proxy upstream unreachable');
+          await req.response.close();
+          return;
+        }
+      } finally {
+        client.close(force: true);
       }
-      final loc = upResp.headers.value(HttpHeaders.locationHeader);
-      if (loc != null && loc.isNotEmpty) {
-        final rewrittenLoc = loc.replaceFirst(
-          '/api/v1/device/auth-proxy/',
-          '/auth-proxy/',
-        );
-        req.response.headers.set(HttpHeaders.locationHeader, rewrittenLoc);
+    }
+    if (fallback != null) {
+      final pathWithQuery = req.uri.hasQuery ? '$upstreamPath?${req.uri.query}' : upstreamPath;
+      final fbResp = await fallback(
+        req.method,
+        pathWithQuery,
+        fwdHeaders,
+        bodyBytes.isEmpty ? null : bodyBytes,
+      );
+      req.response.statusCode = fbResp.statusCode;
+      fbResp.headers.forEach((k, vals) {
+        final lower = k.toLowerCase();
+        if (lower == 'set-cookie') {
+          for (final sc in vals) {
+            req.response.headers.add(
+              HttpHeaders.setCookieHeader,
+              rewriteProxySetCookie(sc, pathStr),
+            );
+          }
+        } else if (lower == 'location' && vals.isNotEmpty) {
+          req.response.headers.set(
+            HttpHeaders.locationHeader,
+            vals.first.replaceFirst('/api/v1/device/auth-proxy/', '/auth-proxy/'),
+          );
+        } else if (lower == 'content-type' || lower == 'cache-control' || lower == 'etag') {
+          if (vals.isNotEmpty) req.response.headers.set(k, vals.join(', '));
+        }
+      });
+      if (fbResp.bodyBytes.isNotEmpty) {
+        req.response.add(fbResp.bodyBytes);
       }
-      await req.response.addStream(upResp);
       await req.response.close();
-    } finally {
-      client.close(force: true);
     }
   }
 

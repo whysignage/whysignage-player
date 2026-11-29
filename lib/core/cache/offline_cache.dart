@@ -721,6 +721,25 @@ class OfflineCache {
     }
     return null;
   }
+
+  /// Removes extracted HTML5 `.zip` bundle directories whose SHA-256 hash is no longer in [activeSha256s].
+  Future<int> gcExtractedHtml5Bundles(Set<String> activeSha256s) async {
+    final htmlDir = Directory(p.join(rootDir.path, 'html5'));
+    if (!await htmlDir.exists()) return 0;
+    final keep = activeSha256s.map(_normHash).where((h) => h.isNotEmpty).toSet();
+    var removed = 0;
+    await for (final entity in htmlDir.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = p.basename(entity.path).toLowerCase();
+      if (_sha256Pattern.hasMatch(name) && !keep.contains(name)) {
+        try {
+          await entity.delete(recursive: true);
+          removed++;
+        } catch (_) {}
+      }
+    }
+    return removed;
+  }
 }
 
 /// Pre-Playback Gate: verifies Ed25519 manifest signature AND file integrity immediately before rendering.

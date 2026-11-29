@@ -149,6 +149,7 @@ class ServerConnector {
     OfflineCache cache, {
     int maxBytesPerSec = 0,
     String? edgeCacheUrl,
+    String? edgeCacheToken,
   }) async {
     if (await cache.hasVerifiedBlob(asset.sha256Hash)) return;
 
@@ -158,22 +159,18 @@ class ServerConnector {
     if (effectiveEdgeUrl != null && effectiveEdgeUrl.isNotEmpty) {
       try {
         final edgeUri = Uri.parse(effectiveEdgeUrl).replace(path: asset.downloadPath);
-        final headers = <String, String>{};
-        if (identity.deviceId != null) {
-          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-          final sig = await SignageCrypto.signDeviceRequest(
-            ed25519SeedB64: identity.ed25519SeedB64,
-            method: 'GET',
-            path: asset.downloadPath,
-            timestampSec: ts,
-          );
-          headers['X-Device-ID'] = identity.deviceId!;
-          headers['X-Device-Timestamp'] = ts.toString();
-          headers['X-Device-Signature'] = sig;
+        final headers = await _signedDeviceHeaders('GET', asset.downloadPath);
+        if (edgeCacheToken != null && edgeCacheToken.trim().isNotEmpty) {
+          headers['X-EdgeCache-Token'] = edgeCacheToken.trim();
         }
-        final edgeResp = await _httpClient.get(edgeUri, headers: headers);
-        if (edgeResp.statusCode == 200) {
-          await cache.storeVerifiedBytes(asset.sha256Hash, edgeResp.bodyBytes);
+        final edgeReq = http.Request('GET', edgeUri)..headers.addAll(headers);
+        final edgeStreamed = await _httpClient.send(edgeReq);
+        if (edgeStreamed.statusCode == 200) {
+          await cache.storeVerifiedStream(
+            asset.sha256Hash,
+            edgeStreamed.stream,
+            maxBytesPerSec: maxBytesPerSec,
+          );
           return;
         }
       } catch (_) {
@@ -181,23 +178,11 @@ class ServerConnector {
       }
     }
 
-    if (usesDirectHttp && maxBytesPerSec > 0) {
+    if (usesDirectHttp) {
       try {
         final base = Uri.parse(identity.serverUrl!);
         final uri = base.replace(path: asset.downloadPath);
-        final reqHeaders = <String, String>{};
-        if (identity.deviceId != null) {
-          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-          final sig = await SignageCrypto.signDeviceRequest(
-            ed25519SeedB64: identity.ed25519SeedB64,
-            method: 'GET',
-            path: asset.downloadPath,
-            timestampSec: ts,
-          );
-          reqHeaders['X-Device-ID'] = identity.deviceId!;
-          reqHeaders['X-Device-Timestamp'] = ts.toString();
-          reqHeaders['X-Device-Signature'] = sig;
-        }
+        final reqHeaders = await _signedDeviceHeaders('GET', asset.downloadPath);
         final req = http.Request('GET', uri)..headers.addAll(reqHeaders);
         final streamed = await _httpClient.send(req);
         if (streamed.statusCode != 200) {
@@ -223,6 +208,26 @@ class ServerConnector {
       throw StateError('Blob download failed (${resp.statusCode})');
     }
     await cache.storeVerifiedBytes(asset.sha256Hash, resp.bodyBytes);
+  }
+
+  Future<Map<String, String>> _signedDeviceHeaders(
+    String method,
+    String path,
+  ) async {
+    final headers = <String, String>{};
+    if (identity.deviceId != null) {
+      final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+      final sig = await SignageCrypto.signDeviceRequest(
+        ed25519SeedB64: identity.ed25519SeedB64,
+        method: method,
+        path: path,
+        timestampSec: ts,
+      );
+      headers['X-Device-ID'] = identity.deviceId!;
+      headers['X-Device-Timestamp'] = ts.toString();
+      headers['X-Device-Signature'] = sig;
+    }
+    return headers;
   }
 
   Future<void> reportHidTrigger(String code, {String kind = 'hid'}) async {
@@ -374,6 +379,7 @@ class ServerConnector {
   Future<Uint8List> downloadBlobBytes(
     String downloadPath, {
     String? edgeCacheUrl,
+    String? edgeCacheToken,
   }) async {
     final effectiveEdgeUrl = (edgeCacheUrl != null && edgeCacheUrl.trim().isNotEmpty)
         ? edgeCacheUrl.trim()
@@ -381,18 +387,9 @@ class ServerConnector {
     if (effectiveEdgeUrl != null && effectiveEdgeUrl.isNotEmpty) {
       try {
         final edgeUri = Uri.parse(effectiveEdgeUrl).replace(path: downloadPath);
-        final headers = <String, String>{};
-        if (identity.deviceId != null) {
-          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-          final sig = await SignageCrypto.signDeviceRequest(
-            ed25519SeedB64: identity.ed25519SeedB64,
-            method: 'GET',
-            path: downloadPath,
-            timestampSec: ts,
-          );
-          headers['X-Device-ID'] = identity.deviceId!;
-          headers['X-Device-Timestamp'] = ts.toString();
-          headers['X-Device-Signature'] = sig;
+        final headers = await _signedDeviceHeaders('GET', downloadPath);
+        if (edgeCacheToken != null && edgeCacheToken.trim().isNotEmpty) {
+          headers['X-EdgeCache-Token'] = edgeCacheToken.trim();
         }
         final edgeResp = await _httpClient.get(edgeUri, headers: headers);
         if (edgeResp.statusCode == 200) {

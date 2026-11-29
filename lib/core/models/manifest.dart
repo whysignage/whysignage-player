@@ -175,6 +175,7 @@ class DeviceConfigSpec {
   final String kioskUnlockPasswordHash;
   final String emergencyArrowDirection;
   final String edgeCacheUrl;
+  final String edgeCacheToken;
 
   const DeviceConfigSpec({
     this.rotationDegrees = 0,
@@ -192,6 +193,7 @@ class DeviceConfigSpec {
     this.kioskUnlockPasswordHash = '',
     this.emergencyArrowDirection = '',
     this.edgeCacheUrl = '',
+    this.edgeCacheToken = '',
   });
 
   factory DeviceConfigSpec.fromJson(Map<String, dynamic> json) {
@@ -217,6 +219,7 @@ class DeviceConfigSpec {
       emergencyArrowDirection:
           (json['emergency_arrow_direction'] as String?)?.trim() ?? '',
       edgeCacheUrl: (json['edge_cache_url'] as String?)?.trim() ?? '',
+      edgeCacheToken: (json['edge_cache_token'] as String?)?.trim() ?? '',
     );
   }
 
@@ -241,6 +244,7 @@ class DeviceConfigSpec {
         if (emergencyArrowDirection.isNotEmpty)
           'emergency_arrow_direction': emergencyArrowDirection,
         if (edgeCacheUrl.isNotEmpty) 'edge_cache_url': edgeCacheUrl,
+        if (edgeCacheToken.isNotEmpty) 'edge_cache_token': edgeCacheToken,
       };
 }
 
@@ -573,6 +577,7 @@ class Manifest {
         kioskUnlockPasswordHash: deviceConfig!.kioskUnlockPasswordHash,
         emergencyArrowDirection: deviceConfig!.emergencyArrowDirection,
         edgeCacheUrl: deviceConfig!.edgeCacheUrl,
+        edgeCacheToken: deviceConfig!.edgeCacheToken,
       );
     }
 

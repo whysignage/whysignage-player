@@ -1,6 +1,7 @@
 import Cocoa
 import CoreLocation
 import FlutterMacOS
+import IOKit.pwr_mgt
 
 private final class MacGeolocationProvider: NSObject, CLLocationManagerDelegate {
   private var manager: CLLocationManager?
@@ -177,6 +178,9 @@ class MainFlutterWindow: NSWindow {
   private var savedDisplayMode: CGDisplayMode?
   private var savedDisplayID: CGDirectDisplayID?
   private var prevCpuTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
+  private var displaySleepAssertionID: IOPMAssertionID = 0
+  private var hasDisplaySleepAssertion = false
+  private var pendingDeeplinkUrl: String?
 
   // Allow borderless fullscreen / kiosk windows to stay key & receive ESC/K bursts.
   override var canBecomeKey: Bool {
@@ -222,7 +226,15 @@ class MainFlutterWindow: NSWindow {
       queue: .main
     ) { [weak self] _ in
       self?.restoreDisplayModeIfNeeded()
+      self?.releaseDisplayWakeLock()
     }
+    acquireDisplayWakeLock()
+    NSAppleEventManager.shared().setEventHandler(
+      self,
+      andSelector: #selector(handleGetURLEvent(_:withReplyEvent:)),
+      forEventClass: AEEventClass(kInternetEventClass),
+      andEventID: AEEventID(kAEGetURL)
+    )
 
     let channel = FlutterMethodChannel(
       name: "whysignage/window_control",
@@ -258,6 +270,10 @@ class MainFlutterWindow: NSWindow {
         DispatchQueue.main.async {
           result(self.currentDisplayInfo())
         }
+      } else if call.method == "getDisplayOutputs" {
+        DispatchQueue.main.async {
+          result(self.enumerateDisplayOutputs())
+        }
       } else if call.method == "getSystemTelemetry" {
         DispatchQueue.global(qos: .utility).async {
           let payload = self.collectSystemTelemetry()
@@ -283,6 +299,12 @@ class MainFlutterWindow: NSWindow {
       }
     }
     self.windowControlChannel = channel
+    if let pending = self.pendingDeeplinkUrl, !pending.isEmpty {
+      self.pendingDeeplinkUrl = nil
+      DispatchQueue.main.async {
+        channel.invokeMethod("onDeeplink", arguments: pending)
+      }
+    }
 
     let geoChannel = FlutterMethodChannel(
       name: "whysignage/geolocation",
@@ -388,6 +410,77 @@ class MainFlutterWindow: NSWindow {
       "disk_free_mb": diskFreeMb,
       "uptime_sec": uptimeSec,
     ]
+  }
+
+  @objc private func handleGetURLEvent(
+    _ event: NSAppleEventDescriptor,
+    withReplyEvent replyEvent: NSAppleEventDescriptor
+  ) {
+    guard let urlString = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+          urlString.lowercased().hasPrefix("whysignage://") else {
+      return
+    }
+    if let channel = self.windowControlChannel {
+      DispatchQueue.main.async {
+        channel.invokeMethod("onDeeplink", arguments: urlString)
+      }
+    } else {
+      self.pendingDeeplinkUrl = urlString
+    }
+  }
+
+  private func acquireDisplayWakeLock() {
+    guard !hasDisplaySleepAssertion else { return }
+    var assertionID: IOPMAssertionID = 0
+    let status = IOPMAssertionCreateWithName(
+      kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+      IOPMAssertionLevel(kIOPMAssertionLevelOn),
+      "WhySignage active playback display lock" as CFString,
+      &assertionID
+    )
+    if status == kIOReturnSuccess {
+      displaySleepAssertionID = assertionID
+      hasDisplaySleepAssertion = true
+    }
+  }
+
+  private func releaseDisplayWakeLock() {
+    guard hasDisplaySleepAssertion else { return }
+    IOPMAssertionRelease(displaySleepAssertionID)
+    displaySleepAssertionID = 0
+    hasDisplaySleepAssertion = false
+  }
+
+  private func enumerateDisplayOutputs() -> [[String: Any]] {
+    let screens = NSScreen.screens
+    if screens.isEmpty {
+      return []
+    }
+    var outputs: [[String: Any]] = []
+    for (index, scr) in screens.enumerated() {
+      let logicalW = Int(round(scr.frame.width))
+      let logicalH = Int(round(scr.frame.height))
+      let scale = Double(scr.backingScaleFactor)
+      var physW = Int(round(Double(logicalW) * scale))
+      var physH = Int(round(Double(logicalH) * scale))
+      if let screenNum = scr.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+        let dispID = CGDirectDisplayID(screenNum.uint32Value)
+        if let mode = CGDisplayCopyDisplayMode(dispID), mode.pixelWidth >= 100, mode.pixelHeight >= 100 {
+          physW = mode.pixelWidth
+          physH = mode.pixelHeight
+        }
+      }
+      outputs.append([
+        "output_port": index == 0 ? "HDMI-1" : "HDMI-\(index + 1)",
+        "name": scr.localizedName,
+        "connected": true,
+        "primary": scr == NSScreen.main || index == 0,
+        "width": physW,
+        "height": physH,
+        "detected_resolution": "\(physW)x\(physH)",
+      ])
+    }
+    return outputs
   }
 
   private func currentDisplayInfo() -> [String: Any] {

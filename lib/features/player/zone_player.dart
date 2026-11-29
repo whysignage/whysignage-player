@@ -305,6 +305,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   @override
   void initState() {
     super.initState();
+    widget.interactiveController?.addListener(_onInteractiveChanged);
     if (widget.enableMediaKit) {
       try {
         for (var slot = 0; slot < 2; slot++) {
@@ -318,6 +319,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
             if (!done || !mounted || slotIdx != _activeVideoSlot) return;
             if (_displayedItem?.infinite == true) {
               if (_activeType == 'video' || _activeType == 'audio') {
+                _flushActivePop();
+                if (_activeMediaId != null) {
+                  _itemStartedAt = DateTime.now().toUtc();
+                }
                 unawaited(player.seek(Duration.zero));
                 unawaited(player.play());
               }
@@ -330,12 +335,26 @@ class _ZonePlayerState extends State<ZonePlayer> {
               _localItemStartedAt = null;
               unawaited(_syncSchedule());
             } else if (_activeType == 'video' || _activeType == 'audio') {
+              _flushActivePop();
+              if (_activeMediaId != null) {
+                _itemStartedAt = DateTime.now().toUtc();
+              }
               unawaited(player.seek(Duration.zero));
               unawaited(player.play());
             }
           });
           final errSub = player.stream.error.listen((err) {
             if (err.trim().isNotEmpty) {
+              if (mounted && slotIdx == _activeVideoSlot) {
+                final badId = _activeMediaId;
+                final pl = widget.playlist;
+                if (badId != null && badId.isNotEmpty && pl != null && pl.items.length > 1) {
+                  _quarantinedMediaIds.add(badId);
+                  _localLoopIndex++;
+                  _localItemStartedAt = null;
+                  unawaited(_syncSchedule());
+                }
+              }
               widget.onDecodeError?.call(err.trim());
             }
           });
@@ -377,6 +396,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
   @override
   void didUpdateWidget(covariant ZonePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.interactiveController != widget.interactiveController) {
+      oldWidget.interactiveController?.removeListener(_onInteractiveChanged);
+      widget.interactiveController?.addListener(_onInteractiveChanged);
+      _applyAudio();
+    }
     if (oldWidget.zone.audioEnabled != widget.zone.audioEnabled ||
         oldWidget.zone.volume != widget.zone.volume ||
         oldWidget.masterVolume != widget.masterVolume) {
@@ -423,8 +447,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
   }
 
+  void _onInteractiveChanged() {
+    if (!mounted) return;
+    _applyAudio();
+  }
+
   @override
   void dispose() {
+    widget.interactiveController?.removeListener(_onInteractiveChanged);
     _flushActivePop();
     for (final sub in _videoCompletedSubs) {
       unawaited(sub.cancel());
@@ -1367,6 +1397,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           kioskNodeId: kioskNodeId,
           pwaBaseUrl: widget.pwaBaseUrl,
           locale: widget.locale,
+          cache: widget.gate?.cache,
           onLocaleChanged: widget.interactiveController?.setLocale,
           sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
           onInteraction: () => widget.interactiveController?.touchActivity(

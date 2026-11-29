@@ -28,6 +28,12 @@ void main(List<String> args) {
   final profile = _resolveArgOrEnv(args, '--profile=', 'WHYSIGNAGE_PROFILE', _defineProfile);
   final displayOutput = _resolveArgOrEnv(args, '--output=', 'WHYSIGNAGE_OUTPUT', _defineOutput);
   final initFilePath = _resolveArgOrEnv(args, '--init-file=', 'WHYSIGNAGE_INIT_FILE', '');
+  final deeplinkArg = _resolveArgOrEnv(args, '--deeplink=', 'WHYSIGNAGE_DEEPLINK', '');
+  final rawUriArg = args.firstWhere(
+    (a) => a.trim().startsWith('whysignage://'),
+    orElse: () => '',
+  ).trim();
+  final initialDeeplink = deeplinkArg.isNotEmpty ? deeplinkArg : rawUriArg;
   final hwConfig = parseHardwareTriggerConfig(args: args, env: Platform.environment);
   runApp(
     WhySignageApp(
@@ -35,6 +41,7 @@ void main(List<String> args) {
       profileName: profile,
       displayOutput: displayOutput,
       initFilePath: initFilePath,
+      initialDeeplink: initialDeeplink,
       gpioPaths: hwConfig.gpioPaths,
       serialPaths: hwConfig.serialPaths,
     ),

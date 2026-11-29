@@ -1,6 +1,7 @@
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/cache/offline_cache.dart';
 import '../../core/wayfinder/astar_router.dart';
 import '../../core/wayfinder/wayfinder_models.dart';
 import 'qr_matrix_widget.dart';
@@ -12,6 +13,7 @@ class WayfinderView extends StatefulWidget {
   final String? initialDestinationId;
   final String pwaBaseUrl;
   final String locale;
+  final OfflineCache? cache;
   final VoidCallback? onClose;
   final ValueChanged<String>? onLocaleChanged;
   final int sessionResetVersion;
@@ -29,6 +31,7 @@ class WayfinderView extends StatefulWidget {
     this.initialDestinationId,
     this.pwaBaseUrl = 'https://signage.local',
     this.locale = 'it',
+    this.cache,
     this.onClose,
     this.onLocaleChanged,
     this.sessionResetVersion = 0,
@@ -72,6 +75,25 @@ class _WayfinderViewState extends State<WayfinderView> {
   String _searchQuery = '';
   WayfinderRouteResult? _route;
   String? _routeError;
+  final Map<String, String> _cachedFloorSvg = {};
+
+  void _ensureFloorSvgLoaded(WayfinderFloor? floor) {
+    if (floor == null) return;
+    if (floor.svgData != null && floor.svgData!.trim().isNotEmpty) return;
+    final sha = (floor.svgAssetSha256 ?? '').trim().toLowerCase();
+    final cache = widget.cache;
+    if (sha.isEmpty || cache == null || _cachedFloorSvg.containsKey(sha)) return;
+    _cachedFloorSvg[sha] = '';
+    final file = cache.blobFileFor(sha);
+    file.exists().then((exists) async {
+      if (!exists || !mounted) return;
+      final raw = await file.readAsString();
+      if (!mounted || raw.trim().isEmpty) return;
+      setState(() {
+        _cachedFloorSvg[sha] = raw;
+      });
+    }).catchError((_) {});
+  }
 
   WayfinderPoi? _resolveInitialPoi(String? destId) {
     final pois = widget.building.pois;
@@ -192,11 +214,13 @@ class _WayfinderViewState extends State<WayfinderView> {
             orElse: () => floors.first,
           );
     final filteredPois = widget.building.pois.where((p) {
-      if (_searchQuery.trim().isEmpty) return true;
-      return p
-          .localizedName(_activeLocale)
-          .toLowerCase()
-          .contains(_searchQuery.trim().toLowerCase());
+      final q = _searchQuery.trim().toLowerCase();
+      if (q.isEmpty) return true;
+      return p.localizedName(_activeLocale).toLowerCase().contains(q) ||
+          p.name.toLowerCase().contains(q) ||
+          p.category.toLowerCase().contains(q) ||
+          (p.description ?? '').toLowerCase().contains(q) ||
+          p.i18nNames.values.any((v) => v.toLowerCase().contains(q));
     }).toList();
     final ui = _labels[_activeLocale] ?? _labels['it']!;
 
@@ -351,29 +375,41 @@ class _WayfinderViewState extends State<WayfinderView> {
                                     ),
                                   );
                                 }
-                                final svgXml = decodeFloorSvgXml(activeFloor.svgData);
-                                return Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (svgXml != null)
-                                      Positioned.fill(
-                                        child: Opacity(
-                                          opacity: 0.72,
-                                          child: SvgPicture.string(
-                                            svgXml,
-                                            fit: BoxFit.contain,
+                                _ensureFloorSvgLoaded(activeFloor);
+                                final sha = (activeFloor.svgAssetSha256 ?? '').trim().toLowerCase();
+                                final svgSource = (activeFloor.svgData != null && activeFloor.svgData!.trim().isNotEmpty)
+                                    ? activeFloor.svgData
+                                    : _cachedFloorSvg[sha];
+                                final svgXml = decodeFloorSvgXml(svgSource);
+                                return InteractiveViewer(
+                                  minScale: 0.8,
+                                  maxScale: 4.0,
+                                  boundaryMargin: const EdgeInsets.all(24),
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (svgXml != null)
+                                        Positioned.fill(
+                                          child: Opacity(
+                                            opacity: 0.72,
+                                            child: SvgPicture.string(
+                                              svgXml,
+                                              fit: BoxFit.contain,
+                                            ),
                                           ),
                                         ),
+                                      CustomPaint(
+                                        painter: _FloorGraphPainter(
+                                          building: widget.building,
+                                          floor: activeFloor,
+                                          routeNodeIds: _route?.nodeIds ?? const [],
+                                          locale: _activeLocale,
+                                          selectedPoiId: _selectedPoiId,
+                                        ),
+                                        child: const SizedBox.expand(),
                                       ),
-                                    CustomPaint(
-                                      painter: _FloorGraphPainter(
-                                        building: widget.building,
-                                        floor: activeFloor,
-                                        routeNodeIds: _route?.nodeIds ?? const [],
-                                      ),
-                                      child: const SizedBox.expand(),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 );
                               },
                             ),
@@ -448,11 +484,15 @@ class _FloorGraphPainter extends CustomPainter {
   final WayfinderBuilding building;
   final WayfinderFloor floor;
   final List<String> routeNodeIds;
+  final String locale;
+  final String? selectedPoiId;
 
   _FloorGraphPainter({
     required this.building,
     required this.floor,
     required this.routeNodeIds,
+    this.locale = 'it',
+    this.selectedPoiId,
   });
 
   @override
@@ -522,10 +562,37 @@ class _FloorGraphPainter extends CustomPainter {
                     : const Color(0xFF38BDF8)));
       canvas.drawCircle(Offset(offX + n.x * sx, offY + n.y * sy), isOrigin || isDest ? 7 : 6, p);
     }
+
+    for (final poi in building.pois.where((p) => p.floorId == floor.id)) {
+      final node = nodes[poi.nodeId];
+      if (node == null || node.floorId != floor.id) continue;
+      final pos = Offset(offX + node.x * sx, offY + node.y * sy);
+      final isSel = poi.id == selectedPoiId;
+      final label = poi.localizedName(locale);
+      if (label.isEmpty) continue;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: isSel ? const Color(0xFFFDE047) : Colors.white,
+            fontSize: isSel ? 12 : 10.5,
+            fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
+            backgroundColor: const Color(0xCC0F172A),
+          ),
+        ),
+        textDirection: (locale == 'ar' || locale == 'he')
+            ? TextDirection.rtl
+            : TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: 140);
+      tp.paint(canvas, Offset(pos.dx + 8, pos.dy - tp.height / 2));
+    }
   }
 
   @override
   bool shouldRepaint(covariant _FloorGraphPainter oldDelegate) =>
       oldDelegate.floor.id != floor.id ||
-      oldDelegate.routeNodeIds != routeNodeIds;
+      oldDelegate.routeNodeIds != routeNodeIds ||
+      oldDelegate.locale != locale ||
+      oldDelegate.selectedPoiId != selectedPoiId;
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
@@ -43,6 +44,7 @@ class OnboardingScreen extends StatefulWidget {
   final ValueChanged<String>? onLocaleChanged;
   final String profileName;
   final FallbackSpec? branding;
+  final bool showPocButton;
 
   const OnboardingScreen({
     super.key,
@@ -59,6 +61,7 @@ class OnboardingScreen extends StatefulWidget {
     this.onLocaleChanged,
     this.profileName = '',
     this.branding,
+    this.showPocButton = false,
   });
 
   static OnboardingQrPayload? parseOnboardingUri(String raw) {
@@ -282,11 +285,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             ],
                           ),
                         ),
-                        TextButton.icon(
-                          onPressed: widget.onOpenLinuxPoc,
-                          icon: const Icon(Icons.layers, size: 16),
-                          label: Text(l10n.tr('poc_button')),
-                        ),
+                        if (kDebugMode || widget.showPocButton)
+                          TextButton.icon(
+                            onPressed: widget.onOpenLinuxPoc,
+                            icon: const Icon(Icons.layers, size: 16),
+                            label: Text(l10n.tr('poc_button')),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 6),

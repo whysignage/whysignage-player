@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/analytics/pop_recorder.dart';
 import 'core/cache/html5_bundle_server.dart';
@@ -101,6 +103,7 @@ class WhySignageApp extends StatefulWidget {
   final String profileName;
   final String displayOutput;
   final String initFilePath;
+  final String initialDeeplink;
 
   const WhySignageApp({
     super.key,
@@ -115,7 +118,31 @@ class WhySignageApp extends StatefulWidget {
     this.profileName = '',
     this.displayOutput = '',
     this.initFilePath = '',
+    this.initialDeeplink = '',
   });
+
+  static int compareSemver(String a, String b) {
+    List<int> parseParts(String raw) {
+      var clean = raw.trim();
+      if (clean.startsWith('v') || clean.startsWith('V')) {
+        clean = clean.substring(1);
+      }
+      clean = clean.split('+').first.split('-').first;
+      final segs = clean.split('.');
+      return [
+        segs.isNotEmpty ? (int.tryParse(segs[0]) ?? 0) : 0,
+        segs.length > 1 ? (int.tryParse(segs[1]) ?? 0) : 0,
+        segs.length > 2 ? (int.tryParse(segs[2]) ?? 0) : 0,
+      ];
+    }
+
+    final pa = parseParts(a);
+    final pb = parseParts(b);
+    for (var i = 0; i < 3; i++) {
+      if (pa[i] != pb[i]) return pa[i].compareTo(pb[i]);
+    }
+    return 0;
+  }
 
   @override
   State<WhySignageApp> createState() => _WhySignageAppState();
@@ -196,6 +223,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
   bool _logsSubscribed = false;
   final Map<String, String> _standaloneShellCwd = {};
   final Map<String, Process> _activeShellProcesses = {};
+  final Map<String, Timer> _activePtyTimers = {};
+  ServerConnector? _relayProxyConn;
+  static const MethodChannel _platformChannel = MethodChannel('whysignage/window_control');
 
   void _recordPlayerLog(String level, String source, String message) {
     final entry = <String, dynamic>{
@@ -221,6 +251,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
     super.initState();
     _pairingService = PairingService(profileName: widget.profileName);
     _showPoc = widget.startInPoc;
+    _platformChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onDeeplink') {
+        final raw = call.arguments?.toString() ?? '';
+        await _handleIncomingDeeplink(raw);
+      }
+      return null;
+    });
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _hidListener = LocalTriggerListener(
       onScan: (code) => unawaited(_handleHidScan(code)),
@@ -279,6 +316,14 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _scheduleEvalTimer?.cancel();
     _otaTimer?.cancel();
     _supervisorProbeTimer?.cancel();
+    for (final t in _activePtyTimers.values) {
+      t.cancel();
+    }
+    _activePtyTimers.clear();
+    if (_relayProxyConn != null) {
+      unawaited(_relayProxyConn!.close());
+      _relayProxyConn = null;
+    }
     for (final p in _activeShellProcesses.values) {
       p.kill();
     }
@@ -358,14 +403,110 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
   }
 
+  Future<void> _handleIncomingDeeplink(String raw) async {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
+    final qrPayload = OnboardingScreen.parseOnboardingUri(trimmed);
+    if (qrPayload != null &&
+        _identity != null &&
+        _identity!.pairingState == PairingState.unpaired &&
+        (qrPayload.serverId.isNotEmpty ||
+            qrPayload.serverUrl.isNotEmpty ||
+            qrPayload.relayUrl.isNotEmpty)) {
+      await _handlePairSubmit(
+        serverId: qrPayload.serverId.isNotEmpty ? qrPayload.serverId : 'default',
+        serverUrl: qrPayload.serverUrl,
+        relayUrl: qrPayload.relayUrl,
+        enrollmentToken: qrPayload.enrollmentToken,
+      );
+      return;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.scheme == 'whysignage') {
+      _interactiveCtrl?.handleDeeplink(
+        uri,
+        sourceZoneId: 'deeplink',
+        allowedActions: _manifest?.allowedActions ?? const [],
+      );
+    }
+  }
+
+  void _configureProxyFor(DeviceIdentity devId) {
+    if (devId.pairingState != PairingState.approved || devId.deviceId == null) {
+      return;
+    }
+    final parsedUri = (devId.serverUrl != null && devId.serverUrl!.trim().isNotEmpty)
+        ? Uri.tryParse(devId.serverUrl!.trim())
+        : null;
+    final hasRelay = devId.relayUrl != null && devId.relayUrl!.trim().isNotEmpty;
+    if (parsedUri == null && !hasRelay) return;
+
+    if (hasRelay) {
+      final oldConn = _relayProxyConn;
+      if (oldConn != null) {
+        unawaited(oldConn.close());
+      }
+      _relayProxyConn = ServerConnector(identity: devId);
+    }
+    final relayConn = _relayProxyConn;
+
+    LocalHtml5BundleServer.instance.configureDeviceProxy(
+      upstreamServerUri: parsedUri,
+      signHeaders: (method, path, body) async {
+        final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+        final sig = await SignageCrypto.signDeviceRequest(
+          ed25519SeedB64: devId.ed25519SeedB64,
+          method: method,
+          path: path,
+          timestampSec: ts,
+          body: body,
+        );
+        return {
+          'X-Device-ID': devId.deviceId!,
+          'X-Device-Timestamp': ts.toString(),
+          'X-Device-Signature': sig,
+        };
+      },
+      relayFallback: relayConn == null
+          ? null
+          : (method, pathWithQuery, headers, bodyBytes) async {
+              final resp = await relayConn.send(
+                method: method,
+                path: pathWithQuery,
+                headers: headers,
+                body: bodyBytes ?? const [],
+                signAsDevice: true,
+              );
+              final multiHeaders = <String, List<String>>{};
+              resp.headers.forEach((k, v) {
+                multiHeaders[k] = [v];
+              });
+              return (
+                statusCode: resp.statusCode,
+                headers: multiHeaders,
+                bodyBytes: resp.bodyBytes,
+              );
+            },
+    );
+  }
+
   Future<void> _bootstrap() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedOtaId = prefs.getString('whysignage_last_ota_release_id');
+      if (savedOtaId != null && savedOtaId.isNotEmpty) {
+        _lastAppliedOtaReleaseId = savedOtaId;
+      }
+    } catch (_) {}
     var id = await _pairingService.loadOrCreateIdentity();
     if (id.pairingState == PairingState.unpaired) {
       try {
         final verifiedInit = await ApplianceInitLoader.discoverAndVerify(
           explicitPath: widget.initFilePath,
         );
-        if (verifiedInit != null && verifiedInit.payload.serverUrl.isNotEmpty) {
+        if (verifiedInit != null &&
+            (verifiedInit.payload.serverUrl.isNotEmpty ||
+                verifiedInit.payload.relayUrl.isNotEmpty)) {
           final startRes = await _pairingService.requestPairing(
             identity: id,
             serverId: verifiedInit.payload.serverId.isNotEmpty
@@ -542,34 +683,6 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _detectedResolution = detectedRes;
     }
 
-    void configureProxyFor(DeviceIdentity devId) {
-      if (devId.pairingState != PairingState.approved ||
-          devId.deviceId == null ||
-          devId.serverUrl == null) {
-        return;
-      }
-      final parsedUri = Uri.tryParse(devId.serverUrl!);
-      if (parsedUri == null) return;
-      LocalHtml5BundleServer.instance.configureDeviceProxy(
-        upstreamServerUri: parsedUri,
-        signHeaders: (method, path, body) async {
-          final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-          final sig = await SignageCrypto.signDeviceRequest(
-            ed25519SeedB64: devId.ed25519SeedB64,
-            method: method,
-            path: path,
-            timestampSec: ts,
-            body: body,
-          );
-          return {
-            'X-Device-ID': devId.deviceId!,
-            'X-Device-Timestamp': ts.toString(),
-            'X-Device-Signature': sig,
-          };
-        },
-      );
-    }
-
     if (!mounted) return;
     setState(() {
       _identity = id;
@@ -582,7 +695,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _manifest = initialManifest;
       }
     });
-    configureProxyFor(id);
+    _configureProxyFor(id);
+    if (widget.initialDeeplink.trim().isNotEmpty) {
+      unawaited(_handleIncomingDeeplink(widget.initialDeeplink));
+    }
 
     if (id.pairingState == PairingState.approved) {
       unawaited(_syncManifestAndAssets());
@@ -666,7 +782,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.25.0',
+        'app_version': '2.26.0',
         'supports_hevc': supportsHevc,
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
@@ -811,29 +927,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       setState(() => _identity = updated);
       if (updated.pairingState == PairingState.approved) {
         _interactiveCtrl?.deviceId = updated.deviceId ?? '';
-        if (updated.deviceId != null && updated.serverUrl != null) {
-          final parsedUri = Uri.tryParse(updated.serverUrl!);
-          if (parsedUri != null) {
-            LocalHtml5BundleServer.instance.configureDeviceProxy(
-              upstreamServerUri: parsedUri,
-              signHeaders: (method, path, body) async {
-                final ts = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-                final sig = await SignageCrypto.signDeviceRequest(
-                  ed25519SeedB64: updated.ed25519SeedB64,
-                  method: method,
-                  path: path,
-                  timestampSec: ts,
-                  body: body,
-                );
-                return {
-                  'X-Device-ID': updated.deviceId!,
-                  'X-Device-Timestamp': ts.toString(),
-                  'X-Device-Signature': sig,
-                };
-              },
-            );
-          }
-        }
+        _configureProxyFor(updated);
         _pollTimer?.cancel();
         _startDeviceWs(updated);
         _manifestSyncTimer ??= Timer.periodic(
@@ -1194,6 +1288,79 @@ class _WhySignageAppState extends State<WhySignageApp> {
         }
         unawaited(_supervisor.interruptShell(sessionId: intSession));
         break;
+      case 'shell_pty_open':
+        final ptySess = (payload['session_id'] as String?)?.trim().isNotEmpty == true
+            ? (payload['session_id'] as String).trim()
+            : 'pty-${DateTime.now().millisecondsSinceEpoch}';
+        final ptyCols = (payload['cols'] as num?)?.toInt() ?? 80;
+        final ptyRows = (payload['rows'] as num?)?.toInt() ?? 24;
+        final openReqId = (payload['request_id'] as String?) ?? '';
+        unawaited(() async {
+          final opened = await _supervisor.openPty(
+            sessionId: ptySess,
+            cols: ptyCols,
+            rows: ptyRows,
+          );
+          final sid = (opened?['session_id'] as String?) ?? ptySess;
+          _wsClient?.sendJson('shell_pty_opened', {
+            if (openReqId.isNotEmpty) 'request_id': openReqId,
+            'session_id': sid,
+            'ok': opened != null,
+          });
+          if (opened != null) {
+            _activePtyTimers.remove(sid)?.cancel();
+            _activePtyTimers[sid] = Timer.periodic(
+              const Duration(milliseconds: 100),
+              (timer) async {
+                if (!mounted) {
+                  timer.cancel();
+                  _activePtyTimers.remove(sid);
+                  return;
+                }
+                final polled = await _supervisor.pollPty(sid);
+                if (polled == null) return;
+                final chunk = (polled['data'] ?? polled['output'] ?? polled['stdout'] ?? '')
+                    .toString();
+                final closed = polled['closed'] == true || polled['eof'] == true;
+                if (chunk.isNotEmpty || closed) {
+                  _wsClient?.sendJson('shell_pty_output', {
+                    'session_id': sid,
+                    'data': chunk,
+                    if (closed) 'closed': true,
+                    if (polled['exit_code'] != null) 'exit_code': polled['exit_code'],
+                  });
+                }
+                if (closed) {
+                  timer.cancel();
+                  _activePtyTimers.remove(sid);
+                }
+              },
+            );
+          }
+        }());
+        break;
+      case 'shell_pty_input':
+        final inSess = (payload['session_id'] as String?) ?? '';
+        final inData = (payload['data'] ?? payload['input'] ?? '').toString();
+        if (inSess.isNotEmpty) {
+          unawaited(_supervisor.writePty(inSess, inData));
+        }
+        break;
+      case 'shell_pty_resize':
+        final rsSess = (payload['session_id'] as String?) ?? '';
+        final rsCols = (payload['cols'] as num?)?.toInt() ?? 80;
+        final rsRows = (payload['rows'] as num?)?.toInt() ?? 24;
+        if (rsSess.isNotEmpty) {
+          unawaited(_supervisor.resizePty(rsSess, cols: rsCols, rows: rsRows));
+        }
+        break;
+      case 'shell_pty_close':
+        final clSess = (payload['session_id'] as String?) ?? '';
+        if (clSess.isNotEmpty) {
+          _activePtyTimers.remove(clSess)?.cancel();
+          unawaited(_supervisor.closePty(clSess));
+        }
+        break;
       case 'logs_subscribe':
         _logsSubscribed = true;
         final tail = (payload['tail'] as num?)?.toInt() ?? 200;
@@ -1220,7 +1387,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 utf8.encode(
                   jsonEncode({
                     'device_id': _identity?.deviceId ?? '',
-                    'app_version': '2.25.0',
+                    'app_version': '2.26.0',
                     'os': Platform.operatingSystem,
                     'display_output': widget.displayOutput,
                     'started_at': _startedAt.toIso8601String(),
@@ -1442,9 +1609,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
           cache,
           maxBytesPerSec: maxRate,
           edgeCacheUrl: verified.deviceConfig?.edgeCacheUrl,
+          edgeCacheToken: verified.deviceConfig?.edgeCacheToken,
         );
       }
       await cache.enforceSpaceBudget(pinnedHashes: pinnedHashes);
+      await cache.gcExtractedHtml5Bundles(pinnedHashes);
       if (!mounted) return;
       if (verified.fallback != null) {
         unawaited(cache.saveCachedBranding(verified.fallback!));
@@ -1552,8 +1721,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
       final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!.trim());
       final man = await SignageCrypto.verifySignedOtaEnvelope(env, pinnedPub);
       final releaseId = (man['release_id'] as String? ?? '').trim();
+      final manVersion = (man['version'] as String? ?? '').trim();
       final dlPath = (man['download_path'] as String? ?? '').trim();
       final expectedSha = (man['binary_sha256'] as String? ?? '').trim().toLowerCase();
+      if (manVersion.isNotEmpty &&
+          WhySignageApp.compareSemver(manVersion, '2.26.0') <= 0) {
+        return;
+      }
       if (dlPath.isEmpty ||
           (releaseId.isNotEmpty && releaseId == _lastAppliedOtaReleaseId)) {
         return;
@@ -1561,6 +1735,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       final binBytes = await conn.downloadBlobBytes(
         dlPath,
         edgeCacheUrl: _manifest?.deviceConfig?.edgeCacheUrl,
+        edgeCacheToken: _manifest?.deviceConfig?.edgeCacheToken,
       );
       final actualSha = SignageCrypto.sha256Hex(binBytes);
       if (expectedSha.isNotEmpty && actualSha != expectedSha) {
@@ -1587,6 +1762,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       );
       if (res != null && res['rolled_back'] != true && releaseId.isNotEmpty) {
         _lastAppliedOtaReleaseId = releaseId;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('whysignage_last_ota_release_id', releaseId);
+        } catch (_) {}
       }
     } catch (_) {
       // Non-fatal OTA check failure
@@ -1635,6 +1814,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           asset,
           cache,
           edgeCacheUrl: _manifest?.deviceConfig?.edgeCacheUrl,
+          edgeCacheToken: _manifest?.deviceConfig?.edgeCacheToken,
         );
         if (await cache.hasVerifiedBlob(asset.sha256Hash) && mounted) {
           setState(() => _cacheRevision++);
@@ -2031,6 +2211,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                     initialDestinationId: ctrl.activeWayfinderDestId,
                     pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                     locale: ctrl.activeLocale,
+                    cache: _cache,
                     onLocaleChanged: ctrl.setLocale,
                     sessionResetVersion: ctrl.sessionResetVersion,
                     onInteraction: () => ctrl.touchActivity(
@@ -2067,6 +2248,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       onLocaleChanged: (loc) => setState(() => _onboardingLocale = loc),
       profileName: widget.profileName,
       branding: _cachedBranding,
+      showPocButton: kDebugMode || widget.startInPoc,
       onPairSubmit: _handlePairSubmit,
       onPollNow: _pollNow,
       onCancelPairing: _handleCancelPairing,

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
@@ -41,15 +42,46 @@ class SupervisorTelemetry {
 class SupervisorBridge {
   final Uri baseUri;
   final http.Client _client;
+  final String? helperToken;
   bool _available = false;
 
   SupervisorBridge({
     String endpoint = 'http://127.0.0.1:47890',
     http.Client? client,
+    this.helperToken,
   })  : baseUri = Uri.parse(endpoint),
         _client = client ?? http.Client();
 
   bool get isAvailable => _available;
+
+  Map<String, String> _authHeaders({bool json = false}) {
+    final headers = <String, String>{};
+    if (json) {
+      headers['Content-Type'] = 'application/json';
+    }
+    var token = (helperToken ?? '').trim();
+    if (token.isEmpty) {
+      token = (Platform.environment['WHYSIGNAGE_HELPER_TOKEN'] ?? '').trim();
+    }
+    if (token.isEmpty) {
+      final tokenFile = (Platform.environment['WHYSIGNAGE_HELPER_TOKEN_FILE'] ?? '').trim();
+      if (tokenFile.isNotEmpty) {
+        try {
+          final f = File(tokenFile);
+          if (f.existsSync()) {
+            token = f.readAsStringSync().trim();
+          }
+        } catch (_) {}
+      }
+    }
+    if (token.isEmpty) {
+      token = const String.fromEnvironment('WHYSIGNAGE_HELPER_TOKEN').trim();
+    }
+    if (token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    return headers;
+  }
 
   Future<bool> probe() async {
     try {
@@ -111,7 +143,7 @@ class SupervisorBridge {
       final resp = await _client
           .put(
             baseUri.replace(path: '/local/v1/ntp-server'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({'ntp_server': ntpServer.trim()}),
           )
           .timeout(const Duration(seconds: 2));
@@ -127,7 +159,7 @@ class SupervisorBridge {
       final resp = await _client
           .post(
             baseUri.replace(path: '/api/power/state'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({
               'display_on': displayOn,
               if (input != null && input.isNotEmpty) 'input': input,
@@ -146,7 +178,7 @@ class SupervisorBridge {
       final resp = await _client
           .put(
             baseUri.replace(path: '/api/power/schedule'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode(schedule.toJson()),
           )
           .timeout(const Duration(seconds: 2));
@@ -162,7 +194,7 @@ class SupervisorBridge {
       final resp = await _client
           .put(
             baseUri.replace(path: '/api/cache/policy'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode(policy.toJson()),
           )
           .timeout(const Duration(seconds: 2));
@@ -176,7 +208,10 @@ class SupervisorBridge {
     if (!_available && !await probe()) return null;
     try {
       final resp = await _client
-          .get(baseUri.replace(path: '/local/v1/ota/status'))
+          .get(
+            baseUri.replace(path: '/local/v1/ota/status'),
+            headers: _authHeaders(),
+          )
           .timeout(const Duration(seconds: 2));
       if (resp.statusCode != 200) return null;
       return jsonDecode(resp.body) as Map<String, dynamic>;
@@ -195,7 +230,7 @@ class SupervisorBridge {
       final resp = await _client
           .post(
             baseUri.replace(path: '/local/v1/ota/apply'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({
               'envelope': envelope,
               'pinned_server_pub_b64': pinnedServerPubB64,
@@ -216,7 +251,7 @@ class SupervisorBridge {
       final resp = await _client
           .post(
             baseUri.replace(path: '/local/v1/system/reboot'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({'mode': mode}),
           )
           .timeout(const Duration(seconds: 3));
@@ -235,7 +270,7 @@ class SupervisorBridge {
       final resp = await _client
           .post(
             baseUri.replace(path: '/local/v1/watchdog/heartbeat'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({
               if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
               if (templateId != null && templateId.isNotEmpty)
@@ -260,7 +295,7 @@ class SupervisorBridge {
       final resp = await _client
           .post(
             baseUri.replace(path: '/local/v1/shell/exec'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({
               'command': command,
               'timeout_sec': timeoutSec,
@@ -281,7 +316,7 @@ class SupervisorBridge {
       final resp = await _client
           .post(
             baseUri.replace(path: '/local/v1/shell/interrupt'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _authHeaders(json: true),
             body: jsonEncode({
               if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
             }),
@@ -293,11 +328,110 @@ class SupervisorBridge {
     }
   }
 
+  Future<Map<String, dynamic>?> openPty({
+    String? sessionId,
+    int cols = 80,
+    int rows = 24,
+  }) async {
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/shell/pty/open'),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({
+              if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+              'cols': cols,
+              'rows': rows,
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode != 200 && resp.statusCode != 201) return null;
+      return jsonDecode(resp.body) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> writePty(String sessionId, String data) async {
+    if (sessionId.isEmpty) return false;
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/shell/pty/input'),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'session_id': sessionId, 'data': data}),
+          )
+          .timeout(const Duration(seconds: 3));
+      return resp.statusCode == 200 || resp.statusCode == 202;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> resizePty(String sessionId, {int cols = 80, int rows = 24}) async {
+    if (sessionId.isEmpty) return false;
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/shell/pty/resize'),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'session_id': sessionId, 'cols': cols, 'rows': rows}),
+          )
+          .timeout(const Duration(seconds: 3));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> pollPty(String sessionId) async {
+    if (sessionId.isEmpty) return null;
+    if (!_available && !await probe()) return null;
+    try {
+      final resp = await _client
+          .get(
+            baseUri.replace(
+              path: '/local/v1/shell/pty/poll',
+              queryParameters: {'session_id': sessionId},
+            ),
+            headers: _authHeaders(),
+          )
+          .timeout(const Duration(seconds: 3));
+      if (resp.statusCode != 200) return null;
+      return jsonDecode(resp.body) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> closePty(String sessionId) async {
+    if (sessionId.isEmpty) return false;
+    if (!_available && !await probe()) return false;
+    try {
+      final resp = await _client
+          .post(
+            baseUri.replace(path: '/local/v1/shell/pty/close'),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'session_id': sessionId}),
+          )
+          .timeout(const Duration(seconds: 3));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<Map<String, dynamic>>?> fetchLogs({int tail = 200}) async {
     if (!_available && !await probe()) return null;
     try {
       final resp = await _client
-          .get(baseUri.replace(path: '/local/v1/logs', queryParameters: {'tail': '$tail'}))
+          .get(
+            baseUri.replace(path: '/local/v1/logs', queryParameters: {'tail': '$tail'}),
+            headers: _authHeaders(),
+          )
           .timeout(const Duration(seconds: 3));
       if (resp.statusCode != 200) return null;
       final decoded = jsonDecode(resp.body) as List<dynamic>;
@@ -311,7 +445,10 @@ class SupervisorBridge {
     if (!_available && !await probe()) return null;
     try {
       final resp = await _client
-          .get(baseUri.replace(path: '/local/v1/support-bundle.zip'))
+          .get(
+            baseUri.replace(path: '/local/v1/support-bundle.zip'),
+            headers: _authHeaders(),
+          )
           .timeout(const Duration(seconds: 10));
       if (resp.statusCode != 200) return null;
       return resp.bodyBytes;
