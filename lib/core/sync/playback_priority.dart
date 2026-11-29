@@ -325,6 +325,80 @@ class PlaybackPriorityEngine {
     return true;
   }
 
+  /// Evaluates ZoneOverride recurrence rules with 1:1 Go parity:
+  /// "", "daily", "always", "weekdays", "weekends", RFC5545 "RRULE:..." (BYDAY),
+  /// or comma-separated day tokens ("mon,wed,fri", "mo,we,fr", "0,6").
+  static bool matchesRecurrenceRule(String rule, int dartWeekday) {
+    final goWd = dartWeekday == DateTime.sunday ? 0 : dartWeekday; // 0=Sun..6=Sat
+    final r = rule.trim().toLowerCase();
+    if (r.isEmpty || r == 'daily' || r == 'always') {
+      return true;
+    }
+    if (r == 'weekdays') {
+      return goWd != 0 && goWd != 6;
+    }
+    if (r == 'weekends') {
+      return goWd == 0 || goWd == 6;
+    }
+
+    var daySpec = r;
+    if (r.startsWith('rrule:')) {
+      final parts = r.substring('rrule:'.length).split(';');
+      String? byDay;
+      for (final part in parts) {
+        if (part.startsWith('byday=')) {
+          byDay = part.substring('byday='.length);
+          break;
+        }
+      }
+      if (byDay == null) {
+        return true;
+      }
+      daySpec = byDay;
+    }
+
+    final allowed = <int>{};
+    for (final raw in daySpec.split(',')) {
+      final tok = raw.trim();
+      if (tok.isEmpty) continue;
+      switch (tok) {
+        case 'sun':
+        case 'su':
+        case '0':
+        case '7':
+          allowed.add(0);
+        case 'mon':
+        case 'mo':
+        case '1':
+          allowed.add(1);
+        case 'tue':
+        case 'tu':
+        case '2':
+          allowed.add(2);
+        case 'wed':
+        case 'we':
+        case '3':
+          allowed.add(3);
+        case 'thu':
+        case 'th':
+        case '4':
+          allowed.add(4);
+        case 'fri':
+        case 'fr':
+        case '5':
+          allowed.add(5);
+        case 'sat':
+        case 'sa':
+        case '6':
+          allowed.add(6);
+      }
+    }
+    if (allowed.isEmpty) {
+      return true;
+    }
+    return allowed.contains(goWd);
+  }
+
   static bool _isOverrideActive(
     DateTime utc,
     ZoneOverrideSpec ov, {
@@ -343,10 +417,8 @@ class PlaybackPriorityEngine {
       ov.timeMode,
       localUtcOffset: localUtcOffset,
     );
-    if (ov.recurrenceRule.trim().toLowerCase() == 'weekdays') {
-      if (eval.weekday == DateTime.saturday || eval.weekday == DateTime.sunday) {
-        return false;
-      }
+    if (!matchesRecurrenceRule(ov.recurrenceRule, eval.weekday)) {
+      return false;
     }
     if (ov.dailyStartHhmm.isNotEmpty && ov.dailyEndHhmm.isNotEmpty) {
       final hh = eval.hour.toString().padLeft(2, '0');

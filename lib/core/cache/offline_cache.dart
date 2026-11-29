@@ -65,6 +65,18 @@ class _CacheEntry {
       };
 }
 
+class _VerifiedBlobFingerprint {
+  final int sizeBytes;
+  final int modifiedMicros;
+  final String sampledChunkSha256;
+
+  const _VerifiedBlobFingerprint({
+    required this.sizeBytes,
+    required this.modifiedMicros,
+    required this.sampledChunkSha256,
+  });
+}
+
 /// Offline-First Content-Addressable Storage with Pre-Playback Integrity Gate,
 /// LRU smart space management, atomic tamper replacement, and server tombstone purging.
 class OfflineCache {
@@ -78,10 +90,15 @@ class OfflineCache {
   late final Directory _quarantineDir;
   late final File _indexFile;
   final Map<String, _CacheEntry> _entries = {};
+  final Map<String, _VerifiedBlobFingerprint> _verifiedFingerprints = {};
   final Set<String> _writingHashes = <String>{};
   final Set<String> _checkingWatchHashes = <String>{};
   StreamSubscription<FileSystemEvent>? _blobsWatchSub;
   bool _indexLoaded = false;
+  int fullHashVerificationCount = 0;
+  int fastPathVerificationHits = 0;
+
+  bool get isTamperWatchActive => _blobsWatchSub != null;
 
   OfflineCache(this.rootDir, {this.maxCacheBytes = defaultMaxCacheBytes}) {
     _blobsDir = Directory(p.join(rootDir.path, 'blobs'));
@@ -215,6 +232,7 @@ class OfflineCache {
     final dst = blobFileFor(norm);
     await dst.parent.create(recursive: true);
     final tmp = File(p.join(_tmpDir.path, '${DateTime.now().microsecondsSinceEpoch}_$norm'));
+    _verifiedFingerprints.remove(norm);
     _writingHashes.add(norm);
     try {
       await tmp.writeAsBytes(bytes, flush: true);
@@ -255,6 +273,7 @@ class OfflineCache {
       } catch (_) {}
     }
     _entries.remove(norm);
+    _verifiedFingerprints.remove(norm);
     await _saveIndex();
     return removed;
   }
@@ -284,6 +303,7 @@ class OfflineCache {
         }
       }
       _entries.remove(hash);
+      _verifiedFingerprints.remove(hash);
     }
 
     // Clean any quarantined remnants sharing those hash prefixes
@@ -412,6 +432,7 @@ class OfflineCache {
       await src.rename(dstPath);
     }
     _entries.remove(norm);
+    _verifiedFingerprints.remove(norm);
     await _saveIndex();
     return dstPath;
   }
@@ -439,6 +460,7 @@ class OfflineCache {
               _checkingWatchHashes.contains(norm)) {
             return;
           }
+          _verifiedFingerprints.remove(norm);
           _checkingWatchHashes.add(norm);
           try {
             final file = blobFileFor(norm);
@@ -464,6 +486,62 @@ class OfflineCache {
   Future<void> stopTamperWatch() async {
     await _blobsWatchSub?.cancel();
     _blobsWatchSub = null;
+    _verifiedFingerprints.clear();
+  }
+
+  Future<String> computeSampledChunkHash(
+    File file,
+    int sizeBytes, {
+    int chunkSize = 65536,
+  }) async {
+    final raf = await file.open();
+    try {
+      final header = utf8.encode('$sizeBytes:');
+      final buffer = <int>[...header];
+      if (sizeBytes <= chunkSize * 3) {
+        final full = await raf.read(sizeBytes);
+        buffer.addAll(full);
+      } else {
+        await raf.setPosition(0);
+        buffer.addAll(await raf.read(chunkSize));
+        await raf.setPosition((sizeBytes - chunkSize) ~/ 2);
+        buffer.addAll(await raf.read(chunkSize));
+        await raf.setPosition(sizeBytes - chunkSize);
+        buffer.addAll(await raf.read(chunkSize));
+      }
+      return SignageCrypto.sha256Hex(buffer);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  Future<bool> hasValidFastPathFingerprint(String sha256Hex, File file) async {
+    final norm = _normHash(sha256Hex);
+    final fp = _verifiedFingerprints[norm];
+    if (fp == null) return false;
+    final st = await file.stat();
+    if (st.size != fp.sizeBytes ||
+        st.modified.toUtc().microsecondsSinceEpoch != fp.modifiedMicros) {
+      _verifiedFingerprints.remove(norm);
+      return false;
+    }
+    final sampled = await computeSampledChunkHash(file, st.size);
+    if (sampled != fp.sampledChunkSha256) {
+      _verifiedFingerprints.remove(norm);
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> recordVerifiedFingerprint(String sha256Hex, File file) async {
+    final norm = _normHash(sha256Hex);
+    final st = await file.stat();
+    final sampled = await computeSampledChunkHash(file, st.size);
+    _verifiedFingerprints[norm] = _VerifiedBlobFingerprint(
+      sizeBytes: st.size,
+      modifiedMicros: st.modified.toUtc().microsecondsSinceEpoch,
+      sampledChunkSha256: sampled,
+    );
   }
 
   File get _brandingFile => File(p.join(rootDir.path, 'branding_cache.json'));
@@ -496,12 +574,21 @@ class OfflineCache {
   }
 }
 
-/// Pre-Playback Gate: verifies Ed25519 manifest signature AND file SHA-256 immediately before rendering.
+/// Pre-Playback Gate: verifies Ed25519 manifest signature AND file integrity immediately before rendering.
+/// Large video files (>= [largeFileFastPathBytes]) use FSEvents + metadata + sampled chunk verification
+/// after initial full SHA-256 verification to prevent clip-switch lag while maintaining integrity.
 class PrePlaybackGate {
+  static const int defaultLargeFileFastPathBytes = 16 * 1024 * 1024;
+
   final OfflineCache cache;
   final TamperReporter? onTamperDetected;
+  final int largeFileFastPathBytes;
 
-  const PrePlaybackGate({required this.cache, this.onTamperDetected});
+  const PrePlaybackGate({
+    required this.cache,
+    this.onTamperDetected,
+    this.largeFileFastPathBytes = defaultLargeFileFastPathBytes,
+  });
 
   Future<File> verifyAndPrepare({
     required SignedManifestEnvelope envelope,
@@ -511,12 +598,22 @@ class PrePlaybackGate {
     // 1. Verify signed manifest against pinned server Ed25519 key
     await SignageCrypto.verifySignedManifest(envelope, pinnedServerPubKey);
 
-    // 2. Verify local cached file SHA-256
+    // 2. Verify local cached file existence and integrity
     final expected = asset.sha256Hash.trim().toLowerCase();
     final file = cache.blobFileFor(expected);
     if (!await file.exists()) {
       throw FileSystemException('Asset not cached locally', file.path);
     }
+    final st = await file.stat();
+    if (cache.isTamperWatchActive && st.size >= largeFileFastPathBytes) {
+      if (await cache.hasValidFastPathFingerprint(expected, file)) {
+        cache.fastPathVerificationHits++;
+        await cache.touchBlob(expected, sizeBytes: st.size);
+        return file;
+      }
+    }
+
+    cache.fullHashVerificationCount++;
     final actual = await SignageCrypto.sha256File(file);
     if (actual != expected) {
       final qPath = await cache.quarantineBlob(expected, reason: 'pre_playback_tamper');
@@ -533,7 +630,10 @@ class PrePlaybackGate {
       throw TamperDetectedException(event);
     }
 
-    await cache.touchBlob(expected, sizeBytes: await file.length());
+    if (st.size >= largeFileFastPathBytes) {
+      await cache.recordVerifiedFingerprint(expected, file);
+    }
+    await cache.touchBlob(expected, sizeBytes: st.size);
     return file;
   }
 }
