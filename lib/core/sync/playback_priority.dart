@@ -43,18 +43,46 @@ class PlaybackPriorityEngine {
     return nowUtc.toLocal();
   }
 
+  static DateTime? parseAssetTimestampUtc(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed == null) return null;
+    return parsed.toUtc();
+  }
+
+  static bool isAssetValidAt(DateTime nowUtc, AssetSpec asset) {
+    final utc = nowUtc.toUtc();
+    final validFrom = parseAssetTimestampUtc(asset.validFrom);
+    if (validFrom != null && utc.isBefore(validFrom)) {
+      return false;
+    }
+    final expiresAt = parseAssetTimestampUtc(asset.expiresAt);
+    if (expiresAt != null && !utc.isBefore(expiresAt)) {
+      return false;
+    }
+    return true;
+  }
+
   static PlaybackDecision resolveZonePlayback({
     required DateTime nowUtc,
     required String zoneId,
     required List<ZoneOverrideSpec> overrides,
     PlaylistSpec? basePlaylist,
     Duration? localUtcOffset,
+    Map<String, AssetSpec>? assetsById,
   }) {
     final utc = nowUtc.toUtc();
     final matching = <ZoneOverrideSpec>[];
     for (final ov in overrides) {
       if (!ov.enabled) continue;
       if (ov.zoneId != zoneId && ov.zoneId != '*') continue;
+      if (assetsById != null && ov.mediaId != null && ov.mediaId!.isNotEmpty) {
+        final asset = assetsById[ov.mediaId!];
+        if (asset != null && !isAssetValidAt(utc, asset)) {
+          continue;
+        }
+      }
       if (_isOverrideActive(utc, ov, localUtcOffset: localUtcOffset)) {
         matching.add(ov);
       }
@@ -76,6 +104,7 @@ class PlaybackPriorityEngine {
               utc,
               it,
               localUtcOffset: localUtcOffset,
+              assetsById: assetsById,
             ),
           )
           .toList()
@@ -182,7 +211,14 @@ class PlaybackPriorityEngine {
     DateTime utc,
     PlaylistItemSpec item, {
     Duration? localUtcOffset,
+    Map<String, AssetSpec>? assetsById,
   }) {
+    if (assetsById != null && item.mediaId != null && item.mediaId!.isNotEmpty) {
+      final asset = assetsById[item.mediaId!];
+      if (asset != null && !isAssetValidAt(utc, asset)) {
+        return false;
+      }
+    }
     final rule = item.scheduleRule;
     if (rule == null) return true;
     final eval = _evalClock(

@@ -95,6 +95,7 @@ class WhySignageApp extends StatefulWidget {
   final Map<String, String> gpioPaths;
   final List<String> serialPaths;
   final String profileName;
+  final String displayOutput;
 
   const WhySignageApp({
     super.key,
@@ -107,6 +108,7 @@ class WhySignageApp extends StatefulWidget {
     this.gpioPaths = const {},
     this.serialPaths = const [],
     this.profileName = '',
+    this.displayOutput = '',
   });
 
   @override
@@ -506,7 +508,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.21.0',
+        'app_version': '2.22.0',
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
         'utc_offset_min': localNow.timeZoneOffset.inMinutes,
@@ -1070,9 +1072,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
     final conn = ServerConnector(identity: id);
     try {
-      final env = await conn.fetchSignedManifest();
+      final env = await conn.fetchSignedManifest(displayOutput: widget.displayOutput);
       final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
-      final verified = await SignageCrypto.verifySignedManifest(env, pinnedPub);
+      final verified = (await SignageCrypto.verifySignedManifest(env, pinnedPub))
+          .forDisplayOutput(widget.displayOutput);
 
       if (verified.purgedAssetHashes.isNotEmpty) {
         await cache.purgeHashes(verified.purgedAssetHashes);

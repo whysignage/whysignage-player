@@ -613,6 +613,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       zoneId: widget.zone.id,
       overrides: widget.zoneOverrides,
       basePlaylist: widget.playlist,
+      assetsById: widget.assetsById,
     );
 
     if (decision.priority == PlaybackPriorityEngine.priorityFallback) {
@@ -677,7 +678,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
     } else {
       final pl = widget.playlist!;
       final activeItems = pl.items
-          .where((it) => PlaybackPriorityEngine.isPlaylistItemActive(now, it))
+          .where(
+            (it) => PlaybackPriorityEngine.isPlaylistItemActive(
+              now,
+              it,
+              assetsById: widget.assetsById,
+            ),
+          )
           .toList()
         ..sort((a, b) => a.order.compareTo(b.order));
       if (activeItems.isEmpty) {

@@ -401,6 +401,7 @@ class Manifest {
   final List<String> allowedActions;
   final List<String> purgedAssetHashes;
   final bool hasLocation;
+  final List<DisplayOutputSpec> displayOutputs;
 
   const Manifest({
     required this.version,
@@ -425,7 +426,63 @@ class Manifest {
     this.allowedActions = const [],
     this.purgedAssetHashes = const [],
     this.hasLocation = false,
+    this.displayOutputs = const [],
   });
+
+  DisplayOutputSpec? findDisplayOutput(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return null;
+    final lower = trimmed.toLowerCase();
+    for (final o in displayOutputs) {
+      if (o.outputPort.toLowerCase() == lower || o.id == trimmed) {
+        return o;
+      }
+    }
+    return null;
+  }
+
+  TemplateSpec? templateById(String id) {
+    if (id.isEmpty) return null;
+    if (template.id == id) return template;
+    for (final t in extraTemplates) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Manifest forDisplayOutput(String? displayOutput) {
+    final q = displayOutput?.trim() ?? '';
+    if (q.isEmpty) return this;
+    final out = findDisplayOutput(q);
+    if (out == null || !out.enabled || out.templateId.isEmpty) return this;
+    final target = templateById(out.templateId);
+    if (target == null || target.id == template.id) return this;
+    return Manifest(
+      version: version,
+      manifestId: manifestId,
+      workspaceId: workspaceId,
+      deviceId: deviceId,
+      issuedAtUtc: issuedAtUtc,
+      locale: locale,
+      template: target,
+      extraTemplates: extraTemplates,
+      templateSchedules: templateSchedules,
+      playlists: playlists,
+      assets: assets,
+      zoneOverrides: zoneOverrides,
+      deviceConfig: deviceConfig,
+      bandwidthPolicy: bandwidthPolicy,
+      powerSchedule: powerSchedule,
+      fallback: fallback,
+      dataSources: dataSources,
+      videowallTile: null,
+      wayfinderBuildings: wayfinderBuildings,
+      allowedActions: allowedActions,
+      purgedAssetHashes: purgedAssetHashes,
+      hasLocation: hasLocation,
+      displayOutputs: displayOutputs,
+    );
+  }
 
   factory Manifest.fromJson(Map<String, dynamic> json) {
     return Manifest(
@@ -493,6 +550,9 @@ class Manifest {
               .map((e) => e.toString())
               .toList(),
       hasLocation: json['has_location'] as bool? ?? false,
+      displayOutputs: ((json['display_outputs'] as List<dynamic>?) ?? const [])
+          .map((e) => DisplayOutputSpec.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 
@@ -528,6 +588,8 @@ class Manifest {
         if (purgedAssetHashes.isNotEmpty)
           'purged_asset_hashes': purgedAssetHashes,
         if (hasLocation) 'has_location': hasLocation,
+        if (displayOutputs.isNotEmpty)
+          'display_outputs': displayOutputs.map((o) => o.toJson()).toList(),
       };
 }
 
@@ -1146,6 +1208,8 @@ class AssetSpec {
   final List<String> tags;
   final bool hasAudio;
   final ChromaKeySpec? chromaKey;
+  final String? validFrom;
+  final String? expiresAt;
 
   const AssetSpec({
     required this.id,
@@ -1158,6 +1222,8 @@ class AssetSpec {
     this.tags = const [],
     this.hasAudio = false,
     this.chromaKey,
+    this.validFrom,
+    this.expiresAt,
   });
 
   factory AssetSpec.fromJson(Map<String, dynamic> json) {
@@ -1176,6 +1242,12 @@ class AssetSpec {
       chromaKey: json['chroma_key'] != null
           ? ChromaKeySpec.fromJson(json['chroma_key'] as Map<String, dynamic>)
           : null,
+      validFrom: (json['valid_from'] as String?)?.trim().isNotEmpty == true
+          ? (json['valid_from'] as String).trim()
+          : null,
+      expiresAt: (json['expires_at'] as String?)?.trim().isNotEmpty == true
+          ? (json['expires_at'] as String).trim()
+          : null,
     );
   }
 
@@ -1190,5 +1262,57 @@ class AssetSpec {
         if (tags.isNotEmpty) 'tags': tags,
         if (hasAudio) 'has_audio': hasAudio,
         if (chromaKey != null) 'chroma_key': chromaKey!.toJson(),
+        if (validFrom != null && validFrom!.isNotEmpty) 'valid_from': validFrom,
+        if (expiresAt != null && expiresAt!.isNotEmpty) 'expires_at': expiresAt,
+      };
+}
+
+class DisplayOutputSpec {
+  final String id;
+  final String outputPort;
+  final String name;
+  final String templateId;
+  final String resolution;
+  final String orientation;
+  final int xOffset;
+  final int yOffset;
+  final bool enabled;
+
+  const DisplayOutputSpec({
+    required this.id,
+    required this.outputPort,
+    this.name = '',
+    this.templateId = '',
+    this.resolution = '',
+    this.orientation = 'landscape',
+    this.xOffset = 0,
+    this.yOffset = 0,
+    this.enabled = true,
+  });
+
+  factory DisplayOutputSpec.fromJson(Map<String, dynamic> json) {
+    return DisplayOutputSpec(
+      id: json['id'] as String? ?? '',
+      outputPort: json['output_port'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      templateId: json['template_id'] as String? ?? '',
+      resolution: json['resolution'] as String? ?? '',
+      orientation: json['orientation'] as String? ?? 'landscape',
+      xOffset: (json['x_offset'] as num?)?.toInt() ?? 0,
+      yOffset: (json['y_offset'] as num?)?.toInt() ?? 0,
+      enabled: json['enabled'] as bool? ?? true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'output_port': outputPort,
+        if (name.isNotEmpty) 'name': name,
+        if (templateId.isNotEmpty) 'template_id': templateId,
+        if (resolution.isNotEmpty) 'resolution': resolution,
+        if (orientation.isNotEmpty) 'orientation': orientation,
+        if (xOffset != 0) 'x_offset': xOffset,
+        if (yOffset != 0) 'y_offset': yOffset,
+        'enabled': enabled,
       };
 }

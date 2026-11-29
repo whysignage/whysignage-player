@@ -127,10 +127,12 @@ class ServerConnector {
     );
   }
 
-  Future<SignedManifestEnvelope> fetchSignedManifest() async {
+  Future<SignedManifestEnvelope> fetchSignedManifest({String? displayOutput}) async {
+    final trimmedOutput = displayOutput?.trim() ?? '';
     final resp = await send(
       method: 'GET',
       path: '/api/v1/device/manifest',
+      queryParameters: trimmedOutput.isNotEmpty ? {'output': trimmedOutput} : null,
       signAsDevice: true,
     );
     if (resp.statusCode != 200) {

@@ -8,28 +8,31 @@ import 'core/triggers/hardware_trigger_watcher.dart';
 
 const bool _pocLinux = bool.fromEnvironment('POC_LINUX', defaultValue: false);
 const String _defineProfile = String.fromEnvironment('WHYSIGNAGE_PROFILE', defaultValue: '');
+const String _defineOutput = String.fromEnvironment('WHYSIGNAGE_OUTPUT', defaultValue: '');
 
-String _resolveProfile(List<String> args) {
+String _resolveArgOrEnv(List<String> args, String argPrefix, String envKey, String defineVal) {
   for (final arg in args) {
-    if (arg.startsWith('--profile=')) {
-      final value = arg.substring('--profile='.length).trim();
+    if (arg.startsWith(argPrefix)) {
+      final value = arg.substring(argPrefix.length).trim();
       if (value.isNotEmpty) return value;
     }
   }
-  final env = (Platform.environment['WHYSIGNAGE_PROFILE'] ?? '').trim();
+  final env = (Platform.environment[envKey] ?? '').trim();
   if (env.isNotEmpty) return env;
-  return _defineProfile.trim();
+  return defineVal.trim();
 }
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
-  final profile = _resolveProfile(args);
+  final profile = _resolveArgOrEnv(args, '--profile=', 'WHYSIGNAGE_PROFILE', _defineProfile);
+  final displayOutput = _resolveArgOrEnv(args, '--output=', 'WHYSIGNAGE_OUTPUT', _defineOutput);
   final hwConfig = parseHardwareTriggerConfig(args: args, env: Platform.environment);
   runApp(
     WhySignageApp(
       startInPoc: _pocLinux,
       profileName: profile,
+      displayOutput: displayOutput,
       gpioPaths: hwConfig.gpioPaths,
       serialPaths: hwConfig.serialPaths,
     ),
