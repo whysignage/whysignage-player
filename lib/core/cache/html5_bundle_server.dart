@@ -52,7 +52,7 @@ const String kWhySignageSdkJs = r'''
   }
   var fallback = {
     __initialized: true,
-    version: '2.26.0',
+    version: '2.28.0',
     post: postBridge,
     request: requestBridge,
     switchPlaylist: function (id, zone) {
@@ -111,17 +111,19 @@ const String kWhySignageSdkJs = r'''
       emit: function (name, data) { return fallback.emitEvent(name, data); }
     },
     storage: {
-      get: function (key) { return requestBridge('kv.get', { key: String(key || '') }); },
-      set: function (key, value) { return requestBridge('kv.set', { key: String(key || ''), value: value === undefined ? null : value }); },
-      remove: function (key) { return requestBridge('kv.remove', { key: String(key || '') }); },
-      delete: function (key) { return requestBridge('kv.delete', { key: String(key || '') }); },
-      clear: function () { return requestBridge('kv.clear', {}); }
+      get: function (key) { return requestBridge('storage.get', { key: String(key || '') }); },
+      set: function (key, value) { return requestBridge('storage.set', { key: String(key || ''), value: value === undefined ? null : value }); },
+      remove: function (key) { return requestBridge('storage.delete', { key: String(key || '') }); },
+      delete: function (key) { return requestBridge('storage.delete', { key: String(key || '') }); },
+      list: function () { return requestBridge('storage.list', {}); },
+      clear: function () { return requestBridge('storage.clear', {}); }
     },
     kv: {
       get: function (key) { return requestBridge('kv.get', { key: String(key || '') }); },
       set: function (key, value) { return requestBridge('kv.set', { key: String(key || ''), value: value === undefined ? null : value }); },
       remove: function (key) { return requestBridge('kv.remove', { key: String(key || '') }); },
       delete: function (key) { return requestBridge('kv.delete', { key: String(key || '') }); },
+      list: function () { return requestBridge('kv.list', {}); },
       clear: function () { return requestBridge('kv.clear', {}); }
     },
     http: {
@@ -135,8 +137,27 @@ const String kWhySignageSdkJs = r'''
         });
       }
     },
+    network: {
+      http: function (opts) {
+        opts = opts || {};
+        return requestBridge('network.http', {
+          url: String(opts.url || ''),
+          method: String(opts.method || 'GET').toUpperCase(),
+          headers: opts.headers || {},
+          body: opts.body === undefined ? null : opts.body
+        });
+      }
+    },
     ai: {
-      getTelemetry: function () { return requestBridge('ai.getTelemetry', {}); }
+      getTelemetry: function () { return requestBridge('ai.getTelemetry', {}); },
+      reportPresence: function (occupancyCount, dwellMsAvg, extra) {
+        var payload = Object.assign({
+          sensor_kind: 'vision_anonymous',
+          occupancy_count: Number(occupancyCount || 0),
+          dwell_ms_avg: Number(dwellMsAvg || 0)
+        }, extra || {});
+        return postBridge('ai.vision.anonymous', payload);
+      }
     },
     sensors: {
       getState: function () { return requestBridge('sensors.getState', {}); },
@@ -146,6 +167,9 @@ const String kWhySignageSdkJs = r'''
           payload: typeof payload === 'string' ? payload : JSON.stringify(payload || {})
         });
       }
+    },
+    videowall: {
+      syncStatus: function () { return requestBridge('videowall.syncStatus', {}); }
     }
   };
   for (var k in fallback) {
@@ -160,6 +184,64 @@ const String kWhySignageSdkJs = r'''
     window.dispatchEvent(new CustomEvent('whysignage:ready', { detail: { version: existing.version } }));
   } catch (_) {}
 })();
+''';
+
+/// Minimal self-contained WebRTC WHEP player served over local loopback for low-latency streams.
+const String kWhySignageWhepHtml = r'''<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+</style>
+</head>
+<body>
+<video id="whep-video" autoplay playsinline muted></video>
+<script>
+(function () {
+  var videoEl = document.getElementById('whep-video');
+  var params = new URLSearchParams(window.location.search);
+  var endpoint = params.get('url') || '';
+  var retryDelay = 1500;
+  var pc = null;
+  async function connect() {
+    if (!endpoint) return;
+    if (pc) { try { pc.close(); } catch (_) {} pc = null; }
+    try {
+      pc = new RTCPeerConnection({ iceServers: [] });
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+      pc.ontrack = function (ev) {
+        if (ev.streams && ev.streams[0]) videoEl.srcObject = ev.streams[0];
+      };
+      pc.onconnectionstatechange = function () {
+        if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'disconnected')) {
+          setTimeout(connect, retryDelay);
+        }
+      };
+      var offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      var resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp' },
+        body: offer.sdp || ''
+      });
+      if (!resp.ok) throw new Error('WHEP HTTP ' + resp.status);
+      var answerSdp = await resp.text();
+      await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+      retryDelay = 1500;
+    } catch (_) {
+      setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15000);
+    }
+  }
+  connect();
+})();
+</script>
+</body>
+</html>
 ''';
 
 /// Extracts a standard ZIP archive (Store method 0 and Deflate method 8) into [destDir]
@@ -296,6 +378,33 @@ class LocalHtml5BundleServer {
     _proxyFallback = relayFallback;
   }
 
+  /// Detects WebRTC WHEP endpoints (`whep://`, `webrtc://`, or HTTPS URL ending in `/whep`).
+  static bool isWhepStreamUrl(String? rawUrl) {
+    final trimmed = (rawUrl ?? '').trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('whep://') || lower.startsWith('webrtc://')) {
+      return true;
+    }
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null) return false;
+    final cleanPath = parsed.path.toLowerCase().replaceAll(RegExp(r'/+$'), '');
+    return cleanPath == '/whep' || cleanPath.endsWith('/whep');
+  }
+
+  /// Builds a local loopback `/__whysignage_whep.html?url=...` player URL for low-latency WebRTC WHEP streams.
+  Future<String> buildWhepPlayerUrl(String rawStreamUrl) async {
+    var target = rawStreamUrl.trim();
+    final lower = target.toLowerCase();
+    if (lower.startsWith('whep://')) {
+      target = 'https://${target.substring('whep://'.length)}';
+    } else if (lower.startsWith('webrtc://')) {
+      target = 'https://${target.substring('webrtc://'.length)}';
+    }
+    final uri = await ensureStarted();
+    return '${uri.toString()}/__whysignage_whep.html?url=${Uri.encodeQueryComponent(target)}';
+  }
+
   /// Rewrites relative device endpoints (`/api/v1/device/auth-proxy/...`) to localhost signed loopback URLs.
   Future<String> resolveSignedProxyUrl(String rawUrl) async {
     final trimmed = rawUrl.trim();
@@ -308,7 +417,7 @@ class LocalHtml5BundleServer {
       return '${uri.toString()}/auth-proxy/$rest';
     }
     if (trimmed.startsWith('/api/v1/device/')) {
-      return '${uri.toString()}/device-proxy$trimmed';
+      return '${uri.toString()}$trimmed';
     }
     return trimmed;
   }
@@ -417,6 +526,13 @@ class LocalHtml5BundleServer {
         await req.response.close();
         return;
       }
+      if (pathStr == '/__whysignage_whep.html') {
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.set('Content-Type', 'text/html; charset=utf-8');
+        req.response.write(kWhySignageWhepHtml);
+        await req.response.close();
+        return;
+      }
 
       if (pathStr == '/edge-sensor' && req.method.toUpperCase() == 'POST') {
         final rawBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
@@ -437,7 +553,27 @@ class LocalHtml5BundleServer {
         return;
       }
 
-      if (pathStr.startsWith('/auth-proxy/') || pathStr.startsWith('/device-proxy/')) {
+      if (pathStr.startsWith('/auth-proxy/') ||
+          pathStr.startsWith('/device-proxy/') ||
+          pathStr.startsWith('/api/v1/device/')) {
+        var isTraversal = pathStr.contains('..') || pathStr.contains('\x00');
+        if (!isTraversal) {
+          try {
+            final decoded1 = Uri.decodeFull(pathStr);
+            final decoded2 = Uri.decodeFull(decoded1);
+            isTraversal = decoded1.contains('..') ||
+                decoded1.contains('\x00') ||
+                decoded2.contains('..') ||
+                decoded2.contains('\x00');
+          } catch (_) {
+            isTraversal = true;
+          }
+        }
+        if (isTraversal) {
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
         await _handleSignedProxy(req, pathStr);
         return;
       }
@@ -582,10 +718,12 @@ class LocalHtml5BundleServer {
     }
     final upstreamPath = pathStr.startsWith('/auth-proxy/')
         ? '/api/v1/device/auth-proxy/${pathStr.substring('/auth-proxy/'.length)}'
-        : () {
-            final raw = pathStr.substring('/device-proxy'.length);
-            return raw.startsWith('/api/') ? raw : '/api/v1/device$raw';
-          }();
+        : pathStr.startsWith('/api/v1/device/')
+            ? pathStr
+            : () {
+                final raw = pathStr.substring('/device-proxy'.length);
+                return raw.startsWith('/api/') ? raw : '/api/v1/device$raw';
+              }();
     final bodyBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
     final fwdHeaders = <String, String>{};
     for (final h in const ['cookie', 'accept', 'content-type', 'x-requested-with']) {

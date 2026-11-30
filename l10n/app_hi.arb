@@ -1,0 +1,10 @@
+{
+  "@@locale": "hi",
+  "appTitle": "WhySignage प्लेयर",
+  "waitingContent": "प्रकाशित सामग्री की प्रतीक्षा • ऑफ़लाइन-प्रथम मोड सक्रिय",
+  "qrScanButton": "QR स्कैन करें",
+  "standbyBanner": "स्टैंडबाय • डिस्प्ले बंद",
+  "pdfWaitingDownload": "PDF डाउनलोड की प्रतीक्षा में",
+  "wayfinderTitle": "Wayfinder मानचित्र",
+  "wayfinderWaitingSync": "भवन सिंक की प्रतीक्षा में"
+}

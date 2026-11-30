@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -21,6 +22,7 @@ class SignageWebView extends StatefulWidget {
 
   final String url;
   final String baseUrl;
+  final String zoneId;
   final bool interactive;
   final List<String> allowedActions;
   final DeeplinkHandler? onDeeplink;
@@ -32,6 +34,7 @@ class SignageWebView extends StatefulWidget {
     super.key,
     required this.url,
     this.baseUrl = '',
+    this.zoneId = 'main',
     this.interactive = false,
     this.allowedActions = const [],
     this.onDeeplink,
@@ -40,17 +43,247 @@ class SignageWebView extends StatefulWidget {
     this.sessionResetVersion = 0,
   });
 
+  /// Optional directory override for zone-scoped persistent bridge KV storage (useful in tests).
+  static Directory? kvStorageDirOverride;
+  static final Map<String, Map<String, dynamic>> _kvStoreByZone = <String, Map<String, dynamic>>{};
+
+  static String _sanitizeZoneKey(String zoneId) {
+    final clean = zoneId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return clean.isEmpty ? 'main' : clean;
+  }
+
+  static File _kvFileForZone(String zoneId) {
+    final dir = kvStorageDirOverride ?? Directory('${Directory.systemTemp.path}/whysignage_webview_kv');
+    return File('${dir.path}/zone_${_sanitizeZoneKey(zoneId)}.json');
+  }
+
+  static Future<Map<String, dynamic>> _loadZoneKv(String zoneId) async {
+    final key = _sanitizeZoneKey(zoneId);
+    final existing = _kvStoreByZone[key];
+    if (existing != null) return existing;
+    final file = _kvFileForZone(key);
+    final loaded = <String, dynamic>{};
+    try {
+      if (await file.exists()) {
+        final raw = await file.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((k, v) => loaded[k.toString()] = v);
+        }
+      }
+    } catch (_) {}
+    _kvStoreByZone[key] = loaded;
+    return loaded;
+  }
+
+  static Future<void> _persistZoneKv(String zoneId, Map<String, dynamic> map) async {
+    final key = _sanitizeZoneKey(zoneId);
+    _kvStoreByZone[key] = map;
+    try {
+      final file = _kvFileForZone(key);
+      await file.parent.create(recursive: true);
+      await file.writeAsString(jsonEncode(map), flush: true);
+    } catch (_) {}
+  }
+
+  /// Strictly enforces zero-trust deny-by-default permissions for sensitive bridge capabilities.
   static bool isBridgeActionAllowed(Uri uri, List<String> allowedActions) {
+    if (allowedActions.isEmpty) return false;
+    final cleanAllowed = allowedActions
+        .map((a) => a.trim().toLowerCase())
+        .where((a) => a.isNotEmpty)
+        .toSet();
+    if (cleanAllowed.contains('*')) return true;
+
     final host = uri.host.toLowerCase();
-    if (host == 'ai' || host == 'sensors' || host == 'kv' || host == 'http') {
-      if (allowedActions.isEmpty) return true;
-      return allowedActions.any((a) {
-            final clean = a.trim().toLowerCase();
-            return clean == host || clean == '$host.*' || clean == '*';
-          }) ||
-          InteractiveController.isActionAllowed(uri, allowedActions);
+    final segs = uri.pathSegments.map((s) => s.toLowerCase()).join('.');
+    final full = segs.isEmpty ? host : '$host.$segs';
+
+    if (host == 'ai') {
+      return cleanAllowed.any(
+        (a) => a == 'ai' || a == 'ai.*' || a == 'ai.vision.anonymous' || a == 'ai.voice.local' || a == full,
+      );
+    }
+    if (host == 'sensors') {
+      return cleanAllowed.any(
+        (a) => a == 'sensors' || a == 'sensors.*' || a == 'sensors.read' || a == full,
+      );
+    }
+    if (host == 'kv' || host == 'storage') {
+      if (cleanAllowed.any((a) => a == 'kv' || a == 'kv.*' || a == 'storage' || a == 'storage.*' || a == full)) {
+        return true;
+      }
+      if (full.startsWith('storage.') && cleanAllowed.contains('kv.${full.substring(8)}')) {
+        return true;
+      }
+      if (full.startsWith('kv.') && cleanAllowed.contains('storage.${full.substring(3)}')) {
+        return true;
+      }
+      return false;
+    }
+    if (host == 'http' || host == 'network') {
+      return cleanAllowed.any(
+        (a) => a == 'http' || a == 'http.*' || a == 'http.fetch' || a == 'network' || a == 'network.*' || a == 'network.http' || a == full,
+      );
+    }
+    if (host == 'videowall' || host == 'sync') {
+      return cleanAllowed.any(
+        (a) => a == 'videowall' || a == 'videowall.*' || a == 'sync' || a == 'sync.*' || a == full,
+      );
     }
     return InteractiveController.isActionAllowed(uri, allowedActions);
+  }
+
+  /// Checks whether an [InternetAddress] is loopback, private, link-local, metadata, ULA, or CGNAT.
+  static bool isPrivateOrReservedIp(InternetAddress addr) {
+    final raw = addr.rawAddress;
+    if (addr.type == InternetAddressType.IPv4 && raw.length == 4) {
+      final b0 = raw[0];
+      final b1 = raw[1];
+      if (b0 == 0 || b0 == 10 || b0 == 127) return true;
+      if (b0 == 169 && b1 == 254) return true;
+      if (b0 == 172 && b1 >= 16 && b1 <= 31) return true;
+      if (b0 == 192 && b1 == 168) return true;
+      if (b0 == 100 && b1 >= 64 && b1 <= 127) return true;
+      if (b0 >= 224) return true;
+      return false;
+    }
+    if (addr.type == InternetAddressType.IPv6 && raw.length == 16) {
+      final isZero = raw.every((b) => b == 0);
+      if (isZero) return true;
+      final isLoopback = raw.take(15).every((b) => b == 0) && raw[15] == 1;
+      if (isLoopback) return true;
+      // IPv4-mapped IPv6 ::ffff:a.b.c.d
+      final isV4Mapped =
+          raw.take(10).every((b) => b == 0) && raw[10] == 0xff && raw[11] == 0xff;
+      if (isV4Mapped) {
+        final v4 = InternetAddress.fromRawAddress(Uint8List.fromList(raw.sublist(12)));
+        return isPrivateOrReservedIp(v4);
+      }
+      // Link-local fe80::/10
+      if (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) return true;
+      // ULA fc00::/7
+      if ((raw[0] & 0xfe) == 0xfc) return true;
+      // Multicast ff00::/8
+      if (raw[0] == 0xff) return true;
+      return false;
+    }
+    return true;
+  }
+
+  /// Synchronous syntactic SSRF check prior to DNS resolution.
+  static bool isSafeBridgeHttpUri(Uri? uri) {
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    var host = uri.host.trim().toLowerCase();
+    if (host.isEmpty) return false;
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    if (host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')) {
+      return false;
+    }
+    final parsed = InternetAddress.tryParse(host);
+    if (parsed != null && isPrivateOrReservedIp(parsed)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Default bridge request handler for zone-scoped KV/storage, SSRF-guarded HTTP, and fallback telemetry.
+  static Future<dynamic> handleDefaultBridgeRequest(
+    String action,
+    Map<String, dynamic> params, {
+    String zoneId = 'main',
+  }) async {
+    switch (action) {
+      case 'kv.get':
+      case 'storage.get':
+        final store = await _loadZoneKv(zoneId);
+        final key = (params['key'] ?? '').toString();
+        return store[key];
+      case 'kv.set':
+      case 'storage.set':
+        final store = await _loadZoneKv(zoneId);
+        final key = (params['key'] ?? '').toString();
+        store[key] = params['value'];
+        await _persistZoneKv(zoneId, store);
+        return true;
+      case 'kv.remove':
+      case 'kv.delete':
+      case 'storage.remove':
+      case 'storage.delete':
+        final store = await _loadZoneKv(zoneId);
+        final key = (params['key'] ?? '').toString();
+        store.remove(key);
+        await _persistZoneKv(zoneId, store);
+        return true;
+      case 'kv.clear':
+      case 'storage.clear':
+        final store = await _loadZoneKv(zoneId);
+        store.clear();
+        await _persistZoneKv(zoneId, store);
+        return true;
+      case 'kv.list':
+      case 'storage.list':
+        final store = await _loadZoneKv(zoneId);
+        return store.keys.toList()..sort();
+      case 'ai.getTelemetry':
+        return <String, dynamic>{'active': false, 'occupancy_count': 0};
+      case 'sensors.getState':
+        return <String, dynamic>{'sensors': const <String, dynamic>{}};
+      case 'videowall.syncStatus':
+        return <String, dynamic>{
+          'synced': false,
+          'offset_ms': 0,
+          'clock_utc_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
+        };
+      case 'http.fetch':
+      case 'network.http':
+        final rawUrl = (params['url'] ?? '').toString().trim();
+        final uri = Uri.tryParse(rawUrl);
+        if (!isSafeBridgeHttpUri(uri)) {
+          throw StateError('Blocked unsafe HTTP bridge target: $rawUrl');
+        }
+        final cleanHost = uri!.host.replaceAll('[', '').replaceAll(']', '');
+        if (InternetAddress.tryParse(cleanHost) == null) {
+          final resolved = await InternetAddress.lookup(cleanHost);
+          if (resolved.isEmpty || resolved.any(isPrivateOrReservedIp)) {
+            throw StateError('Blocked private/reserved DNS target: $cleanHost');
+          }
+        }
+        final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+        try {
+          final method = (params['method'] ?? 'GET').toString().toUpperCase();
+          final req = await client.openUrl(method, uri);
+          req.followRedirects = false;
+          final hdrs = params['headers'];
+          if (hdrs is Map) {
+            hdrs.forEach((k, v) {
+              if (v != null) req.headers.set(k.toString(), v.toString());
+            });
+          }
+          final body = params['body'];
+          if (body != null) {
+            req.write(body is String ? body : jsonEncode(body));
+          }
+          final resp = await req.close();
+          final bytes = await resp.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+          return <String, dynamic>{
+            'status': resp.statusCode,
+            'ok': resp.statusCode >= 200 && resp.statusCode < 300,
+            'body': utf8.decode(bytes, allowMalformed: true),
+          };
+        } finally {
+          client.close(force: true);
+        }
+      default:
+        throw UnsupportedError('Unsupported bridge request: $action');
+    }
   }
 
   /// Resolves relative paths (e.g. `/api/v1/device/html5/...`) against [baseUrl].
@@ -142,11 +375,11 @@ class SignageWebView extends StatefulWidget {
 }
 
 class _SignageWebViewState extends State<SignageWebView> {
-  static final Map<String, dynamic> _localKvStore = <String, dynamic>{};
   WebViewController? _controller;
 
   bool get _supportsInlineWebView =>
-      Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows;
+      WebViewPlatform.instance != null &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows);
 
   void _handleBridgeRawMessage(String raw) {
     try {
@@ -191,74 +424,15 @@ class _SignageWebViewState extends State<SignageWebView> {
       if (widget.onBridgeRequest != null) {
         result = await widget.onBridgeRequest!(action, params);
       } else {
-        result = await _handleDefaultBridgeRequest(action, params);
+        result = await SignageWebView.handleDefaultBridgeRequest(
+          action,
+          params,
+          zoneId: widget.zoneId,
+        );
       }
       _resolveJsBridge(requestId, null, result);
     } catch (err) {
       _resolveJsBridge(requestId, err.toString(), null);
-    }
-  }
-
-  Future<dynamic> _handleDefaultBridgeRequest(
-    String action,
-    Map<String, dynamic> params,
-  ) async {
-    switch (action) {
-      case 'kv.get':
-        final key = (params['key'] ?? '').toString();
-        return _localKvStore[key];
-      case 'kv.set':
-        final key = (params['key'] ?? '').toString();
-        _localKvStore[key] = params['value'];
-        return true;
-      case 'kv.remove':
-      case 'kv.delete':
-        final key = (params['key'] ?? '').toString();
-        _localKvStore.remove(key);
-        return true;
-      case 'kv.clear':
-        _localKvStore.clear();
-        return true;
-      case 'ai.getTelemetry':
-        return <String, dynamic>{'active': false, 'audience_count': 0};
-      case 'sensors.getState':
-        return <String, dynamic>{'sensors': const <String, dynamic>{}};
-      case 'http.fetch':
-        final rawUrl = (params['url'] ?? '').toString().trim();
-        final uri = Uri.tryParse(rawUrl);
-        if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-          throw ArgumentError('Unsupported URL scheme');
-        }
-        final host = uri.host.toLowerCase();
-        if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
-          throw StateError('Loopback fetch blocked');
-        }
-        final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-        try {
-          final method = (params['method'] ?? 'GET').toString().toUpperCase();
-          final req = await client.openUrl(method, uri);
-          final hdrs = params['headers'];
-          if (hdrs is Map) {
-            hdrs.forEach((k, v) {
-              if (v != null) req.headers.set(k.toString(), v.toString());
-            });
-          }
-          final body = params['body'];
-          if (body != null) {
-            req.write(body is String ? body : jsonEncode(body));
-          }
-          final resp = await req.close();
-          final bytes = await resp.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
-          return <String, dynamic>{
-            'status': resp.statusCode,
-            'ok': resp.statusCode >= 200 && resp.statusCode < 300,
-            'body': utf8.decode(bytes, allowMalformed: true),
-          };
-        } finally {
-          client.close(force: true);
-        }
-      default:
-        throw UnsupportedError('Unsupported bridge request: $action');
     }
   }
 

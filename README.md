@@ -1,4 +1,4 @@
-# WhySignage Player (`whysignage-player`) — v1.0.0
+# WhySignage Player (`whysignage-player`) — v2.28.0
 
 Client Player multipiattaforma Store-First (**AGPLv3**) per **WhySignage — Open-Source Multi-Zone Digital Signage**.
 

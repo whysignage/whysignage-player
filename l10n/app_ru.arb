@@ -1,0 +1,10 @@
+{
+  "@@locale": "ru",
+  "appTitle": "WhySignage Player",
+  "waitingContent": "Ожидание контента • Активен автономный режим Offline-First",
+  "qrScanButton": "Сканировать QR",
+  "standbyBanner": "РЕЖИМ ОЖИДАНИЯ • Экран ВЫКЛ.",
+  "pdfWaitingDownload": "PDF ожидает загрузки",
+  "wayfinderTitle": "Карта навигации Wayfinder",
+  "wayfinderWaitingSync": "Здание ожидает синхронизации"
+}

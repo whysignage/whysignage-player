@@ -560,24 +560,25 @@ class Manifest {
       'portrait_inverted' => 270,
       _ => 0,
     };
-    if (orientRot != 0 && deviceConfig != null) {
+    if (orientRot != 0 || (deviceConfig != null && out.resolution.isNotEmpty)) {
+      final base = deviceConfig ?? const DeviceConfigSpec();
       effectiveConfig = DeviceConfigSpec(
-        rotationDegrees: orientRot,
-        masterVolume: deviceConfig!.masterVolume,
-        bandwidthKbps: deviceConfig!.bandwidthKbps,
-        screenshotIntervalSec: deviceConfig!.screenshotIntervalSec,
-        resolution: out.resolution.isNotEmpty ? out.resolution : deviceConfig!.resolution,
-        ntpServer: deviceConfig!.ntpServer,
-        fullscreen: deviceConfig!.fullscreen,
-        alwaysOnTop: deviceConfig!.alwaysOnTop,
-        kioskMode: deviceConfig!.kioskMode,
-        forceTemplateResolution: deviceConfig!.forceTemplateResolution,
-        displayFit: deviceConfig!.displayFit,
-        letterboxColor: deviceConfig!.letterboxColor,
-        kioskUnlockPasswordHash: deviceConfig!.kioskUnlockPasswordHash,
-        emergencyArrowDirection: deviceConfig!.emergencyArrowDirection,
-        edgeCacheUrl: deviceConfig!.edgeCacheUrl,
-        edgeCacheToken: deviceConfig!.edgeCacheToken,
+        rotationDegrees: orientRot != 0 ? orientRot : base.rotationDegrees,
+        masterVolume: base.masterVolume,
+        bandwidthKbps: base.bandwidthKbps,
+        screenshotIntervalSec: base.screenshotIntervalSec,
+        resolution: out.resolution.isNotEmpty ? out.resolution : base.resolution,
+        ntpServer: base.ntpServer,
+        fullscreen: base.fullscreen,
+        alwaysOnTop: base.alwaysOnTop,
+        kioskMode: base.kioskMode,
+        forceTemplateResolution: base.forceTemplateResolution,
+        displayFit: base.displayFit,
+        letterboxColor: base.letterboxColor,
+        kioskUnlockPasswordHash: base.kioskUnlockPasswordHash,
+        emergencyArrowDirection: base.emergencyArrowDirection,
+        edgeCacheUrl: base.edgeCacheUrl,
+        edgeCacheToken: base.edgeCacheToken,
       );
     }
 

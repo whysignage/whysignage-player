@@ -1,9 +1,18 @@
+import CoreLocation
 import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate {
   private var windowControlChannel: FlutterMethodChannel?
+  private var locationManager: CLLocationManager?
+  private var pendingLocationResult: FlutterResult?
+
+  func handleIncomingDeeplink(_ url: URL) {
+    if url.scheme?.lowercased() == "whysignage" {
+      windowControlChannel?.invokeMethod("onDeeplink", arguments: url.absoluteString)
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -58,6 +67,14 @@ import UIKit
           ])
         }
         result(list)
+      } else if call.method == "getCurrentLocation" {
+        self.pendingLocationResult = result
+        let mgr = self.locationManager ?? CLLocationManager()
+        mgr.delegate = self
+        mgr.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        self.locationManager = mgr
+        mgr.requestWhenInUseAuthorization()
+        mgr.requestLocation()
       } else if call.method == "setWindowMode" || call.method == "setCursorVisible" {
         UIApplication.shared.isIdleTimerDisabled = true
         result(true)
@@ -66,5 +83,21 @@ import UIKit
       }
     }
     self.windowControlChannel = channel
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard let loc = locations.last, let cb = pendingLocationResult else { return }
+    pendingLocationResult = nil
+    cb([
+      "lat": loc.coordinate.latitude,
+      "lng": loc.coordinate.longitude,
+      "accuracy": loc.horizontalAccuracy,
+    ])
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    guard let cb = pendingLocationResult else { return }
+    pendingLocationResult = nil
+    cb(FlutterError(code: "LOCATION_ERROR", message: error.localizedDescription, details: nil))
   }
 }

@@ -1,0 +1,10 @@
+{
+  "@@locale": "zh",
+  "appTitle": "WhySignage 播放器",
+  "waitingContent": "正在等待发布内容 • 离线优先模式已开启",
+  "qrScanButton": "扫描二维码",
+  "standbyBanner": "待机 • 屏幕已关闭",
+  "pdfWaitingDownload": "PDF 等待下载",
+  "wayfinderTitle": "Wayfinder 导视地图",
+  "wayfinderWaitingSync": "建筑数据等待同步"
+}

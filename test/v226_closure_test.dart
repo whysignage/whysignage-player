@@ -20,8 +20,8 @@ import 'package:whysignage_player/features/player/signage_webview.dart';
 import 'package:whysignage_player/features/wayfinder/wayfinder_view.dart';
 
 void main() {
-  test('kWhySignageSdkJs exposes v2.26.0 namespaced API and promise resolver', () {
-    expect(kWhySignageSdkJs, contains("version: '2.26.0'"));
+  test('kWhySignageSdkJs exposes v2.28.0 namespaced API and promise resolver', () {
+    expect(kWhySignageSdkJs, contains("version: '2.28.0'"));
     expect(kWhySignageSdkJs, contains('window.__wsBridgeResolve'));
     expect(kWhySignageSdkJs, contains('storage:'));
     expect(kWhySignageSdkJs, contains('kv:'));
@@ -45,9 +45,17 @@ void main() {
     expect(out.toLowerCase(), isNot(contains('; secure')));
   });
 
-  test('SignageWebView.isBridgeActionAllowed handles namespaced kv/http/ai/sensors', () {
+  test('SignageWebView.isBridgeActionAllowed handles namespaced kv/storage/http/ai/sensors with deny-by-default', () {
     expect(
       SignageWebView.isBridgeActionAllowed(Uri.parse('whysignage://kv/get'), const []),
+      isFalse,
+    );
+    expect(
+      SignageWebView.isBridgeActionAllowed(Uri.parse('whysignage://storage/get'), const ['storage.*']),
+      isTrue,
+    );
+    expect(
+      SignageWebView.isBridgeActionAllowed(Uri.parse('whysignage://kv/get'), const ['kv.*']),
       isTrue,
     );
     expect(

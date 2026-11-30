@@ -165,10 +165,7 @@ class OfflineCache {
           ),
         );
         await tmpIdx.writeAsString(encoded, flush: true);
-        if (Platform.isWindows && await _indexFile.exists()) {
-          await _indexFile.delete();
-        }
-        await tmpIdx.rename(_indexFile.path);
+        await _safeRenameFile(tmpIdx, _indexFile.path);
       } catch (_) {
         // Non-fatal index persistence failure
       }
@@ -277,7 +274,7 @@ class OfflineCache {
         }
       }
 
-      final saved = await tmp.rename(dst.path);
+      final saved = await _safeRenameFile(tmp, dst.path);
       await _setPosixReadOnly(saved, true);
       await touchBlob(norm, sizeBytes: bytes.length);
       return saved;
@@ -337,7 +334,7 @@ class OfflineCache {
         );
         try {
           if (await tmp.exists()) {
-            await tmp.rename(qFile.path);
+            await _safeRenameFile(tmp, qFile.path);
           }
         } catch (_) {}
         throw TamperDetectedException(
@@ -365,7 +362,7 @@ class OfflineCache {
         }
       }
 
-      final saved = await tmp.rename(dst.path);
+      final saved = await _safeRenameFile(tmp, dst.path);
       await _setPosixReadOnly(saved, true);
       await touchBlob(norm, sizeBytes: totalBytes);
       return saved;
@@ -559,7 +556,7 @@ class OfflineCache {
     );
     if (await src.exists()) {
       await _setPosixReadOnly(src, false);
-      await src.rename(dstPath);
+      await _safeRenameFile(src, dstPath);
     }
     _entries.remove(norm);
     _verifiedFingerprints.remove(norm);
@@ -673,6 +670,29 @@ class OfflineCache {
     );
   }
 
+  Future<File> _safeRenameFile(File src, String dstPath) async {
+    try {
+      return await src.rename(dstPath);
+    } on FileSystemException {
+      final dst = File(dstPath);
+      if (await dst.exists()) {
+        await _setPosixReadOnly(dst, false);
+        try {
+          await dst.delete();
+        } catch (_) {}
+      }
+      try {
+        return await src.rename(dstPath);
+      } on FileSystemException {
+        final copied = await src.copy(dstPath);
+        try {
+          await src.delete();
+        } catch (_) {}
+        return copied;
+      }
+    }
+  }
+
   File get _brandingFile => File(p.join(rootDir.path, 'branding_cache.json'));
   File get _manifestCacheFile => File(p.join(rootDir.path, 'manifest_cache.json'));
 
@@ -681,7 +701,7 @@ class OfflineCache {
     await init();
     final tmp = File('${_manifestCacheFile.path}.tmp');
     await tmp.writeAsString(jsonStr, flush: true);
-    await tmp.rename(_manifestCacheFile.path);
+    await _safeRenameFile(tmp, _manifestCacheFile.path);
   }
 
   /// Loads cached SignedManifestEnvelope JSON from disk if previously persisted.
@@ -700,7 +720,7 @@ class OfflineCache {
     await init();
     final tmp = File('${_brandingFile.path}.tmp');
     await tmp.writeAsString(jsonEncode(fallback.toJson()), flush: true);
-    await tmp.rename(_brandingFile.path);
+    await _safeRenameFile(tmp, _brandingFile.path);
   }
 
   /// Loads cached white-label branding from local disk if previously synced.

@@ -149,7 +149,33 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "whysignage_player");
+  gtk_window_set_title(window, "WhySignage Player");
+
+  int requested_output = -1;
+  if (self->dart_entrypoint_arguments != nullptr) {
+    for (int i = 0; self->dart_entrypoint_arguments[i] != nullptr; i++) {
+      const char* arg = self->dart_entrypoint_arguments[i];
+      if (g_str_has_prefix(arg, "--output=")) {
+        const char* val = arg + 9;
+        if (g_str_has_prefix(val, "HDMI-")) {
+          requested_output = g_ascii_strtoll(val + 5, nullptr, 10) - 1;
+        } else {
+          requested_output = g_ascii_strtoll(val, nullptr, 10);
+        }
+      }
+    }
+  }
+  if (requested_output >= 0) {
+    GdkDisplay* disp = gdk_display_get_default();
+    if (disp != nullptr && requested_output < gdk_display_get_n_monitors(disp)) {
+      GdkMonitor* mon = gdk_display_get_monitor(disp, requested_output);
+      if (mon != nullptr) {
+        GdkRectangle geom;
+        gdk_monitor_get_geometry(mon, &geom);
+        gtk_window_move(window, geom.x, geom.y);
+      }
+    }
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

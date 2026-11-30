@@ -207,7 +207,19 @@ class ServerConnector {
     if (resp.statusCode != 200) {
       throw StateError('Blob download failed (${resp.statusCode})');
     }
-    await cache.storeVerifiedBytes(asset.sha256Hash, resp.bodyBytes);
+    const chunkSize = 64 * 1024;
+    Stream<List<int>> chunkedStream() async* {
+      final bytes = resp.bodyBytes;
+      for (var off = 0; off < bytes.length; off += chunkSize) {
+        final end = (off + chunkSize < bytes.length) ? off + chunkSize : bytes.length;
+        yield bytes.sublist(off, end);
+      }
+    }
+    await cache.storeVerifiedStream(
+      asset.sha256Hash,
+      chunkedStream(),
+      maxBytesPerSec: maxBytesPerSec,
+    );
   }
 
   Future<Map<String, String>> _signedDeviceHeaders(

@@ -1,5 +1,10 @@
 # Changelog — WhySignage Player
 
+## v2.28.0 (2026-11-30)
+- **Zero-Trust WebView Bridge Hardening & Live Telemetry:** Strict deny-by-default allowlist for `ai`/`sensors`/`kv`/`storage`/`http`/`network`/`videowall`, DNS+IPv4/IPv6 SSRF blocking on `http.fetch`/`network.http`, persistent zone-scoped KV store, and live wiring for `ai.getTelemetry`, `sensors.getState`, and `videowall.syncStatus`.
+- **WebRTC WHEP & Signed Local Proxy:** Built-in `/__whysignage_whep.html` low-latency WHEP receiver + direct `/api/v1/device/*` signed loopback proxy route in `LocalHtml5BundleServer` (`kWhySignageSdkJs` v2.28.0).
+- **Runtime Reliability & 5-OS Native Parity:** `ApplianceInitLoader` NTP/rotation/pubkey pinning, `EdgePluginRegistry` `sensor_kind` preservation, `DisplayOutputSpec` rotation even without base `deviceConfig`, Windows-safe `_safeRenameFile`, Relay chunked bandwidth throttling, 14-locale ARB & UI parity, and native Android/iOS/macOS/Linux/Windows upgrades (HEVC probe, lock task, CoreLocation, `--output=` monitor placement, ref-counted `ShowCursor`).
+
 ## v1.6.0 (2026-11-26)
 - **OTA Client End-to-End (`ServerConnector`, `SupervisorBridge`, `app.dart`):** Fetch manifest firmato `/api/v1/device/ota/latest` con query OS/arch e firma path pulita, download binario SHA-256 e applicazione atomica A/B su `POST /local/v1/ota/apply` su comando WS `check_ota` / `ota_update`.
 - **Reconfigurazione Dinamica Kiosk (`InteractiveController.reconfigure`):** Aggiornamento automatico a runtime di `defaultLocale` e `inactivityTimeoutSec` dalle zone del manifest scaricato.

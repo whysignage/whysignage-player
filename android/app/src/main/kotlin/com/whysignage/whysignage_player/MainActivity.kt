@@ -1,8 +1,12 @@
 package com.whysignage.whysignage_player
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.location.LocationManager
+import android.media.MediaCodecList
 import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
@@ -83,8 +87,60 @@ class MainActivity : FlutterActivity() {
                     runOnUiThread {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         applySystemUiMode(fullscreen || kiosk)
+                        try {
+                            if (kiosk) {
+                                startLockTask()
+                            } else {
+                                stopLockTask()
+                            }
+                        } catch (_: Throwable) {}
                     }
                     result.success(true)
+                }
+                "getCurrentLocation" -> {
+                    val fineOk = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val coarseOk = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    if (!fineOk && !coarseOk) {
+                        result.error("LOCATION_DENIED", "Location permission not granted", null)
+                    } else {
+                        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                        val providers = lm.getProviders(true)
+                        var bestLoc: android.location.Location? = null
+                        for (prov in providers) {
+                            val l = try { lm.getLastKnownLocation(prov) } catch (_: SecurityException) { null } ?: continue
+                            if (bestLoc == null || l.accuracy < bestLoc.accuracy) {
+                                bestLoc = l
+                            }
+                        }
+                        if (bestLoc == null) {
+                            result.error("LOCATION_UNAVAILABLE", "No cached GPS/network fix", null)
+                        } else {
+                            result.success(mapOf(
+                                "lat" to bestLoc.latitude,
+                                "lng" to bestLoc.longitude,
+                                "accuracy" to bestLoc.accuracy.toDouble()
+                            ))
+                        }
+                    }
+                }
+                "getCodecCapabilities" -> {
+                    val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                    var hevcHw = false
+                    var av1Hw = false
+                    for (info in list.codecInfos) {
+                        if (info.isEncoder) continue
+                        val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            info.isHardwareAccelerated
+                        } else {
+                            !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+                        }
+                        if (!isHw) continue
+                        for (t in info.supportedTypes) {
+                            if (t.equals("video/hevc", ignoreCase = true)) hevcHw = true
+                            if (t.equals("video/av01", ignoreCase = true)) av1Hw = true
+                        }
+                    }
+                    result.success(mapOf("hevc_hw" to hevcHw, "av1_hw" to av1Hw))
                 }
                 "setCursorVisible" -> result.success(true)
                 else -> result.notImplemented()

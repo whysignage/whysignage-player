@@ -37,6 +37,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/player/interactive_controller.dart';
 import 'features/player/multizone_stage.dart';
 import 'features/player/screenshot_capturer.dart';
+import 'features/player/signage_webview.dart';
 import 'features/player/videowall_tile_view.dart';
 import 'features/poc_linux/linux_multizone_poc.dart';
 import 'features/wayfinder/wayfinder_view.dart';
@@ -276,6 +277,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
     LocalHtml5BundleServer.instance.onEdgeSensorEvent = (ev) {
       _localWebhookSensor.pushRawSample(ev);
     };
+    if (widget.enableMediaKit) {
+      unawaited(LocalHtml5BundleServer.instance.ensureStarted().catchError((_) => Uri()));
+    }
     _edgeSub = _edgeRegistry.events.listen((ev) {
       _edgeAiQueue.add(ev.toJson());
       _handleEdgeAiEvent(ev);
@@ -283,7 +287,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _bootstrap();
   }
 
+  AnonymousEdgeEvent? _lastEdgeEvent;
+  int? _applianceDisplayRotation;
+  final Map<String, Map<String, dynamic>> _latestSensorsByKind = <String, Map<String, dynamic>>{};
+
   void _handleEdgeAiEvent(AnonymousEdgeEvent ev) {
+    _lastEdgeEvent = ev;
+    _latestSensorsByKind[sensorKindWireName(ev.sensorKind)] = ev.toJson();
     final allowed = <String>{};
     final zones = _manifest?.template.zones ?? const [];
     for (final z in zones) {
@@ -297,6 +307,47 @@ class _WhySignageAppState extends State<WhySignageApp> {
       controller: _interactiveCtrl,
       allowedActions: allowed.toList(),
     );
+  }
+
+  Future<dynamic> _handleWebBridgeRequest(
+    String action,
+    Map<String, dynamic> params,
+  ) async {
+    switch (action) {
+      case 'ai.getTelemetry':
+        final ev = _lastEdgeEvent;
+        return <String, dynamic>{
+          'active': ev != null || _edgeRegistry.registeredPlugins.isNotEmpty,
+          'occupancy_count': ev?.occupancyCount ?? 0,
+          'dwell_ms_avg': ev?.dwellMsAvg ?? 0,
+          if (ev != null) 'last_event': ev.toJson(),
+          'occurred_at_utc': ev?.occurredAtUtc.toUtc().toIso8601String(),
+        };
+      case 'sensors.getState':
+        return <String, dynamic>{
+          'sensors': Map<String, Map<String, dynamic>>.from(_latestSensorsByKind),
+          'registered_plugins':
+              _edgeRegistry.registeredPlugins.map((p) => p.pluginId).toList(),
+        };
+      case 'videowall.syncStatus':
+        final tile = _manifest?.videowallTile;
+        return <String, dynamic>{
+          'synced': _clock.lastMeasuredAt != null,
+          'offset_ms': _clock.offsetMs,
+          'clock_utc_ms': _clock.nowUtcMs(),
+          if (tile != null) ...<String, dynamic>{
+            'wall_name': tile.wallName,
+            'row': tile.row,
+            'col': tile.col,
+            'crop_x': tile.cropX,
+            'crop_y': tile.cropY,
+            'crop_w': tile.cropW,
+            'crop_h': tile.cropH,
+          },
+        };
+      default:
+        return SignageWebView.handleDefaultBridgeRequest(action, params);
+    }
   }
 
   @override
@@ -507,6 +558,24 @@ class _WhySignageAppState extends State<WhySignageApp> {
         if (verifiedInit != null &&
             (verifiedInit.payload.serverUrl.isNotEmpty ||
                 verifiedInit.payload.relayUrl.isNotEmpty)) {
+          if (verifiedInit.payload.ntpServer.isNotEmpty) {
+            unawaited(
+              _clock
+                  .syncFromSpec(verifiedInit.payload.ntpServer)
+                  .catchError((_) => 0),
+            );
+          }
+          if (verifiedInit.payload.displayRotation != 0) {
+            _applianceDisplayRotation = verifiedInit.payload.displayRotation;
+          }
+          if ((id.pinnedServerPubEd25519B64 == null ||
+                  id.pinnedServerPubEd25519B64!.isEmpty) &&
+              verifiedInit.serverPublicKeyB64.isNotEmpty) {
+            id = id.copyWith(
+              pinnedServerPubEd25519B64: verifiedInit.serverPublicKeyB64,
+            );
+            await _pairingService.saveIdentity(id);
+          }
           final startRes = await _pairingService.requestPairing(
             identity: id,
             serverId: verifiedInit.payload.serverId.isNotEmpty
@@ -704,18 +773,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_syncManifestAndAssets());
       unawaited(_sendTelemetry());
       _startDeviceWs(id);
-      _manifestSyncTimer =
-          Timer.periodic(const Duration(seconds: 60), (_) => unawaited(_syncManifestAndAssets()));
-      _analyticsTimer =
-          Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
-      _telemetryTimer =
-          Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
-      _scheduleEvalTimer =
-          Timer.periodic(const Duration(seconds: 15), (_) => _evaluateLiveSchedules());
-      _otaTimer?.cancel();
-      _otaTimer =
-          Timer.periodic(const Duration(minutes: 30), (_) => unawaited(_checkAndApplyOta()));
-      _configurePreviewTimer(_activePreviewIntervalSec);
+      _startApprovedTimers();
     } else if (id.pairingState == PairingState.pendingApproval) {
       _startPairingPoller();
     }
@@ -919,6 +977,27 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _pollNow());
   }
 
+  void _startApprovedTimers() {
+    _manifestSyncTimer?.cancel();
+    _manifestSyncTimer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => unawaited(_syncManifestAndAssets()),
+    );
+    _analyticsTimer?.cancel();
+    _analyticsTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
+    _telemetryTimer?.cancel();
+    _telemetryTimer =
+        Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
+    _scheduleEvalTimer?.cancel();
+    _scheduleEvalTimer =
+        Timer.periodic(const Duration(seconds: 15), (_) => _evaluateLiveSchedules());
+    _otaTimer?.cancel();
+    _otaTimer =
+        Timer.periodic(const Duration(minutes: 30), (_) => unawaited(_checkAndApplyOta()));
+    _configurePreviewTimer(_activePreviewIntervalSec);
+  }
+
   Future<void> _pollNow() async {
     if (_identity == null) return;
     try {
@@ -930,17 +1009,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _configureProxyFor(updated);
         _pollTimer?.cancel();
         _startDeviceWs(updated);
-        _manifestSyncTimer ??= Timer.periodic(
-          const Duration(seconds: 60),
-          (_) => unawaited(_syncManifestAndAssets()),
-        );
-        _analyticsTimer ??=
-            Timer.periodic(const Duration(seconds: 30), (_) => _flushAnalytics());
-        _telemetryTimer ??=
-            Timer.periodic(const Duration(seconds: 60), (_) => _sendTelemetry());
-        _scheduleEvalTimer ??=
-            Timer.periodic(const Duration(seconds: 15), (_) => _evaluateLiveSchedules());
-        _configurePreviewTimer(_activePreviewIntervalSec);
+        _startApprovedTimers();
         unawaited(_sendTelemetry());
         await _syncManifestAndAssets();
       }
@@ -1464,6 +1533,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _previewTimer = null;
         _scheduleEvalTimer?.cancel();
         _scheduleEvalTimer = null;
+        _otaTimer?.cancel();
+        _otaTimer = null;
         _manualStandbyOverride = null;
         _lastScheduledPowerOn = null;
         _stopLiveStream();
@@ -1953,7 +2024,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
       current = VideowallTileView(viewport: viewport, child: current);
     }
     final effectiveRotation =
-        _manifest?.deviceConfig?.rotationDegrees ?? widget.rotationDegrees;
+        _manifest?.deviceConfig?.rotationDegrees ??
+        _applianceDisplayRotation ??
+        widget.rotationDegrees;
     if (effectiveRotation % 360 != 0) {
       current = RotatedBox(
         quarterTurns: (effectiveRotation ~/ 90) % 4,
@@ -2142,6 +2215,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               cacheRevision: _cacheRevision,
               pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
               cachedBranding: _cachedBranding,
+              onBridgeRequest: _handleWebBridgeRequest,
               onTamperDetected: _handleTamperDetected,
               onDecodeError: _handleDecodeError,
               onWebError: (err) => _recordPlayerLog('error', 'webview', err),
@@ -2186,6 +2260,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 cacheRevision: _cacheRevision,
                 pwaBaseUrl: id.serverUrl ?? 'https://signage.local',
                 cachedBranding: _cachedBranding,
+                onBridgeRequest: _handleWebBridgeRequest,
                 onTamperDetected: _handleTamperDetected,
                 onDecodeError: _handleDecodeError,
                 onWebError: (err) => _recordPlayerLog('error', 'webview', err),

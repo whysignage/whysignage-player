@@ -22,6 +22,23 @@ String sensorKindWireName(EdgeSensorKind kind) {
   }
 }
 
+EdgeSensorKind? parseSensorKindWireName(String? raw) {
+  switch ((raw ?? '').trim().toLowerCase()) {
+    case 'vision_anonymous':
+    case 'vision':
+      return EdgeSensorKind.visionAnonymous;
+    case 'voice_local':
+    case 'voice':
+      return EdgeSensorKind.voiceLocal;
+    case 'proximity':
+      return EdgeSensorKind.proximity;
+    case 'ambient':
+      return EdgeSensorKind.ambient;
+    default:
+      return null;
+  }
+}
+
 class GdprViolationException implements Exception {
   final String forbiddenKey;
   const GdprViolationException(this.forbiddenKey);
@@ -140,10 +157,12 @@ class EdgePluginRegistry {
     Map<String, dynamic> rawPayload,
   ) {
     final clean = GdprPrivacyFilter.sanitize(rawPayload);
+    final resolvedKind =
+        parseSensorKindWireName(clean['sensor_kind']?.toString()) ?? kind;
     final ev = AnonymousEdgeEvent(
       deviceId: clean['device_id']?.toString() ?? 'local-device',
       zoneId: clean['zone_id']?.toString() ?? 'main',
-      sensorKind: kind,
+      sensorKind: resolvedKind,
       occupancyCount: (clean['occupancy_count'] as num?)?.toInt() ?? 0,
       dwellMsAvg: (clean['dwell_ms_avg'] as num?)?.toInt() ?? 0,
       intent: clean['intent']?.toString(),

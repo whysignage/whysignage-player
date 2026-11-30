@@ -117,6 +117,37 @@ class InteractiveController extends ChangeNotifier {
             allowedActions.contains('sensors.read'))) {
       return true;
     }
+    if ((actionKey == 'kv' ||
+            actionKey.startsWith('kv.') ||
+            actionKey == 'storage' ||
+            actionKey.startsWith('storage.')) &&
+        (allowedActions.contains('kv') ||
+            allowedActions.contains('kv.*') ||
+            allowedActions.contains('storage') ||
+            allowedActions.contains('storage.*'))) {
+      return true;
+    }
+    if ((actionKey == 'http' ||
+            actionKey.startsWith('http.') ||
+            actionKey == 'network' ||
+            actionKey.startsWith('network.')) &&
+        (allowedActions.contains('http') ||
+            allowedActions.contains('http.*') ||
+            allowedActions.contains('network') ||
+            allowedActions.contains('network.*') ||
+            allowedActions.contains('network.http'))) {
+      return true;
+    }
+    if ((actionKey == 'videowall' ||
+            actionKey.startsWith('videowall.') ||
+            actionKey == 'sync' ||
+            actionKey.startsWith('sync.')) &&
+        (allowedActions.contains('videowall') ||
+            allowedActions.contains('videowall.*') ||
+            allowedActions.contains('sync') ||
+            allowedActions.contains('sync.*'))) {
+      return true;
+    }
     return false;
   }
 

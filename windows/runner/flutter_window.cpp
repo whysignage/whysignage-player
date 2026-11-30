@@ -146,7 +146,11 @@ bool FlutterWindow::OnCreate() {
               if (const auto* b = std::get_if<bool>(&it->second)) visible = *b;
             }
           }
-          ShowCursor(visible ? TRUE : FALSE);
+          if (visible) {
+            while (ShowCursor(TRUE) < 0) {}
+          } else {
+            while (ShowCursor(FALSE) >= 0) {}
+          }
           result->Success(flutter::EncodableValue(true));
           return;
         }

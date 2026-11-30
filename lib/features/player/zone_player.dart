@@ -12,6 +12,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../core/analytics/pop_recorder.dart';
 import '../../core/cache/html5_bundle_server.dart';
 import '../../core/cache/offline_cache.dart';
+import '../../core/i18n/app_localizations.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
@@ -207,6 +208,7 @@ class ZonePlayer extends StatefulWidget {
   final String? inheritedBackground;
   final String emergencyArrowDirection;
   final DeeplinkHandler? onDeeplink;
+  final BridgeRequestHandler? onBridgeRequest;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final void Function(String error)? onDecodeError;
   final void Function(String error)? onWebError;
@@ -237,6 +239,7 @@ class ZonePlayer extends StatefulWidget {
     this.inheritedBackground,
     this.emergencyArrowDirection = '',
     this.onDeeplink,
+    this.onBridgeRequest,
     this.onTamperDetected,
     this.onDecodeError,
     this.onWebError,
@@ -1044,10 +1047,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
         } catch (_) {
           // Fall back to authenticated server URL if offline zip unpack fails
         }
-      } else if ((url == null || url.isEmpty || url.startsWith('/')) &&
-          widget.pwaBaseUrl.isNotEmpty) {
-        final cleanBase = widget.pwaBaseUrl.replaceAll(RegExp(r'/+$'), '');
-        url = '$cleanBase/api/v1/device/html5/${asset.id}/index.html';
+      } else if (url == null || url.isEmpty) {
+        url = '/api/v1/device/html5/${asset.id}/index.html';
       }
     }
 
@@ -1098,9 +1099,20 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
+    if (type == 'web' && url != null && url.startsWith('/api/v1/device/')) {
+      url = await LocalHtml5BundleServer.instance.resolveSignedProxyUrl(url);
+    }
+
+    final isWhepStream =
+        type == 'stream' && url != null && LocalHtml5BundleServer.isWhepStreamUrl(url);
+    if (isWhepStream) {
+      url = await LocalHtml5BundleServer.instance.buildWhepPlayerUrl(url!);
+    }
+
     if (!mounted || gen != _syncGeneration) return;
 
-    final isNextVideoLike = type == 'video' || type == 'stream' || type == 'audio';
+    final isNextVideoLike =
+        type == 'video' || (type == 'stream' && !isWhepStream) || type == 'audio';
     final wasVideoLike = previousType == 'video' || previousType == 'stream' || previousType == 'audio';
     final nextSlot = (_players.length > 1 && isNextVideoLike)
         ? (_prebufferedKey == itemKey && _prebufferedSlot >= 0
@@ -1245,8 +1257,20 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     switch (_activeType) {
-      case 'video':
       case 'stream':
+        if (_activeUrl != null && _activeUrl!.contains('/__whysignage_whep.html')) {
+          return SignageWebView(
+            url: _activeUrl!,
+            baseUrl: widget.pwaBaseUrl,
+            zoneId: widget.zone.id,
+            interactive: false,
+            allowedActions: const [],
+            onWebError: widget.onWebError,
+          );
+        }
+        continue videoCase;
+      videoCase:
+      case 'video':
         final controller =
             _videoControllers.length > _activeVideoSlot ? _videoControllers[_activeVideoSlot] : null;
         final videoWidget = controller != null
@@ -1298,7 +1322,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
               );
       case 'pdf':
         if (_verifiedFile == null) {
-          return _ZonePlaceholder(title: widget.zone.name, subtitle: 'PDF in attesa di download');
+          return _ZonePlaceholder(
+            title: widget.zone.name,
+            subtitle: AppLocalizations(widget.locale).tr('pdf_waiting_download'),
+          );
         }
         final viewer = PdfViewer.file(
           _verifiedFile!.path,
@@ -1345,9 +1372,24 @@ class _ZonePlayerState extends State<ZonePlayer> {
         return SignageWebView(
           url: _activeUrl ?? 'about:blank',
           baseUrl: widget.pwaBaseUrl,
+          zoneId: widget.zone.id,
           interactive: _activeInteractive,
           allowedActions: widget.zone.allowedActions,
           sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
+          onBridgeRequest: widget.onBridgeRequest != null
+              ? (action, params) {
+                  if (action == 'ai.getTelemetry' ||
+                      action == 'sensors.getState' ||
+                      action == 'videowall.syncStatus') {
+                    return widget.onBridgeRequest!(action, params);
+                  }
+                  return SignageWebView.handleDefaultBridgeRequest(
+                    action,
+                    params,
+                    zoneId: widget.zone.id,
+                  );
+                }
+              : null,
           onWebError: widget.onWebError,
           onDeeplink: (uri) {
             widget.interactiveController?.handleDeeplink(
@@ -1382,9 +1424,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
                 ? widget.wayfinderBuildingsById.values.first
                 : null);
         if (targetBldg == null) {
+          final l10n = AppLocalizations(widget.locale);
           return _ZonePlaceholder(
-            title: 'Mappa Wayfinder',
-            subtitle: 'Edificio in attesa di sincronizzazione',
+            title: l10n.tr('wayfinder_title'),
+            subtitle: l10n.tr('wayfinder_waiting_sync'),
           );
         }
         final kioskNodeId = targetBldg.nodes

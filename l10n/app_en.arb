@@ -1,5 +1,10 @@
 {
   "@@locale": "en",
   "appTitle": "WhySignage Player",
-  "waitingContent": "Waiting for published content • Offline-First mode active"
+  "waitingContent": "Waiting for published content • Offline-First mode active",
+  "qrScanButton": "Scan QR",
+  "standbyBanner": "STANDBY • Display OFF",
+  "pdfWaitingDownload": "PDF waiting for download",
+  "wayfinderTitle": "Wayfinder Map",
+  "wayfinderWaitingSync": "Building waiting for sync"
 }

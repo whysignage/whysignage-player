@@ -191,7 +191,7 @@ void main() {
 
     final aiUri = SignageWebView.parseBridgeMessage('{"action":"ai.presence","params":{"count":"2"}}');
     expect(aiUri, isNotNull);
-    expect(SignageWebView.isBridgeActionAllowed(aiUri!, const []), isTrue);
+    expect(SignageWebView.isBridgeActionAllowed(aiUri!, const []), isFalse);
     expect(SignageWebView.isBridgeActionAllowed(aiUri, const ['ai']), isTrue);
     expect(SignageWebView.isBridgeActionAllowed(aiUri, const ['locale.set']), isFalse);
     final sdkAiUri = SignageWebView.parseBridgeMessage(

@@ -141,6 +141,7 @@ class MultizoneStage extends StatelessWidget {
   final PopRecorder? popRecorder;
   final GlobalKey? screenshotBoundaryKey;
   final DeeplinkHandler? onDeeplink;
+  final BridgeRequestHandler? onBridgeRequest;
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final void Function(String error)? onDecodeError;
   final void Function(String error)? onWebError;
@@ -161,6 +162,7 @@ class MultizoneStage extends StatelessWidget {
     this.popRecorder,
     this.screenshotBoundaryKey,
     this.onDeeplink,
+    this.onBridgeRequest,
     this.onTamperDetected,
     this.onDecodeError,
     this.onWebError,
@@ -192,7 +194,7 @@ class MultizoneStage extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    'STANDBY • Schermo OFF',
+                    l10n.tr('standby_banner'),
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.35),
                       fontSize: 11,
@@ -445,6 +447,7 @@ class MultizoneStage extends StatelessWidget {
                           inheritedBackground: letterboxRaw,
                           emergencyArrowDirection: emergencyArrow,
                           onDeeplink: onDeeplink,
+                          onBridgeRequest: onBridgeRequest,
                           onTamperDetected: onTamperDetected,
                           onDecodeError: onDecodeError,
                           onWebError: onWebError,

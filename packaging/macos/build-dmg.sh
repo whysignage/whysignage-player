@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-2.25.0}"
-APP_BUNDLE="${2:-build/macos/Build/Products/Release/whysignage_player.app}"
+VERSION="${1:-2.28.0}"
+APP_BUNDLE="${2:-build/macos/Build/Products/Release/WhySignage Player.app}"
 OUT_DIR="dist"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
@@ -150,6 +152,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         _showAdvanced = true;
       }
     });
+  }
+
+  Future<void> _scanQrCodeOrClipboard() async {
+    const channel = MethodChannel('com.whysignage.player/qr');
+    String? raw;
+    try {
+      raw = await channel.invokeMethod<String>('scanQr');
+    } on MissingPluginException {
+      raw = null;
+    } on PlatformException {
+      raw = null;
+    }
+    if (raw == null || raw.trim().isEmpty) {
+      try {
+        final clip = await Clipboard.getData('text/plain');
+        raw = clip?.text;
+      } catch (_) {}
+    }
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
+    _qrImportCtrl.text = raw.trim();
+    _applyOnboardingLink(raw.trim());
   }
 
   bool _isValidHttpUrl(String raw) {
@@ -479,9 +502,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           filled: true,
                           fillColor: const Color(0xFF020617),
                           border: const OutlineInputBorder(),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.qr_code_2),
-                            onPressed: () => _applyOnboardingLink(_qrImportCtrl.text),
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: l10n.tr('qr_scan_button'),
+                                icon: const Icon(Icons.qr_code_scanner),
+                                onPressed: () => unawaited(_scanQrCodeOrClipboard()),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.qr_code_2),
+                                onPressed: () => _applyOnboardingLink(_qrImportCtrl.text),
+                              ),
+                            ],
                           ),
                         ),
                       ),
