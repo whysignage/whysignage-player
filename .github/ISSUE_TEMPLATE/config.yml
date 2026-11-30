@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Community Discussions
+    url: https://github.com/whysignage/whysignage-player/discussions
+    about: Ask player setup questions or discuss platform support.
+  - name: Security Vulnerability Reporting
+    url: https://github.com/whysignage/whysignage-player/blob/main/SECURITY.md
+    about: Never open public issues for security vulnerabilities.
