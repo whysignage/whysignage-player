@@ -1,0 +1,10 @@
+{
+  "@@locale": "ar",
+  "appTitle": "مشغل WhySignage",
+  "waitingContent": "في انتظار نشر المحتوى • وضع عدم الاتصال نشط",
+  "qrScanButton": "مسح رمز QR",
+  "standbyBanner": "وضع الاستعداد • الشاشة مطفأة",
+  "pdfWaitingDownload": "ملف PDF بانتظار التنزيل",
+  "wayfinderTitle": "خريطة Wayfinder",
+  "wayfinderWaitingSync": "المبنى بانتظار المزامنة"
+}

@@ -1,0 +1,10 @@
+{
+  "@@locale": "ja",
+  "appTitle": "WhySignage プレーヤー",
+  "waitingContent": "配信コンテンツ待機中 • オフライン優先モード有効",
+  "qrScanButton": "QR をスキャン",
+  "standbyBanner": "スタンバイ • 画面 OFF",
+  "pdfWaitingDownload": "PDF ダウンロード待機中",
+  "wayfinderTitle": "Wayfinder マップ",
+  "wayfinderWaitingSync": "建物データ同期待機中"
+}

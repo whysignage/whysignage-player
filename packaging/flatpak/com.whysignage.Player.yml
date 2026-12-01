@@ -1,0 +1,25 @@
+app-id: com.whysignage.Player
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: whysignage_player
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.ScreenSaver
+
+modules:
+  - name: whysignage-player
+    buildsystem: simple
+    build-commands:
+      - cp -r bundle/* /app/
+      - install -Dm644 packaging/flatpak/com.whysignage.Player.desktop /app/share/applications/com.whysignage.Player.desktop
+      - install -Dm644 packaging/flatpak/com.whysignage.Player.metainfo.xml /app/share/metainfo/com.whysignage.Player.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

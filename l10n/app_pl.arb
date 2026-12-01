@@ -1,0 +1,10 @@
+{
+  "@@locale": "pl",
+  "appTitle": "WhySignage Player",
+  "waitingContent": "Oczekiwanie na opublikowaną treść • Tryb Offline-First aktywny",
+  "qrScanButton": "Skanuj QR",
+  "standbyBanner": "CZUWANIE • Ekran WYŁ.",
+  "pdfWaitingDownload": "Plik PDF oczekuje na pobranie",
+  "wayfinderTitle": "Mapa Wayfinder",
+  "wayfinderWaitingSync": "Budynek oczekuje na synchronizację"
+}

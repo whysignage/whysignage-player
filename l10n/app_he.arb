@@ -1,0 +1,10 @@
+{
+  "@@locale": "he",
+  "appTitle": "נגן WhySignage",
+  "waitingContent": "ממתין לתוכן מפורסם • מצב לא מקוון פעיל",
+  "qrScanButton": "סרוק QR",
+  "standbyBanner": "המתנה • מסך כבוי",
+  "pdfWaitingDownload": "קובץ PDF ממתין להורדה",
+  "wayfinderTitle": "מפת Wayfinder",
+  "wayfinderWaitingSync": "הבניין ממתין לסנכרון"
+}

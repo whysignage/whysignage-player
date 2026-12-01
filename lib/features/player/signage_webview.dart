@@ -1,0 +1,564 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../core/cache/html5_bundle_server.dart';
+import 'interactive_controller.dart';
+
+typedef DeeplinkHandler = void Function(Uri uri);
+typedef BridgeRequestHandler = Future<dynamic> Function(
+  String action,
+  Map<String, dynamic> params,
+);
+
+/// Store-Safe WebView adapter supporting whysignage:// allowlist interception,
+/// automatic WhySignage JS SDK injection, and Linux offscreen PoC fallback.
+class SignageWebView extends StatefulWidget {
+  static const String sdkScript = kWhySignageSdkJs;
+
+  final String url;
+  final String baseUrl;
+  final String zoneId;
+  final bool interactive;
+  final List<String> allowedActions;
+  final DeeplinkHandler? onDeeplink;
+  final BridgeRequestHandler? onBridgeRequest;
+  final void Function(String message)? onWebError;
+  final int sessionResetVersion;
+
+  const SignageWebView({
+    super.key,
+    required this.url,
+    this.baseUrl = '',
+    this.zoneId = 'main',
+    this.interactive = false,
+    this.allowedActions = const [],
+    this.onDeeplink,
+    this.onBridgeRequest,
+    this.onWebError,
+    this.sessionResetVersion = 0,
+  });
+
+  /// Optional directory override for zone-scoped persistent bridge KV storage (useful in tests).
+  static Directory? kvStorageDirOverride;
+  static final Map<String, Map<String, dynamic>> _kvStoreByZone = <String, Map<String, dynamic>>{};
+
+  static String _sanitizeZoneKey(String zoneId) {
+    final clean = zoneId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return clean.isEmpty ? 'main' : clean;
+  }
+
+  static File _kvFileForZone(String zoneId) {
+    final dir = kvStorageDirOverride ?? Directory('${Directory.systemTemp.path}/whysignage_webview_kv');
+    return File('${dir.path}/zone_${_sanitizeZoneKey(zoneId)}.json');
+  }
+
+  static Future<Map<String, dynamic>> _loadZoneKv(String zoneId) async {
+    final key = _sanitizeZoneKey(zoneId);
+    final existing = _kvStoreByZone[key];
+    if (existing != null) return existing;
+    final file = _kvFileForZone(key);
+    final loaded = <String, dynamic>{};
+    try {
+      if (await file.exists()) {
+        final raw = await file.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((k, v) => loaded[k.toString()] = v);
+        }
+      }
+    } catch (_) {}
+    _kvStoreByZone[key] = loaded;
+    return loaded;
+  }
+
+  static Future<void> _persistZoneKv(String zoneId, Map<String, dynamic> map) async {
+    final key = _sanitizeZoneKey(zoneId);
+    _kvStoreByZone[key] = map;
+    try {
+      final file = _kvFileForZone(key);
+      await file.parent.create(recursive: true);
+      await file.writeAsString(jsonEncode(map), flush: true);
+    } catch (_) {}
+  }
+
+  /// Strictly enforces zero-trust deny-by-default permissions for sensitive bridge capabilities.
+  static bool isBridgeActionAllowed(Uri uri, List<String> allowedActions) {
+    if (allowedActions.isEmpty) return false;
+    final cleanAllowed = allowedActions
+        .map((a) => a.trim().toLowerCase())
+        .where((a) => a.isNotEmpty)
+        .toSet();
+    if (cleanAllowed.contains('*')) return true;
+
+    final host = uri.host.toLowerCase();
+    final segs = uri.pathSegments.map((s) => s.toLowerCase()).join('.');
+    final full = segs.isEmpty ? host : '$host.$segs';
+
+    if (host == 'ai') {
+      return cleanAllowed.any(
+        (a) => a == 'ai' || a == 'ai.*' || a == 'ai.vision.anonymous' || a == 'ai.voice.local' || a == full,
+      );
+    }
+    if (host == 'sensors') {
+      return cleanAllowed.any(
+        (a) => a == 'sensors' || a == 'sensors.*' || a == 'sensors.read' || a == full,
+      );
+    }
+    if (host == 'kv' || host == 'storage') {
+      if (cleanAllowed.any((a) => a == 'kv' || a == 'kv.*' || a == 'storage' || a == 'storage.*' || a == full)) {
+        return true;
+      }
+      if (full.startsWith('storage.') && cleanAllowed.contains('kv.${full.substring(8)}')) {
+        return true;
+      }
+      if (full.startsWith('kv.') && cleanAllowed.contains('storage.${full.substring(3)}')) {
+        return true;
+      }
+      return false;
+    }
+    if (host == 'http' || host == 'network') {
+      return cleanAllowed.any(
+        (a) => a == 'http' || a == 'http.*' || a == 'http.fetch' || a == 'network' || a == 'network.*' || a == 'network.http' || a == full,
+      );
+    }
+    if (host == 'videowall' || host == 'sync') {
+      return cleanAllowed.any(
+        (a) => a == 'videowall' || a == 'videowall.*' || a == 'sync' || a == 'sync.*' || a == full,
+      );
+    }
+    return InteractiveController.isActionAllowed(uri, allowedActions);
+  }
+
+  /// Checks whether an [InternetAddress] is loopback, private, link-local, metadata, ULA, or CGNAT.
+  static bool isPrivateOrReservedIp(InternetAddress addr) {
+    final raw = addr.rawAddress;
+    if (addr.type == InternetAddressType.IPv4 && raw.length == 4) {
+      final b0 = raw[0];
+      final b1 = raw[1];
+      if (b0 == 0 || b0 == 10 || b0 == 127) return true;
+      if (b0 == 169 && b1 == 254) return true;
+      if (b0 == 172 && b1 >= 16 && b1 <= 31) return true;
+      if (b0 == 192 && b1 == 168) return true;
+      if (b0 == 100 && b1 >= 64 && b1 <= 127) return true;
+      if (b0 >= 224) return true;
+      return false;
+    }
+    if (addr.type == InternetAddressType.IPv6 && raw.length == 16) {
+      final isZero = raw.every((b) => b == 0);
+      if (isZero) return true;
+      final isLoopback = raw.take(15).every((b) => b == 0) && raw[15] == 1;
+      if (isLoopback) return true;
+      // IPv4-mapped IPv6 ::ffff:a.b.c.d
+      final isV4Mapped =
+          raw.take(10).every((b) => b == 0) && raw[10] == 0xff && raw[11] == 0xff;
+      if (isV4Mapped) {
+        final v4 = InternetAddress.fromRawAddress(Uint8List.fromList(raw.sublist(12)));
+        return isPrivateOrReservedIp(v4);
+      }
+      // Link-local fe80::/10
+      if (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) return true;
+      // ULA fc00::/7
+      if ((raw[0] & 0xfe) == 0xfc) return true;
+      // Multicast ff00::/8
+      if (raw[0] == 0xff) return true;
+      return false;
+    }
+    return true;
+  }
+
+  /// Synchronous syntactic SSRF check prior to DNS resolution.
+  static bool isSafeBridgeHttpUri(Uri? uri) {
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    var host = uri.host.trim().toLowerCase();
+    if (host.isEmpty) return false;
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    if (host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')) {
+      return false;
+    }
+    final parsed = InternetAddress.tryParse(host);
+    if (parsed != null && isPrivateOrReservedIp(parsed)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Default bridge request handler for zone-scoped KV/storage, SSRF-guarded HTTP, and fallback telemetry.
+  static Future<dynamic> handleDefaultBridgeRequest(
+    String action,
+    Map<String, dynamic> params, {
+    String zoneId = 'main',
+  }) async {
+    switch (action) {
+      case 'kv.get':
+      case 'storage.get':
+        final store = await _loadZoneKv(zoneId);
+        final key = (params['key'] ?? '').toString();
+        return store[key];
+      case 'kv.set':
+      case 'storage.set':
+        final store = await _loadZoneKv(zoneId);
+        final key = (params['key'] ?? '').toString();
+        store[key] = params['value'];
+        await _persistZoneKv(zoneId, store);
+        return true;
+      case 'kv.remove':
+      case 'kv.delete':
+      case 'storage.remove':
+      case 'storage.delete':
+        final store = await _loadZoneKv(zoneId);
+        final key = (params['key'] ?? '').toString();
+        store.remove(key);
+        await _persistZoneKv(zoneId, store);
+        return true;
+      case 'kv.clear':
+      case 'storage.clear':
+        final store = await _loadZoneKv(zoneId);
+        store.clear();
+        await _persistZoneKv(zoneId, store);
+        return true;
+      case 'kv.list':
+      case 'storage.list':
+        final store = await _loadZoneKv(zoneId);
+        return store.keys.toList()..sort();
+      case 'ai.getTelemetry':
+        return <String, dynamic>{'active': false, 'occupancy_count': 0};
+      case 'sensors.getState':
+        return <String, dynamic>{'sensors': const <String, dynamic>{}};
+      case 'videowall.syncStatus':
+        return <String, dynamic>{
+          'synced': false,
+          'offset_ms': 0,
+          'clock_utc_ms': DateTime.now().toUtc().millisecondsSinceEpoch,
+        };
+      case 'http.fetch':
+      case 'network.http':
+        final rawUrl = (params['url'] ?? '').toString().trim();
+        final uri = Uri.tryParse(rawUrl);
+        if (!isSafeBridgeHttpUri(uri)) {
+          throw StateError('Blocked unsafe HTTP bridge target: $rawUrl');
+        }
+        final cleanHost = uri!.host.replaceAll('[', '').replaceAll(']', '');
+        if (InternetAddress.tryParse(cleanHost) == null) {
+          final resolved = await InternetAddress.lookup(cleanHost);
+          if (resolved.isEmpty || resolved.any(isPrivateOrReservedIp)) {
+            throw StateError('Blocked private/reserved DNS target: $cleanHost');
+          }
+        }
+        final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+        try {
+          final method = (params['method'] ?? 'GET').toString().toUpperCase();
+          final req = await client.openUrl(method, uri);
+          req.followRedirects = false;
+          final hdrs = params['headers'];
+          if (hdrs is Map) {
+            hdrs.forEach((k, v) {
+              if (v != null) req.headers.set(k.toString(), v.toString());
+            });
+          }
+          final body = params['body'];
+          if (body != null) {
+            req.write(body is String ? body : jsonEncode(body));
+          }
+          final resp = await req.close();
+          final bytes = await resp.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+          return <String, dynamic>{
+            'status': resp.statusCode,
+            'ok': resp.statusCode >= 200 && resp.statusCode < 300,
+            'body': utf8.decode(bytes, allowMalformed: true),
+          };
+        } finally {
+          client.close(force: true);
+        }
+      default:
+        throw UnsupportedError('Unsupported bridge request: $action');
+    }
+  }
+
+  /// Resolves relative paths (e.g. `/api/v1/device/html5/...`) against [baseUrl].
+  static Uri? resolveTargetUri(String rawUrl, {String baseUrl = ''}) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('/') && baseUrl.trim().isNotEmpty) {
+      final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      return Uri.tryParse('$cleanBase$trimmed');
+    }
+    return Uri.tryParse(trimmed);
+  }
+
+  /// Evaluates whether a whysignage:// URI is permitted by the zone's allowlist.
+  static bool isActionAllowed(Uri uri, List<String> allowedActions) {
+    return InteractiveController.isActionAllowed(uri, allowedActions);
+  }
+
+  /// Performs complete kiosk WebView privacy cleanup (cache, localStorage, cookies, sessionStorage, scroll).
+  static Future<void> performSessionCleanup({
+    required Future<void> Function() clearCache,
+    required Future<void> Function() clearLocalStorage,
+    required Future<bool> Function() clearCookies,
+    required Future<void> Function(int x, int y) scrollTo,
+    required Future<void> Function(String js) runJavaScript,
+  }) async {
+    Future<void> safeRun(Future<dynamic> Function() fn) async {
+      try {
+        await fn();
+      } catch (_) {
+        // Platform WebView backend may omit optional reset APIs; continue remaining cleanup steps.
+      }
+    }
+
+    await safeRun(clearCache);
+    await safeRun(clearLocalStorage);
+    await safeRun(clearCookies);
+    await safeRun(() => scrollTo(0, 0));
+    await safeRun(
+      () => runJavaScript(
+        'try{window.scrollTo(0,0);sessionStorage.clear();}catch(e){}',
+      ),
+    );
+  }
+
+  /// Parses postMessage / JavaScriptChannel JSON bridge payloads into whysignage:// URIs.
+  static Uri? parseBridgeMessage(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final rawUri = (decoded['uri'] ?? decoded['deeplinkUri']) as String?;
+        if (rawUri != null && rawUri.startsWith('whysignage://')) {
+          return Uri.tryParse(rawUri);
+        }
+        final action = decoded['action'] as String?;
+        if (action != null && action.isNotEmpty) {
+          final cleanAction = action.replaceAll('.', '/').replaceFirst(RegExp(r'^/+'), '');
+          final paramsRaw = decoded['params'] ?? decoded['payload'];
+          final qp = <String, String>{};
+          if (paramsRaw is Map) {
+            for (final entry in paramsRaw.entries) {
+              if (entry.value != null) {
+                qp[entry.key.toString()] = entry.value.toString();
+              }
+            }
+          }
+          final parts = cleanAction.split('/');
+          final host = parts.first;
+          final pathSegs = parts.length > 1 ? parts.sublist(1) : const <String>[];
+          return Uri(
+            scheme: 'whysignage',
+            host: host,
+            pathSegments: pathSegs,
+            queryParameters: qp.isEmpty ? null : qp,
+          );
+        }
+      }
+    } catch (_) {
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('whysignage://')) {
+        return Uri.tryParse(trimmed);
+      }
+    }
+    return null;
+  }
+
+  @override
+  State<SignageWebView> createState() => _SignageWebViewState();
+}
+
+class _SignageWebViewState extends State<SignageWebView> {
+  WebViewController? _controller;
+
+  bool get _supportsInlineWebView =>
+      WebViewPlatform.instance != null &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows);
+
+  void _handleBridgeRawMessage(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final reqId = decoded['requestId'] as String?;
+        final action = (decoded['action'] as String? ?? '').trim();
+        if (reqId != null && reqId.isNotEmpty && action.isNotEmpty) {
+          final rawParams = decoded['params'];
+          final params = rawParams is Map
+              ? Map<String, dynamic>.from(rawParams)
+              : <String, dynamic>{};
+          unawaited(_dispatchBridgeRequest(reqId, action, params));
+          return;
+        }
+      }
+    } catch (_) {}
+
+    final uri = SignageWebView.parseBridgeMessage(raw);
+    if (uri != null &&
+        SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
+      widget.onDeeplink?.call(uri);
+    }
+  }
+
+  Future<void> _dispatchBridgeRequest(
+    String requestId,
+    String action,
+    Map<String, dynamic> params,
+  ) async {
+    final syntheticUri = Uri(
+      scheme: 'whysignage',
+      host: action.split('.').first.toLowerCase(),
+      pathSegments: action.split('.').skip(1).toList(),
+    );
+    if (!SignageWebView.isBridgeActionAllowed(syntheticUri, widget.allowedActions)) {
+      _resolveJsBridge(requestId, 'Action not allowed: $action', null);
+      return;
+    }
+    try {
+      dynamic result;
+      if (widget.onBridgeRequest != null) {
+        result = await widget.onBridgeRequest!(action, params);
+      } else {
+        result = await SignageWebView.handleDefaultBridgeRequest(
+          action,
+          params,
+          zoneId: widget.zoneId,
+        );
+      }
+      _resolveJsBridge(requestId, null, result);
+    } catch (err) {
+      _resolveJsBridge(requestId, err.toString(), null);
+    }
+  }
+
+  void _resolveJsBridge(String requestId, String? error, dynamic result) {
+    final ctrl = _controller;
+    if (ctrl == null || !mounted) return;
+    final js =
+        'window.__wsBridgeResolve && window.__wsBridgeResolve(${jsonEncode(requestId)}, ${jsonEncode(error)}, ${jsonEncode(result)});';
+    unawaited(ctrl.runJavaScript(js));
+  }
+
+  Future<void> _loadCurrentTarget(WebViewController ctrl) async {
+    var effectiveUrl = widget.url;
+    if (effectiveUrl.startsWith('/api/v1/device/')) {
+      effectiveUrl = await LocalHtml5BundleServer.instance.resolveSignedProxyUrl(effectiveUrl);
+    }
+    final parsed = SignageWebView.resolveTargetUri(effectiveUrl, baseUrl: widget.baseUrl);
+    if (parsed != null && mounted) {
+      await ctrl.loadRequest(parsed);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_supportsInlineWebView) {
+      try {
+        final ctrl = WebViewController();
+        ctrl
+          ..setJavaScriptMode(JavaScriptMode.unrestricted)
+          ..setNavigationDelegate(
+            NavigationDelegate(
+              onNavigationRequest: (req) {
+                final uri = Uri.tryParse(req.url);
+                if (uri != null && uri.scheme == 'whysignage') {
+                  if (SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
+                    widget.onDeeplink?.call(uri);
+                  }
+                  return NavigationDecision.prevent;
+                }
+                return NavigationDecision.navigate;
+              },
+              onWebResourceError: (err) {
+                widget.onWebError?.call('WebView error (${err.errorCode}): ${err.description}');
+              },
+              onPageFinished: (_) {
+                ctrl.runJavaScript(kWhySignageSdkJs);
+              },
+            ),
+          )
+          ..addJavaScriptChannel(
+            'WhySignageBridge',
+            onMessageReceived: (JavaScriptMessage msg) => _handleBridgeRawMessage(msg.message),
+          )
+          ..addJavaScriptChannel(
+            'WhySignageNative',
+            onMessageReceived: (JavaScriptMessage msg) => _handleBridgeRawMessage(msg.message),
+          );
+        unawaited(_loadCurrentTarget(ctrl));
+        _controller = ctrl;
+      } catch (_) {
+        // Fallback cleanly in widget test environments without platform WebView impl.
+        _controller = null;
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SignageWebView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
+      unawaited(() async {
+        await SignageWebView.performSessionCleanup(
+          clearCache: ctrl.clearCache,
+          clearLocalStorage: ctrl.clearLocalStorage,
+          clearCookies: () => WebViewCookieManager().clearCookies(),
+          scrollTo: ctrl.scrollTo,
+          runJavaScript: ctrl.runJavaScript,
+        );
+        if (mounted) {
+          await _loadCurrentTarget(ctrl);
+        }
+      }());
+    } else if (oldWidget.url != widget.url || oldWidget.baseUrl != widget.baseUrl) {
+      unawaited(_loadCurrentTarget(ctrl));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_controller != null) {
+      return IgnorePointer(
+        ignoring: !widget.interactive,
+        child: WebViewWidget(controller: _controller!),
+      );
+    }
+
+    // Linux Desktop offscreen texture / headless fallback representation (see docs/LINUX_POC.md).
+    return IgnorePointer(
+      ignoring: !widget.interactive,
+      child: Container(
+        color: const Color(0xCC0F172A),
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.public, color: Color(0xFF818CF8), size: 32),
+              const SizedBox(height: 8),
+              const Text(
+                'WebView / Plugin Widget',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.url,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
