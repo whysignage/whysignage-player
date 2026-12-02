@@ -1,7 +1,9 @@
+import AVFoundation
 import Cocoa
 import CoreLocation
 import FlutterMacOS
 import IOKit.pwr_mgt
+import Vision
 
 private final class MacGeolocationProvider: NSObject, CLLocationManagerDelegate {
   private var manager: CLLocationManager?
@@ -167,6 +169,7 @@ private final class MacGeolocationProvider: NSObject, CLLocationManagerDelegate 
 class MainFlutterWindow: NSWindow {
   private var windowControlChannel: FlutterMethodChannel?
   private var geolocationChannel: FlutterMethodChannel?
+  private var qrChannel: FlutterMethodChannel?
   private let geolocationProvider = MacGeolocationProvider()
   private var baseWindowTitle: String = "WhySignage Player"
   private var isBorderlessFullscreen = false
@@ -305,6 +308,19 @@ class MainFlutterWindow: NSWindow {
         channel.invokeMethod("onDeeplink", arguments: pending)
       }
     }
+
+    let qr = FlutterMethodChannel(
+      name: "com.whysignage.player/qr",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    qr.setMethodCallHandler { [weak flutterViewController] call, result in
+      guard call.method == "scanQr" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      MacQrScannerViewController.start(from: flutterViewController, result: result)
+    }
+    self.qrChannel = qr
 
     let geoChannel = FlutterMethodChannel(
       name: "whysignage/geolocation",
@@ -665,5 +681,101 @@ class MainFlutterWindow: NSWindow {
       NSApp.activate(ignoringOtherApps: true)
       self.makeKeyAndOrderFront(nil)
     }
+  }
+}
+
+/// Camera sheet that returns the first QR code it sees, or nil when closed.
+final class MacQrScannerViewController: NSViewController, AVCaptureVideoDataOutputSampleBufferDelegate {
+  private let session = AVCaptureSession()
+  private let sessionQueue = DispatchQueue(label: "com.whysignage.player.qr")
+  private var completion: FlutterResult?
+
+  static func start(from host: NSViewController?, result: @escaping FlutterResult) {
+    guard AVCaptureDevice.default(for: .video) != nil else {
+      result(FlutterError(code: "NO_CAMERA", message: "No camera available", details: nil))
+      return
+    }
+    AVCaptureDevice.requestAccess(for: .video) { granted in
+      DispatchQueue.main.async {
+        guard granted else {
+          result(FlutterError(code: "CAMERA_DENIED", message: "Camera permission not granted", details: nil))
+          return
+        }
+        guard let host = host, host.presentedViewControllers?.isEmpty ?? true else {
+          result(FlutterError(code: "SCAN_IN_PROGRESS", message: "Cannot open the scanner now", details: nil))
+          return
+        }
+        let scanner = MacQrScannerViewController(nibName: nil, bundle: nil)
+        guard scanner.configure(completion: result) else {
+          result(FlutterError(code: "NO_CAMERA", message: "Camera not usable", details: nil))
+          return
+        }
+        host.presentAsSheet(scanner)
+      }
+    }
+  }
+
+  private func configure(completion: @escaping FlutterResult) -> Bool {
+    let output = AVCaptureVideoDataOutput()
+    guard let camera = AVCaptureDevice.default(for: .video),
+      let input = try? AVCaptureDeviceInput(device: camera),
+      session.canAddInput(input), session.canAddOutput(output)
+    else { return false }
+    session.addInput(input)
+    session.addOutput(output)
+    output.alwaysDiscardsLateVideoFrames = true
+    output.setSampleBufferDelegate(self, queue: sessionQueue)
+    self.completion = completion
+    return true
+  }
+
+  override func loadView() {
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+    root.wantsLayer = true
+    let layer = AVCaptureVideoPreviewLayer(session: session)
+    layer.videoGravity = .resizeAspectFill
+    layer.frame = NSRect(x: 0, y: 60, width: 640, height: 360)
+    root.layer?.addSublayer(layer)
+    let close = NSButton(title: "✕", target: self, action: #selector(closeTapped))
+    close.bezelStyle = .rounded
+    close.keyEquivalent = "\u{1b}"
+    close.frame = NSRect(x: 280, y: 14, width: 80, height: 32)
+    root.addSubview(close)
+    view = root
+  }
+
+  override func viewDidAppear() {
+    super.viewDidAppear()
+    sessionQueue.async { [session] in session.startRunning() }
+  }
+
+  override func viewDidDisappear() {
+    super.viewDidDisappear()
+    finish(nil)
+  }
+
+  func captureOutput(
+    _ output: AVCaptureOutput,
+    didOutput sampleBuffer: CMSampleBuffer,
+    from connection: AVCaptureConnection
+  ) {
+    guard let frame = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    let request = VNDetectBarcodesRequest()
+    request.symbologies = [.qr]
+    try? VNImageRequestHandler(cvPixelBuffer: frame, options: [:]).perform([request])
+    guard let value = request.results?.first?.payloadStringValue else { return }
+    DispatchQueue.main.async { [weak self] in self?.finish(value) }
+  }
+
+  @objc private func closeTapped() {
+    finish(nil)
+  }
+
+  private func finish(_ value: String?) {
+    guard let done = completion else { return }
+    completion = nil
+    sessionQueue.async { [session] in session.stopRunning() }
+    done(value)
+    presentingViewController?.dismiss(self)
   }
 }

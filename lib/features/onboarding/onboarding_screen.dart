@@ -136,7 +136,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   void _applyOnboardingLink(String raw) {
     final parsed = OnboardingScreen.parseOnboardingUri(raw);
-    if (parsed == null) return;
+    if (parsed == null) {
+      final l10n = AppLocalizations(_selectedLocale);
+      setState(() => _validationError = l10n.tr('err_invalid_qr'));
+      return;
+    }
     setState(() {
       _validationError = null;
       if (parsed.serverId.isNotEmpty) _serverIdCtrl.text = parsed.serverId;
@@ -154,11 +158,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     });
   }
 
+  /// Opens the native camera scanner (Android, iOS, macOS). Where there is no
+  /// scanner or no usable camera, falls back to a link copied to the clipboard.
   Future<void> _scanQrCodeOrClipboard() async {
     const channel = MethodChannel('com.whysignage.player/qr');
     String? raw;
     try {
       raw = await channel.invokeMethod<String>('scanQr');
+      // The scanner ran and the user closed it: leave the form untouched.
+      if (raw == null) return;
     } on MissingPluginException {
       raw = null;
     } on PlatformException {

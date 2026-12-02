@@ -1,5 +1,9 @@
 # Changelog — WhySignage Player
 
+## Unreleased
+- **Camera QR pairing:** the onboarding scan button now opens the camera on Android (ZXing), iOS and macOS (AVFoundation). Windows, Linux and devices without a camera keep using a copied link. Invalid codes now show an error.
+- **QR links at launch:** a `whysignage://pair` link that starts the app is kept until the device identity is loaded, instead of being lost (including iOS scene launches).
+
 ## v2.28.0 (2026-11-30)
 - **Zero-Trust WebView Bridge Hardening & Live Telemetry:** Strict deny-by-default allowlist for `ai`/`sensors`/`kv`/`storage`/`http`/`network`/`videowall`, DNS+IPv4/IPv6 SSRF blocking on `http.fetch`/`network.http`, persistent zone-scoped KV store, and live wiring for `ai.getTelemetry`, `sensors.getState`, and `videowall.syncStatus`.
 - **WebRTC WHEP & Signed Local Proxy:** Built-in `/__whysignage_whep.html` low-latency WHEP receiver + direct `/api/v1/device/*` signed loopback proxy route in `LocalHtml5BundleServer` (`kWhySignageSdkJs` v2.28.0).

@@ -25,6 +25,7 @@ WhySignage Player (`whysignage-player`) incorporates the following open-source F
 | `webview_flutter` | BSD-3-Clause | Sandboxed HTML5 widget & plugin WebView |
 | `flutter_svg` | MIT | Vector SVG floorplan & brand rendering |
 | `qr` | BSD-3-Clause | Offline QR code generation for Wayfinder PWA handoff |
+| `zxing-android-embedded` + `zxing-core` (Android only) | Apache-2.0 | Camera scan of pairing QR codes |
 | `flutter_lints` | BSD-3-Clause | Static analysis rules (dev) |
 
 ---

@@ -48,6 +48,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // Open-source (Apache-2.0) QR scanner that also works without Google Play Services.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+}
+
 flutter {
     source = "../.."
 }
