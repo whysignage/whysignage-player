@@ -13,7 +13,7 @@ You may build, run, and deploy `whysignage-player` **free of charge and without 
 
 - All copyright, license, and attribution notices remain intact.
 - Any modified or redistributed version is released with full corresponding source code under **AGPLv3** (including network-connected signage appliances or OEM firmware).
-- You respect [`TRADEMARK.md`](./TRADEMARK.md) (you may not redistribute modified builds using the "WhySignage" name, "WS" logo, or `com.whysignage.player` / `com.whysignage.Player` Store IDs).
+- You respect [`TRADEMARK.md`](./TRADEMARK.md) (you may not redistribute modified builds using the "WhySignage" name, WhySignage logo (current or former), or `com.whysignage.player` / `com.whysignage.Player` Store IDs).
 
 ---
 

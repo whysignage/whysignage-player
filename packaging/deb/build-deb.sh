@@ -22,6 +22,10 @@ mkdir -p "${PKG_ROOT}/DEBIAN" \
 cp -a "${BUNDLE_DIR}/." "${PKG_ROOT}/opt/whysignage-player/"
 ln -sf /opt/whysignage-player/whysignage_player "${PKG_ROOT}/usr/bin/whysignage-player"
 cp packaging/flatpak/com.whysignage.Player.desktop "${PKG_ROOT}/usr/share/applications/"
+for size in 64 128 256 512; do
+  install -Dm644 "packaging/icons/com.whysignage.Player-${size}.png" "${PKG_ROOT}/usr/share/icons/hicolor/${size}x${size}/apps/com.whysignage.Player.png"
+done
+install -Dm644 packaging/icons/com.whysignage.Player.svg "${PKG_ROOT}/usr/share/icons/hicolor/scalable/apps/com.whysignage.Player.svg"
 
 cat > "${PKG_ROOT}/DEBIAN/control" <<EOF
 Package: whysignage-player

@@ -2182,8 +2182,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
             children: [
               WhySignageBrandLogo(
                 variant: BrandLogoVariant.full,
-                height: 140,
-                borderRadius: 16,
+                height: 96,
+                borderRadius: 0,
                 customLogoUrl: _cachedBranding?.logoUrl,
               ),
               if (_cachedBranding?.label.trim().isNotEmpty == true &&

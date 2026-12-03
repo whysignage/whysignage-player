@@ -60,5 +60,5 @@ flutter run -d linux --dart-define=POC_LINUX=true
 - **Control Plane & Server:** [`whysignage/whysignage-core`](https://github.com/whysignage/whysignage-core) (AGPLv3 + Commercial)
 - **Plugin SDK & Official Plugins:** [`whysignage/whysignage-sdk`](https://github.com/whysignage/whysignage-sdk) (MIT)
 - **Licensing:** GNU **AGPLv3** ([`LICENSE`](./LICENSE)) + Commercial Dual License ([`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md)). See [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) for `libmpv`/`FFmpeg`/`PDFium` notices.
-- **Trademark:** WhySignage name, WS logo, and `com.whysignage.*` identifiers are protected by [`TRADEMARK.md`](./TRADEMARK.md).
+- **Trademark:** WhySignage name, WhySignage logo, and `com.whysignage.*` identifiers are protected by [`TRADEMARK.md`](./TRADEMARK.md).
 - **Security & Contributing:** [`SECURITY.md`](./SECURITY.md) | [`CONTRIBUTING.md`](./CONTRIBUTING.md)
