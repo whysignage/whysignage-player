@@ -10,6 +10,11 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications"
 
 cp -r build/linux/x64/release/bundle/* "$APPDIR/usr/bin/" || cp -r build/linux/arm64/release/bundle/* "$APPDIR/usr/bin/"
 cp packaging/flatpak/com.whysignage.Player.desktop "$APPDIR/com.whysignage.Player.desktop"
+cp packaging/icons/com.whysignage.Player-256.png "$APPDIR/com.whysignage.Player.png"
+for size in 64 128 256 512; do
+  install -Dm644 "packaging/icons/com.whysignage.Player-${size}.png" "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/com.whysignage.Player.png"
+done
+install -Dm644 packaging/icons/com.whysignage.Player.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/com.whysignage.Player.svg"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash

@@ -37,16 +37,15 @@ void main() {
     expect(find.byType(SvgPicture), findsNWidgets(2));
   });
 
-  test('Dark SVG assets use high-contrast grayscale shades without blue/red', () {
+  test('Dark SVG assets use the official white and red without blue', () {
     for (final path in [
       'assets/brand/whysignage-icon-dark.svg',
       'assets/brand/whysignage-logo-dark.svg',
     ]) {
       final svg = File(path).readAsStringSync();
-      expect(svg.contains('#F2F4F7'), isTrue, reason: '$path missing #F2F4F7');
-      expect(svg.contains('#9CA3AF'), isTrue, reason: '$path missing #9CA3AF');
-      expect(svg.contains('#2563EB'), isFalse, reason: '$path still has #2563EB');
-      expect(svg.contains('#FF0000'), isFalse, reason: '$path still has #FF0000');
+      expect(svg.contains('#FFFFFF'), isTrue, reason: '$path missing #FFFFFF');
+      expect(svg.contains('#FF0000'), isTrue, reason: '$path missing #FF0000');
+      expect(svg.contains('#041F57'), isFalse, reason: '$path still has #041F57');
     }
   });
 

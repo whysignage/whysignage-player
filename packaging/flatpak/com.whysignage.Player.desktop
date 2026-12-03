@@ -1,6 +1,7 @@
 [Desktop Entry]
 Name=WhySignage Player
 Comment=Open-Source Multi-Zone Digital Signage Player
+Icon=com.whysignage.Player
 Exec=whysignage_player %u
 Type=Application
 Categories=AudioVideo;Player;
