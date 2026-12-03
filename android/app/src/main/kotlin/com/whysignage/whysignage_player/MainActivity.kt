@@ -1,6 +1,7 @@
 package com.whysignage.whysignage_player
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +16,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import com.google.zxing.client.android.Intents
+import com.google.zxing.integration.android.IntentIntegrator
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -22,6 +25,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var windowChannel: MethodChannel? = null
     private var pendingDeeplink: String? = null
+    private var pendingQrResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -146,11 +150,61 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.whysignage.player/qr")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "scanQr") startQrScan(result) else result.notImplemented()
+            }
         windowChannel = ch
         pendingDeeplink?.let {
             pendingDeeplink = null
             ch.invokeMethod("onDeeplink", it)
         }
+    }
+
+    private fun startQrScan(result: MethodChannel.Result) {
+        if (pendingQrResult != null) {
+            result.error("SCAN_IN_PROGRESS", "A QR scan is already open", null)
+            return
+        }
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            result.error("NO_CAMERA", "No camera available", null)
+            return
+        }
+        val scan = IntentIntegrator(this)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+            .setPrompt("")
+            .createScanIntent()
+        pendingQrResult = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(scan, QR_REQUEST_CODE)
+        } catch (e: RuntimeException) {
+            pendingQrResult = null
+            result.error("SCAN_FAILED", e.message, null)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != QR_REQUEST_CODE) {
+            @Suppress("DEPRECATION")
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val result = pendingQrResult ?: return
+        pendingQrResult = null
+        when {
+            resultCode == Activity.RESULT_OK -> result.success(data?.getStringExtra(Intents.Scan.RESULT))
+            data?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true ->
+                result.error("CAMERA_DENIED", "Camera permission not granted", null)
+            else -> result.success(null)
+        }
+    }
+
+    private companion object {
+        const val QR_REQUEST_CODE = 0x5153
     }
 
     private fun applySystemUiMode(immersive: Boolean) {

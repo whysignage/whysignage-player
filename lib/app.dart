@@ -248,6 +248,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
   }
   final DateTime _startedAt = DateTime.now().toUtc();
+  String? _pendingDeeplink;
 
   @override
   void initState() {
@@ -459,9 +460,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Future<void> _handleIncomingDeeplink(String raw) async {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
+    if (_identity == null) {
+      // Cold start: keep the link until the device identity is loaded.
+      _pendingDeeplink = trimmed;
+      return;
+    }
     final qrPayload = OnboardingScreen.parseOnboardingUri(trimmed);
     if (qrPayload != null &&
-        _identity != null &&
         _identity!.pairingState == PairingState.unpaired &&
         (qrPayload.serverId.isNotEmpty ||
             qrPayload.serverUrl.isNotEmpty ||
@@ -767,8 +772,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
     });
     _configureProxyFor(id);
-    if (widget.initialDeeplink.trim().isNotEmpty) {
-      unawaited(_handleIncomingDeeplink(widget.initialDeeplink));
+    final pendingDeeplink = _pendingDeeplink ?? widget.initialDeeplink;
+    _pendingDeeplink = null;
+    if (pendingDeeplink.trim().isNotEmpty) {
+      unawaited(_handleIncomingDeeplink(pendingDeeplink));
     }
 
     if (id.pairingState == PairingState.approved) {
