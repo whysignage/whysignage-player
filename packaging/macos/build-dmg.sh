@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-2.28.0}"
+VERSION="${1:-2.30.0}"
 APP_BUNDLE="${2:-build/macos/Build/Products/Release/WhySignage Player.app}"
 OUT_DIR="dist"
 STAGE_DIR="$(mktemp -d)"

@@ -2,7 +2,7 @@
   <Package
       Name="WhySignage Player"
       Manufacturer="WhySignage"
-      Version="2.28.0.0"
+      Version="2.30.0.0"
       UpgradeCode="8A64E1C5-6E4A-4B61-9B18-2D9D6857D401">
     <MajorUpgrade DowngradeErrorMessage="A newer version of WhySignage Player is already installed." />
     <MediaTemplate EmbedCab="yes" />

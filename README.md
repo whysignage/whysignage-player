@@ -6,13 +6,13 @@
   </picture>
 </p>
 
-<h3 align="center">Open-Source Multi-Zone Digital Signage Player for Linux, Windows, macOS, Android &amp; iOS</h3>
+<h3 align="center">Open-Source Multi-Zone Digital Signage Player for Linux, Windows, macOS, Android, Android TV / Fire TV &amp; iOS</h3>
 
 <p align="center">
   <a href="https://github.com/whysignage/whysignage-player/actions/workflows/ci.yml"><img src="https://github.com/whysignage/whysignage-player/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPLv3%20%2B%20Commercial-blue.svg" alt="License: AGPLv3 + Commercial"></a>
   <a href="https://flutter.dev/"><img src="https://img.shields.io/badge/Flutter-Stable-02569B.svg" alt="Flutter Stable"></a>
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.28.0-emerald.svg" alt="Release v2.28.0"></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.30.0-emerald.svg" alt="Release v2.30.0"></a>
 </p>
 
 ---
@@ -31,8 +31,10 @@
 
 | Area | Highlights |
 | :--- | :--- |
-| **Zero-Config & Zero-Trust Pairing** | Connect via `Server ID` over E2E Relay (`X25519` + `ChaCha20-Poly1305`) or direct LAN URL, SAS confirmation, pinned Ed25519 key & optional `edgeCacheUrl` |
-| **Offline-First & Pre-Playback Gate** | Verified SHA-256 CAS local cache with automatic quarantine and `TAMPER_DETECTED` security alerts |
+| **Zero-Config, PQC v2 & QR Pairing** | Connect via `Server ID` over E2E Relay (`X25519` + `ChaCha20-Poly1305`) or direct LAN URL, **Hybrid Post-Quantum Cryptography v2 (`Ed25519 + ML-DSA-65` FIPS 204 via native Rust FFI `native/whysignage_pqc_ffi`)**, compact Pairing QR v2 with anti-downgrade ratchet, native camera QR scanner (Android/iOS/macOS), cold-start deeplink buffering, SAS confirmation & optional `edgeCacheUrl` |
+| **Offline-First, SHA-384 & Demo Mode** | Verified dual **SHA-256 + SHA-384** CAS Pre-Playback Integrity Gate with automatic quarantine and `TAMPER_DETECTED` security alerts, plus built-in **Offline Demo Mode** for instant zero-server kiosk previews |
+| **In-Store Radio & Background Audio** | Dedicated ambient audio engine supporting **Radio Granellìk** (`main-free` + Pro channels + Track-by-Track Smart Feed), spot-break `ducking` / `pause` / `icy_boundary_timeshift` policies & `audio.track_changed` Now Playing widget events |
+| **Smart TV & D-Pad Support** | Native **Android TV / Amazon Fire TV** leanback D-Pad navigation and hardware decoder / codec capability reporting to Core |
 | **Multi-Zone & Videowall Engine** | `media_kit`/`libmpv` video, images/SVG, `pdfrx` PDF, sandboxed WebView with `whysignage://` allowlist, deterministic NTP/Epoch sync & `VideowallTileView` bezel compensation |
 | **Wayfinder & QR PWA Handoff** | Multi-floor client-side A\* navigation with PMR accessible routing and offline QR handoff to smartphone |
 | **Local HID Triggers & Edge AI** | `LocalTriggerListener` for barcode/RFID readers and GDPR-safe `EdgePluginRegistry` / `LocalVoiceIntentRouter` (no biometric PII) |
@@ -43,6 +45,10 @@
 ## Quick Start (Development & Testing)
 
 ```bash
+# 1. Build & test the native Rust Hybrid PQC v2 FFI library (requires Rust toolchain)
+cd native/whysignage_pqc_ffi && cargo test && cargo build --release && cd ../..
+
+# 2. Fetch Flutter dependencies & run static analysis + test suite
 git clone https://github.com/whysignage/whysignage-player.git
 cd whysignage-player
 flutter pub get
@@ -58,7 +64,8 @@ flutter run -d linux --dart-define=POC_LINUX=true
 ## Ecosystem & Licensing
 
 - **Control Plane & Server:** [`whysignage/whysignage-core`](https://github.com/whysignage/whysignage-core) (AGPLv3 + Commercial)
-- **Plugin SDK & Official Plugins:** [`whysignage/whysignage-sdk`](https://github.com/whysignage/whysignage-sdk) (MIT)
+- **Smart TV & Browser Web Player:** [`whysignage/whysignage-web-player`](https://github.com/whysignage/whysignage-web-player) (AGPLv3 + Commercial — Samsung Tizen, LG webOS & PWA)
+- **Plugin SDK & Official Plugins:** [`whysignage/whysignage-sdk`](https://github.com/whysignage/whysignage-sdk) (MIT — includes Radio Granellìk In-Store)
 - **Licensing:** GNU **AGPLv3** ([`LICENSE`](./LICENSE)) + Commercial Dual License ([`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md)). See [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) for `libmpv`/`FFmpeg`/`PDFium` notices.
 - **Trademark:** WhySignage name, WhySignage logo, and `com.whysignage.*` identifiers are protected by [`TRADEMARK.md`](./TRADEMARK.md).
 - **Security & Contributing:** [`SECURITY.md`](./SECURITY.md) | [`CONTRIBUTING.md`](./CONTRIBUTING.md)

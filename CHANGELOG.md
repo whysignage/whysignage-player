@@ -1,8 +1,10 @@
 # Changelog — WhySignage Player
 
-## Unreleased
-- **Camera QR pairing:** the onboarding scan button now opens the camera on Android (ZXing), iOS and macOS (AVFoundation). Windows, Linux and devices without a camera keep using a copied link. Invalid codes now show an error.
-- **QR links at launch:** a `whysignage://pair` link that starts the app is kept until the device identity is loaded, instead of being lost (including iOS scene launches).
+## v2.30.0 (2026-12-07)
+- **Hybrid Post-Quantum Cryptography v2 (`native/whysignage_pqc_ffi`, `lib/`):** Libreria nativa Rust FFI (`fips204` ML-DSA-65 + `ed25519-dalek`) per verifica doppia `SignedEnvelopeV2`, Pairing QR v2 compatto (`whysignage://pair/v2`), anti-downgrade `min_crypto_profile` e verifica integrità asset dual-hash SHA-256 / SHA-384.
+- **In-Store Radio & Radio Granellìk Smart Feed:** Motore audio ambientale dedicato con supporto canali Radio Granellìk (`main-free` e canali Pro), Smart Feed Track-by-Track sincronizzato, policy spot-break (`ducking`, `pause`, `icy_boundary_timeshift`) ed eventi bridge `audio.track_changed`.
+- **Android TV / Fire TV & Offline Demo Mode:** Supporto navigazione D-Pad leanback per Android TV e Amazon Fire TV, invio `DeviceCapabilitiesEnvelope` a Core e modalità **Offline Demo** interattiva senza server.
+- **Brand Identity & Camera QR Pairing:** Nuovi loghi/icone WhySignage (PR #6), scanner QR fotocamera su Android (ZXing) e iOS/macOS (AVFoundation) e buffering dei deeplink `whysignage://pair` all’avvio.
 
 ## v2.28.0 (2026-11-30)
 - **Zero-Trust WebView Bridge Hardening & Live Telemetry:** Strict deny-by-default allowlist for `ai`/`sensors`/`kv`/`storage`/`http`/`network`/`videowall`, DNS+IPv4/IPv6 SSRF blocking on `http.fetch`/`network.http`, persistent zone-scoped KV store, and live wiring for `ai.getTelemetry`, `sensors.getState`, and `videowall.syncStatus`.
