@@ -190,6 +190,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   DeviceCapabilitiesEnvelope? _deviceCaps;
   PopRecorder? _popRecorder;
   AudioEngine? _audioEngine;
+  bool _mutedByEmergency = false;
   final Set<String> _activeAudioZones = <String>{};
   InteractiveController? _interactiveCtrl;
   LocalTriggerListener? _hidListener;
@@ -1622,6 +1623,28 @@ class _WhySignageAppState extends State<WhySignageApp> {
             unawaited(_audioEngine!.triggerJingleById(jid));
           }
         }
+        break;
+      case 'emergency_alert':
+        if (payload['mute_radio'] != false && _audioEngine != null) {
+          _mutedByEmergency = true;
+          unawaited(() async {
+            await _audioEngine!.setMuted(true);
+            _wsClient?.sendHeartbeatNow();
+          }());
+        }
+        SignageWebView.emitGlobalEvent('emergency.activated', payload);
+        unawaited(_syncManifestAndAssets());
+        break;
+      case 'emergency_cleared':
+        if (_mutedByEmergency && _audioEngine != null) {
+          _mutedByEmergency = false;
+          unawaited(() async {
+            await _audioEngine!.setMuted(false);
+            _wsClient?.sendHeartbeatNow();
+          }());
+        }
+        SignageWebView.emitGlobalEvent('emergency.cleared', payload);
+        unawaited(_syncManifestAndAssets());
         break;
       case 'device_revoked':
         if (_wsClient != null) {
