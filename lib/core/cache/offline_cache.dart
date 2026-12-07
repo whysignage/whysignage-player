@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
+import '../crypto/pqc_envelope.dart';
 import '../crypto/signage_crypto.dart';
 import '../models/manifest.dart';
 
@@ -890,9 +891,21 @@ class PrePlaybackGate {
     required SignedManifestEnvelope envelope,
     required List<int> pinnedServerPubKey,
     required AssetSpec asset,
+    String? pinnedServerPubMldsa65B64u,
+    String? pinnedServerKeyId,
+    String minCryptoProfile = pqcProfileEd25519V1,
+    PqcSequenceStore? sequenceStore,
   }) async {
-    // 1. Verify signed manifest against pinned server Ed25519 key
-    await SignageCrypto.verifySignedManifest(envelope, pinnedServerPubKey);
+    // 1. Verify signed manifest against pinned server Ed25519 (+ ML-DSA-65 when PQC v2) key
+    await SignageCrypto.verifySignedManifest(
+      envelope,
+      pinnedServerPubKey,
+      pinnedServerPubMldsa65B64u: pinnedServerPubMldsa65B64u,
+      pinnedServerKeyId: pinnedServerKeyId,
+      minCryptoProfile: minCryptoProfile,
+      sequenceStore: sequenceStore,
+      skipReplayCheck: true,
+    );
 
     // 2. Verify local cached file existence and integrity
     final expected = asset.sha256Hash.trim().toLowerCase();
@@ -943,6 +956,27 @@ class PrePlaybackGate {
           await onTamperDetected!(event);
         }
         throw TamperDetectedException(event);
+      }
+
+      // Optional SHA-384 post-quantum asset integrity check (192-bit collision/preimage target)
+      final expectedSha384 = asset.sha384Hash?.trim().toLowerCase() ?? '';
+      if (expectedSha384.isNotEmpty || asset.hashAlg.toLowerCase() == 'sha384') {
+        final actualSha384 = await SignageCrypto.sha384File(file);
+        if (expectedSha384.isEmpty || actualSha384 != expectedSha384) {
+          final qPath =
+              await cache.quarantineBlob(expected, reason: 'pre_playback_sha384_tamper');
+          final event = TamperEvent(
+            assetId: asset.id,
+            expectedSha256: expected,
+            actualSha256: actualSha384,
+            quarantinedPath: qPath,
+            detectedAtUtc: DateTime.now().toUtc(),
+          );
+          if (onTamperDetected != null) {
+            await onTamperDetected!(event);
+          }
+          throw TamperDetectedException(event);
+        }
       }
 
       final sizeBytes = st?.size ?? await file.length();

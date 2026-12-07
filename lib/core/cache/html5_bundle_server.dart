@@ -14,8 +14,24 @@ const String kWhySignageSdkJs = r'''
     return;
   }
   var callbacks = window.__wsBridgeCallbacks || {};
+  var eventListeners = window.__wsBridgeEventListeners || {};
   var seq = 0;
   window.__wsBridgeCallbacks = callbacks;
+  window.__wsBridgeEventListeners = eventListeners;
+  window.__wsBridgeEmit = function (event, payload) {
+    var list = eventListeners[event] || [];
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](payload); } catch (_) {}
+    }
+  };
+  function onEvent(event, handler) {
+    if (typeof handler !== 'function') return function () {};
+    eventListeners[event] = eventListeners[event] || [];
+    eventListeners[event].push(handler);
+    return function () {
+      eventListeners[event] = (eventListeners[event] || []).filter(function (fn) { return fn !== handler; });
+    };
+  }
   window.__wsBridgeResolve = function (id, err, result) {
     var entry = callbacks[id];
     if (!entry) return;
@@ -170,7 +186,12 @@ const String kWhySignageSdkJs = r'''
     },
     videowall: {
       syncStatus: function () { return requestBridge('videowall.syncStatus', {}); }
-    }
+    },
+    audio: {
+      onTrackChanged: function (handler) { return onEvent('audio.track_changed', handler); },
+      getNowPlaying: function () { return requestBridge('audio.getNowPlaying', {}); }
+    },
+    onEvent: onEvent
   };
   for (var k in fallback) {
     if (Object.prototype.hasOwnProperty.call(fallback, k) && existing[k] === undefined) {

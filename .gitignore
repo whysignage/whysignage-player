@@ -60,3 +60,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Rust FFI build artifacts
+/native/**/target/

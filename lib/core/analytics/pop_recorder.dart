@@ -11,6 +11,8 @@ class ProofOfPlayEntry {
   final String startedAtUtc;
   final String endedAtUtc;
   final int playedMs;
+  final String jingleId;
+  final String strategyUsed;
 
   const ProofOfPlayEntry({
     required this.deviceId,
@@ -20,6 +22,8 @@ class ProofOfPlayEntry {
     required this.startedAtUtc,
     required this.endedAtUtc,
     required this.playedMs,
+    this.jingleId = '',
+    this.strategyUsed = '',
   });
 
   factory ProofOfPlayEntry.fromJson(Map<String, dynamic> json) => ProofOfPlayEntry(
@@ -30,6 +34,8 @@ class ProofOfPlayEntry {
         startedAtUtc: json['started_at_utc'] as String? ?? '',
         endedAtUtc: json['ended_at_utc'] as String? ?? '',
         playedMs: (json['played_ms'] as num?)?.toInt() ?? 0,
+        jingleId: json['jingle_id'] as String? ?? '',
+        strategyUsed: json['strategy_used'] as String? ?? '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -40,6 +46,8 @@ class ProofOfPlayEntry {
         'started_at_utc': startedAtUtc,
         'ended_at_utc': endedAtUtc,
         'played_ms': playedMs,
+        if (jingleId.isNotEmpty) 'jingle_id': jingleId,
+        if (strategyUsed.isNotEmpty) 'strategy_used': strategyUsed,
       };
 }
 
@@ -125,6 +133,31 @@ class PopRecorder {
   Future<void> recordProofOfPlay(ProofOfPlayEntry entry) async {
     _popQueue.add(entry);
     await _persist(_popFile, _popQueue.map((e) => e.toJson()).toList());
+  }
+
+  Future<void> recordAudioJingle({
+    required String deviceId,
+    required String jingleId,
+    required String assetId,
+    String filename = '',
+    required DateTime startedAtUtc,
+    required DateTime endedAtUtc,
+    required int playedMs,
+    required String strategyUsed,
+  }) async {
+    await recordProofOfPlay(
+      ProofOfPlayEntry(
+        deviceId: deviceId,
+        zoneId: 'audio_jingle:$jingleId',
+        mediaId: assetId,
+        filename: filename,
+        startedAtUtc: startedAtUtc.toUtc().toIso8601String(),
+        endedAtUtc: endedAtUtc.toUtc().toIso8601String(),
+        playedMs: playedMs,
+        jingleId: jingleId,
+        strategyUsed: strategyUsed,
+      ),
+    );
   }
 
   Future<void> recordInteraction(TouchInteractionEntry entry) async {

@@ -9,6 +9,7 @@ import '../../core/i18n/app_localizations.dart';
 import '../../core/models/device_identity.dart';
 import '../../core/models/manifest.dart';
 import '../../core/ui/brand_logo.dart';
+import '../../core/ui/tv_focus_wrapper.dart';
 import '../player/multizone_stage.dart' show parseAccentColorHex;
 
 class OnboardingQrPayload {
@@ -42,11 +43,13 @@ class OnboardingScreen extends StatefulWidget {
   final VoidCallback onPollNow;
   final VoidCallback? onCancelPairing;
   final VoidCallback onOpenLinuxPoc;
+  final VoidCallback? onStartOfflineDemo;
   final String localeCode;
   final ValueChanged<String>? onLocaleChanged;
   final String profileName;
   final FallbackSpec? branding;
   final bool showPocButton;
+  final bool isTvMode;
 
   const OnboardingScreen({
     super.key,
@@ -59,11 +62,13 @@ class OnboardingScreen extends StatefulWidget {
     required this.onPollNow,
     this.onCancelPairing,
     required this.onOpenLinuxPoc,
+    this.onStartOfflineDemo,
     this.localeCode = 'it',
     this.onLocaleChanged,
     this.profileName = '',
     this.branding,
     this.showPocButton = false,
+    this.isTvMode = false,
   });
 
   static OnboardingQrPayload? parseOnboardingUri(String raw) {
@@ -257,8 +262,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       child: Scaffold(
       backgroundColor: const Color(0xFF020617),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
+        child: TvFocusableScope(
+          applyOverscanSafeArea: widget.isTvMode,
+          onBack: isPending ? widget.onCancelPairing : null,
+          child: Center(
+            child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
@@ -623,11 +631,40 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
                       ),
                     ],
+                    if (widget.onStartOfflineDemo != null) ...[
+                      const Padding(
+                        padding: EdgeInsets.only(top: 12, bottom: 4),
+                        child: Divider(height: 1, color: Color(0xFF1E293B)),
+                      ),
+                      Center(
+                        child: TextButton.icon(
+                          key: const Key('try-offline-demo-button'),
+                          onPressed: widget.busy ? null : widget.onStartOfflineDemo,
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFF94A3B8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.play_circle_outline_rounded, size: 17),
+                          label: Text(
+                            l10n.tr('try_offline_demo'),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
           ),
+        ),
         ),
       ),
       ),

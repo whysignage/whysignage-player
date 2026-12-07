@@ -8,6 +8,8 @@ import 'package:cryptography/cryptography.dart';
 
 import '../models/device_identity.dart';
 import '../models/manifest.dart';
+import 'pqc_envelope.dart';
+import 'pqc_ffi.dart';
 
 class ManifestVerificationException implements Exception {
   final String message;
@@ -35,11 +37,31 @@ class SignageCrypto {
     final xPriv = await xKeyPair.extractPrivateKeyBytes();
     final xPub = await xKeyPair.extractPublicKey();
 
+    String? mldsaSeedB64u;
+    String? mldsaPubB64u;
+    var cryptoProfile = pqcProfileEd25519V1;
+    final ffi = PqcFfiBindings.tryLoad();
+    if (ffi != null) {
+      final hybridKp = ffi.keygen();
+      final combinedSeed = Uint8List(wsHybridSkLen)
+        ..setRange(0, wsEd25519SeedLen, edSeed)
+        ..setRange(wsEd25519SeedLen, wsHybridSkLen, hybridKp.mldsa65Seed);
+      final derivedPk = ffi.keygenFromSeeds(combinedSeed);
+      mldsaSeedB64u = encodeBase64UrlNoPad(hybridKp.mldsa65Seed);
+      mldsaPubB64u = encodeBase64UrlNoPad(
+        derivedPk.sublist(wsEd25519PkLen, wsHybridPkLen),
+      );
+      cryptoProfile = pqcProfileHybridV2;
+    }
+
     return DeviceIdentity(
       ed25519SeedB64: base64Encode(edSeed),
       ed25519PublicB64: base64Encode(edPub.bytes),
+      mldsa65SeedB64: mldsaSeedB64u,
+      mldsa65PublicB64: mldsaPubB64u,
       x25519PrivateB64: base64Encode(xPriv),
       x25519PublicB64: base64Encode(xPub.bytes),
+      cryptoProfile: cryptoProfile,
     );
   }
 
@@ -102,6 +124,15 @@ class SignageCrypto {
     return digest.toString();
   }
 
+  static String sha384Hex(List<int> bytes) {
+    return stdcrypto.sha384.convert(bytes).toString().toLowerCase();
+  }
+
+  static Future<String> sha384File(File file) async {
+    final digest = await stdcrypto.sha384.bind(file.openRead()).first;
+    return digest.toString().toLowerCase();
+  }
+
   static Future<String> signDeviceRequest({
     required String ed25519SeedB64,
     required String method,
@@ -116,14 +147,76 @@ class SignageCrypto {
     return base64Encode(sig.bytes);
   }
 
-  /// Verifies the Ed25519 signature over raw manifest_bytes_b64 against the pinned server public key BEFORE decoding JSON.
+  /// Verifies the Ed25519 (and when present/required, PQC v2 hybrid Ed25519 + ML-DSA-65)
+  /// signature over the manifest envelope BEFORE decoding JSON.
   static Future<Manifest> verifySignedManifest(
     SignedManifestEnvelope envelope,
-    List<int> pinnedServerPubKey,
-  ) async {
+    List<int> pinnedServerPubKey, {
+    String? pinnedServerPubMldsa65B64u,
+    String? pinnedServerKeyId,
+    String minCryptoProfile = pqcProfileEd25519V1,
+    PqcSequenceStore? sequenceStore,
+    bool skipReplayCheck = false,
+    DateTime? nowUtc,
+  }) async {
     if (pinnedServerPubKey.length != 32) {
       throw const ManifestVerificationException('Invalid pinned server public key length');
     }
+
+    var effectiveBundle = PublicBundleV2(
+      keyId: pinnedServerKeyId ?? '',
+      ed25519PubB64u: encodeBase64UrlNoPad(pinnedServerPubKey),
+      mldsa65PubB64u: pinnedServerPubMldsa65B64u ?? '',
+    );
+
+    if (envelope.keyRotationCert != null &&
+        pinnedServerPubMldsa65B64u != null &&
+        pinnedServerPubMldsa65B64u.isNotEmpty) {
+      try {
+        final cert = SignedEnvelopeV2.fromJson(envelope.keyRotationCert!);
+        final rotPayload = verifyKeyRotationCert(
+          cert,
+          effectiveBundle,
+          nowUtc: nowUtc,
+        );
+        effectiveBundle = rotPayload.toNewPublicBundle();
+      } on PqcVerifyException catch (e) {
+        throw ManifestVerificationException('Key rotation cert invalid: ${e.message}');
+      }
+    }
+
+    if (envelope.envelopeV2 != null) {
+      if (effectiveBundle.mldsa65PubB64u.isEmpty) {
+        throw const ManifestVerificationException(
+          'Missing pinned server ML-DSA-65 public key for PQC v2 verification',
+        );
+      }
+      try {
+        final envV2 = SignedEnvelopeV2.fromJson(envelope.envelopeV2!);
+        final rawPayload = verifyEnvelopeV2(
+          envV2,
+          effectiveBundle,
+          PqcVerifyOptions(
+            expectedDomainCtx: pqcDomainManifestV2,
+            minCryptoProfile: minCryptoProfile,
+            nowUtc: nowUtc,
+            skipReplayCheck: skipReplayCheck,
+            sequenceStore: sequenceStore,
+          ),
+        );
+        final decoded = jsonDecode(utf8.decode(rawPayload)) as Map<String, dynamic>;
+        return Manifest.fromJson(decoded);
+      } on PqcVerifyException catch (e) {
+        throw ManifestVerificationException('PQC v2 manifest verification failed (${e.code}): ${e.message}');
+      }
+    }
+
+    if (cryptoProfileRank(minCryptoProfile) >= cryptoProfileRank(pqcProfileHybridV2)) {
+      throw const ManifestVerificationException(
+        'Anti-downgrade policy rejects legacy ed25519-v1 manifest envelope',
+      );
+    }
+
     late Uint8List rawManifestBytes;
     late Uint8List sigBytes;
     try {

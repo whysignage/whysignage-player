@@ -213,6 +213,7 @@ class ZonePlayer extends StatefulWidget {
   final void Function(String error)? onDecodeError;
   final void Function(String error)? onWebError;
   final Future<void> Function(Uri uri)? onBeaconUrl;
+  final void Function(String zoneId, bool audioActive)? onZoneAudioActiveChanged;
 
   const ZonePlayer({
     super.key,
@@ -244,6 +245,7 @@ class ZonePlayer extends StatefulWidget {
     this.onDecodeError,
     this.onWebError,
     this.onBeaconUrl,
+    this.onZoneAudioActiveChanged,
   });
 
   /// Returns true when the asset is an SVG graphic based on MIME type, original filename, or file path.
@@ -457,6 +459,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
   @override
   void dispose() {
+    widget.onZoneAudioActiveChanged?.call(widget.zone.id, false);
     widget.interactiveController?.removeListener(_onInteractiveChanged);
     _flushActivePop();
     for (final sub in _videoCompletedSubs) {
@@ -544,10 +547,17 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   void _applyAudio() {
-    if (_players.isEmpty) return;
+    if (_players.isEmpty) {
+      widget.onZoneAudioActiveChanged?.call(widget.zone.id, false);
+      return;
+    }
     final vol = _computeTargetVolume(
       type: _activeType,
       itemAudioOverride: _activeItemAudioOverride,
+    );
+    widget.onZoneAudioActiveChanged?.call(
+      widget.zone.id,
+      _activeType == 'video' && vol > 0.0,
     );
 
     for (var i = 0; i < _players.length; i++) {

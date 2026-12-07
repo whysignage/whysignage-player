@@ -144,6 +144,7 @@ class MultizoneStage extends StatelessWidget {
   final void Function(TamperEvent event, AssetSpec asset)? onTamperDetected;
   final void Function(String error)? onDecodeError;
   final void Function(String error)? onWebError;
+  final void Function(String zoneId, bool audioActive)? onZoneAudioActiveChanged;
   final bool displayStandby;
   final int cacheRevision;
   final String pwaBaseUrl;
@@ -165,6 +166,7 @@ class MultizoneStage extends StatelessWidget {
     this.onTamperDetected,
     this.onDecodeError,
     this.onWebError,
+    this.onZoneAudioActiveChanged,
     this.displayStandby = false,
     this.cacheRevision = 0,
     this.pwaBaseUrl = 'https://signage.local',
@@ -450,6 +452,7 @@ class MultizoneStage extends StatelessWidget {
                           onTamperDetected: onTamperDetected,
                           onDecodeError: onDecodeError,
                           onWebError: onWebError,
+                          onZoneAudioActiveChanged: onZoneAudioActiveChanged,
                         );
 
                         if (z.borderRadius > 0) {

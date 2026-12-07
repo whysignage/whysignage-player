@@ -43,6 +43,17 @@ class SignageWebView extends StatefulWidget {
     this.sessionResetVersion = 0,
   });
 
+  /// Broadcasts an inbound SDK bridge event (e.g. `audio.track_changed`) to all active WebViews.
+  static final StreamController<Map<String, dynamic>> _globalEventController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  static void emitGlobalEvent(String eventName, dynamic payload) {
+    _globalEventController.add(<String, dynamic>{
+      'event': eventName,
+      'payload': payload,
+    });
+  }
+
   /// Optional directory override for zone-scoped persistent bridge KV storage (useful in tests).
   static Directory? kvStorageDirOverride;
   static final Map<String, Map<String, dynamic>> _kvStoreByZone = <String, Map<String, dynamic>>{};
@@ -376,6 +387,7 @@ class SignageWebView extends StatefulWidget {
 
 class _SignageWebViewState extends State<SignageWebView> {
   WebViewController? _controller;
+  StreamSubscription<Map<String, dynamic>>? _globalEventSub;
 
   bool get _supportsInlineWebView =>
       WebViewPlatform.instance != null &&
@@ -498,6 +510,21 @@ class _SignageWebViewState extends State<SignageWebView> {
         _controller = null;
       }
     }
+    _globalEventSub = SignageWebView._globalEventController.stream.listen((ev) {
+      final ctrl = _controller;
+      if (ctrl == null || !mounted) return;
+      final name = ev['event'] as String? ?? '';
+      if (name.isEmpty) return;
+      final js =
+          'window.__wsBridgeEmit && window.__wsBridgeEmit(${jsonEncode(name)}, ${jsonEncode(ev['payload'])});';
+      unawaited(ctrl.runJavaScript(js));
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_globalEventSub?.cancel());
+    super.dispose();
   }
 
   @override
