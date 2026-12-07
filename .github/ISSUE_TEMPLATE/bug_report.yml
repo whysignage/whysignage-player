@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: Player Version
-      placeholder: "v2.28.0+28"
+      placeholder: "v2.30.0+30"
     validations:
       required: true
   - type: textarea
