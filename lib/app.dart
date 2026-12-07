@@ -12,9 +12,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/analytics/pop_recorder.dart';
+import 'core/audio/audio_deck.dart';
+import 'core/audio/audio_engine.dart';
 import 'core/cache/html5_bundle_server.dart';
 import 'core/cache/offline_cache.dart';
 import 'core/config/appliance_init.dart';
+import 'core/crypto/pqc_envelope.dart';
 import 'core/crypto/signage_crypto.dart';
 import 'core/diagnostics/support_bundle.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
@@ -29,12 +32,14 @@ import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
 import 'core/sync/playback_priority.dart';
+import 'core/system/device_capabilities.dart';
 import 'core/system/system_telemetry.dart';
 import 'core/triggers/hardware_trigger_watcher.dart';
 import 'core/triggers/local_trigger_listener.dart';
 import 'core/ui/brand_logo.dart';
 import 'core/videowall/bezel_viewport.dart';
 import 'core/wayfinder/wayfinder_models.dart';
+import 'features/demo/offline_demo_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/player/interactive_controller.dart';
 import 'features/player/multizone_stage.dart';
@@ -96,6 +101,7 @@ const WayfinderBuilding _fallbackWayfinderBuilding = WayfinderBuilding(
 
 class WhySignageApp extends StatefulWidget {
   final bool startInPoc;
+  final bool forceAudioOnly;
   final bool enableMediaKit;
   final VideowallLayout? videowallLayout;
   final int videowallRow;
@@ -111,6 +117,7 @@ class WhySignageApp extends StatefulWidget {
   const WhySignageApp({
     super.key,
     this.startInPoc = false,
+    this.forceAudioOnly = false,
     this.enableMediaKit = true,
     this.videowallLayout,
     this.videowallRow = 0,
@@ -170,6 +177,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String? _pairingStatusMsg;
   bool _busy = false;
   bool _showPoc = false;
+  bool _showOfflineDemo = false;
   bool _initialLocationAttempted = false;
   bool _locatingInFlight = false;
   String _detectedResolution = '';
@@ -178,7 +186,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Manifest? _manifest;
   PrePlaybackGate? _gate;
   OfflineCache? _cache;
+  PqcSequenceStore? _pqcSeqStore;
+  DeviceCapabilitiesEnvelope? _deviceCaps;
   PopRecorder? _popRecorder;
+  AudioEngine? _audioEngine;
+  final Set<String> _activeAudioZones = <String>{};
   InteractiveController? _interactiveCtrl;
   LocalTriggerListener? _hidListener;
   HardwareTriggerWatcher? _hwWatcher;
@@ -348,6 +360,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
             'crop_h': tile.cropH,
           },
         };
+      case 'audio.getNowPlaying':
+        return _audioEngine?.nowPlaying ??
+            const <String, dynamic>{
+              'source_id': '',
+              'status': 'idle',
+              'title': '',
+              'artist': '',
+              'raw_title': '',
+            };
       default:
         return SignageWebView.handleDefaultBridgeRequest(action, params);
     }
@@ -356,6 +377,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
+    unawaited(_audioEngine?.dispose());
     _kioskPasswordCtrl.dispose();
     _kioskPasswordFocus.dispose();
     if (_activeWindowMode.isLocked) {
@@ -557,6 +579,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
     } catch (_) {}
     var id = await _pairingService.loadOrCreateIdentity();
+    try {
+      final detected = await DeviceCapabilitiesEnvelope.detect(
+        pqcHybridV2: id.mldsa65PublicB64 != null,
+      );
+      _deviceCaps = detected;
+    } catch (_) {}
     if (id.pairingState == PairingState.unpaired) {
       try {
         final verifiedInit = await ApplianceInitLoader.discoverAndVerify(
@@ -596,6 +624,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 ? verifiedInit.payload.enrollmentToken
                 : null,
             resolution: _detectedResolution.isNotEmpty ? _detectedResolution : '1920x1080',
+            deviceMode: widget.forceAudioOnly ? 'audio_only' : 'signage',
           );
           id = startRes.identity;
           _recordPlayerLog(
@@ -620,6 +649,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
         : (Directory('${appSupport.path}/profiles/$trimmedProfile')..createSync(recursive: true));
     final cache = OfflineCache(storageDir);
     await cache.init();
+    _pqcSeqStore = PqcSequenceStore(
+      backingFile: File('${storageDir.path}/pqc_seq_store_v2.json'),
+    );
     final savedBranding = await cache.loadCachedBranding();
     if (savedBranding != null && mounted) {
       setState(() => _cachedBranding = savedBranding);
@@ -635,7 +667,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
             jsonDecode(rawCached) as Map<String, dynamic>,
           );
           final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
-          initialManifest = (await SignageCrypto.verifySignedManifest(parsedEnv, pinnedPub))
+          initialManifest = (await SignageCrypto.verifySignedManifest(
+            parsedEnv,
+            pinnedPub,
+            pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
+            pinnedServerKeyId: id.pinnedServerKeyId,
+            minCryptoProfile: id.minCryptoProfile,
+            sequenceStore: _pqcSeqStore,
+            skipReplayCheck: true,
+          ))
               .forDisplayOutput(widget.displayOutput);
           initialEnvelope = parsedEnv;
         }
@@ -753,6 +793,35 @@ class _WhySignageAppState extends State<WhySignageApp> {
       },
     );
 
+    final audioEngine = AudioEngine(
+      primaryDeck: widget.enableMediaKit
+          ? MediaKitAudioDeck(enableRamBuffer: true)
+          : NoopAudioDeck(),
+      jingleDeck: widget.enableMediaKit
+          ? MediaKitAudioDeck(enableRamBuffer: false)
+          : NoopAudioDeck(),
+      clock: _clock,
+      popRecorder: recorder,
+      offlineCache: cache,
+      prePlaybackGate: gate,
+      deviceId: id.deviceId ?? '',
+      onTamperDetected: (ev, asset) => _handleTamperDetected(ev, asset),
+      onTrackChanged: (payload) =>
+          SignageWebView.emitGlobalEvent('audio.track_changed', payload),
+    );
+    _audioEngine = audioEngine;
+    if (initialManifest != null &&
+        initialEnvelope != null &&
+        id.pinnedServerPubEd25519B64 != null) {
+      unawaited(
+        audioEngine.applyManifest(
+          initialManifest,
+          envelope: initialEnvelope,
+          pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+        ),
+      );
+    }
+
     await _edgeRegistry.startAll();
     final detectedRes = await _windowControl.detectScreenResolution();
     if (detectedRes != null && detectedRes.isNotEmpty) {
@@ -835,6 +904,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
           ? 'empty'
           : (cachedAssets >= totalAssets ? 'synced' : 'syncing');
       final supportsHevc = await _sysTelemetry.detectSupportsHevc();
+      final caps = await DeviceCapabilitiesEnvelope.detect(
+        supportsHevc: supportsHevc,
+        diskFreeMb: diskFreeMb > 0 ? diskFreeMb : 4096,
+        pqcHybridV2: id.mldsa65PublicB64 != null,
+      );
+      _deviceCaps = caps;
       final displayOutputs = await _sysTelemetry.detectDisplayOutputs(
         fallbackPort: widget.displayOutput.trim().isNotEmpty
             ? widget.displayOutput.trim()
@@ -851,6 +926,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'uptime_sec': uptimeSec,
         'app_version': '2.26.0',
         'supports_hevc': supportsHevc,
+        'device_capabilities': caps.toJson(),
         'template_id': _manifest?.template.id ?? '',
         'timezone_name': localNow.timeZoneName,
         'utc_offset_min': localNow.timeZoneOffset.inMinutes,
@@ -1035,6 +1111,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       identity: id,
       onMessage: _handleWsMessage,
       onConnected: () => unawaited(_syncManifestAndAssets()),
+      audioTelemetryProvider: () => _audioEngine?.telemetrySnapshot.toJson(),
     );
     _wsClient = client;
     unawaited(client.connect());
@@ -1120,7 +1197,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
-    if (_showPoc || _identity?.pairingState != PairingState.approved) {
+    if (_showPoc || _showOfflineDemo || _identity?.pairingState != PairingState.approved) {
       return false;
     }
 
@@ -1523,6 +1600,27 @@ class _WhySignageAppState extends State<WhySignageApp> {
               );
             }
           }
+        } else if (cmd == 'audio_set_volume') {
+          final vol = (payload['volume_percent'] as num?)?.toInt();
+          if (vol != null && _audioEngine != null) {
+            unawaited(() async {
+              await _audioEngine!.setMasterVolume(vol);
+              _wsClient?.sendHeartbeatNow();
+            }());
+          }
+        } else if (cmd == 'audio_mute' || cmd == 'audio_unmute') {
+          final muted = payload['muted'] as bool? ?? (cmd == 'audio_mute');
+          if (_audioEngine != null) {
+            unawaited(() async {
+              await _audioEngine!.setMuted(muted);
+              _wsClient?.sendHeartbeatNow();
+            }());
+          }
+        } else if (cmd == 'audio_trigger_jingle') {
+          final jid = (payload['jingle_id'] as String?) ?? '';
+          if (jid.isNotEmpty && _audioEngine != null) {
+            unawaited(_audioEngine!.triggerJingleById(jid));
+          }
         }
         break;
       case 'device_revoked':
@@ -1640,8 +1738,40 @@ class _WhySignageAppState extends State<WhySignageApp> {
     try {
       final env = await conn.fetchSignedManifest(displayOutput: widget.displayOutput);
       final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
-      final verified = (await SignageCrypto.verifySignedManifest(env, pinnedPub))
+      final verified = (await SignageCrypto.verifySignedManifest(
+        env,
+        pinnedPub,
+        pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
+        pinnedServerKeyId: id.pinnedServerKeyId,
+        minCryptoProfile: id.minCryptoProfile,
+        sequenceStore: _pqcSeqStore,
+      ))
           .forDisplayOutput(widget.displayOutput);
+      if (env.keyRotationCert != null &&
+          id.pinnedServerPubMldsa65B64u != null &&
+          id.pinnedServerPubMldsa65B64u!.isNotEmpty) {
+        try {
+          final currentBundle = PublicBundleV2(
+            keyId: id.pinnedServerKeyId ?? '',
+            ed25519PubB64u: encodeBase64UrlNoPad(pinnedPub),
+            mldsa65PubB64u: id.pinnedServerPubMldsa65B64u!,
+          );
+          final rot = verifyKeyRotationCert(
+            SignedEnvelopeV2.fromJson(env.keyRotationCert!),
+            currentBundle,
+          );
+          final newBundle = rot.toNewPublicBundle();
+          final rotatedId = id.copyWith(
+            pinnedServerKeyId: newBundle.keyId,
+            pinnedServerPubEd25519B64:
+                base64Encode(decodeBase64UrlStrict(newBundle.ed25519PubB64u)),
+            pinnedServerPubMldsa65B64u: newBundle.mldsa65PubB64u,
+          );
+          _identity = rotatedId;
+          await PairingService(profileName: widget.profileName)
+              .saveIdentity(rotatedId);
+        } catch (_) {}
+      }
 
       if (verified.purgedAssetHashes.isNotEmpty) {
         await cache.purgeHashes(verified.purgedAssetHashes);
@@ -1703,6 +1833,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _envelope = env;
         _manifest = verified;
       });
+      unawaited(
+        _audioEngine?.applyManifest(
+          verified,
+          envelope: env,
+          pinnedServerPubKey: pinnedPub,
+        ),
+      );
       unawaited(cache.saveManifestJson(jsonEncode(env.toJson())));
       _recordPlayerLog('info', 'manifest', 'Verified manifest ${verified.manifestId}');
       _evaluateLiveSchedules();
@@ -1957,6 +2094,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         resolution: _detectedResolution.isNotEmpty
             ? _detectedResolution
             : '1920x1080',
+        deviceMode: widget.forceAudioOnly ? 'audio_only' : 'signage',
       );
       if (!mounted) return;
       setState(() {
@@ -2171,6 +2309,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
         onBack: () => setState(() => _showPoc = false),
       );
     }
+    if (_showOfflineDemo) {
+      return OfflineDemoScreen(
+        localeCode: _onboardingLocale,
+        enableMediaKit: widget.enableMediaKit,
+        onExit: () => setState(() => _showOfflineDemo = false),
+      );
+    }
 
     final id = _identity;
     if (id == null) {
@@ -2209,6 +2354,16 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
 
     if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
+      if (widget.forceAudioOnly || _manifest?.deviceMode == 'audio_only') {
+        return _withWindowOverlays(
+          AudioOnlyStatusView(
+            telemetryStream: _audioEngine?.telemetryStream,
+            initialTelemetry:
+                _audioEngine?.telemetrySnapshot ?? const AudioTelemetrySnapshot(),
+            manifest: _manifest,
+          ),
+        );
+      }
       final ctrl = _interactiveCtrl;
       if (ctrl == null) {
         return _withWindowOverlays(
@@ -2228,6 +2383,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               onTamperDetected: _handleTamperDetected,
               onDecodeError: _handleDecodeError,
               onWebError: (err) => _recordPlayerLog('error', 'webview', err),
+              onZoneAudioActiveChanged: _handleZoneAudioActiveChanged,
             ),
           ),
         );
@@ -2273,6 +2429,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 onTamperDetected: _handleTamperDetected,
                 onDecodeError: _handleDecodeError,
                 onWebError: (err) => _recordPlayerLog('error', 'webview', err),
+                onZoneAudioActiveChanged: _handleZoneAudioActiveChanged,
               ),
             );
             if (wfId == null) return stage;
@@ -2333,10 +2490,124 @@ class _WhySignageAppState extends State<WhySignageApp> {
       profileName: widget.profileName,
       branding: _cachedBranding,
       showPocButton: kDebugMode || widget.startInPoc,
+      isTvMode: _deviceCaps?.isTv ?? false,
       onPairSubmit: _handlePairSubmit,
       onPollNow: _pollNow,
       onCancelPairing: _handleCancelPairing,
       onOpenLinuxPoc: () => setState(() => _showPoc = true),
+      onStartOfflineDemo: () => setState(() => _showOfflineDemo = true),
     );
   }
+
+  void _handleZoneAudioActiveChanged(String zoneId, bool active) {
+    if (active) {
+      _activeAudioZones.add(zoneId);
+    } else {
+      _activeAudioZones.remove(zoneId);
+    }
+    unawaited(_audioEngine?.setVideoZoneAudioActive(_activeAudioZones.isNotEmpty));
+  }
+}
+
+/// Lightweight diagnostic screen shown in `audio_only` / headless mode when a display is attached.
+class AudioOnlyStatusView extends StatelessWidget {
+  final Stream<AudioTelemetrySnapshot>? telemetryStream;
+  final AudioTelemetrySnapshot initialTelemetry;
+  final Manifest? manifest;
+
+  const AudioOnlyStatusView({
+    super.key,
+    this.telemetryStream,
+    this.initialTelemetry = const AudioTelemetrySnapshot(),
+    this.manifest,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0C10),
+      body: StreamBuilder<AudioTelemetrySnapshot>(
+        stream: telemetryStream,
+        initialData: initialTelemetry,
+        builder: (context, snapshot) {
+          final tel = snapshot.data ?? initialTelemetry;
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF131821),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFF222938)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      tel.muted ? Icons.volume_off : Icons.radio,
+                      color: tel.muted
+                          ? const Color(0xFFF43F5E)
+                          : const Color(0xFF38BDF8),
+                      size: 40,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'WhySignage Audio Point (Headless)',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      tel.currentTrackTitle.isNotEmpty
+                          ? tel.currentTrackTitle
+                          : 'Waiting for audio stream...',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Color(0xFFCBD5E1),
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        _chip('Status: ${tel.status.toUpperCase()}'),
+                        _chip('Vol: ${tel.muted ? 'MUTED' : '${tel.volumePercent}%'}'),
+                        if (tel.timeshiftLagSec > 0)
+                          _chip('Buffer: +${tel.timeshiftLagSec}s'),
+                        if (tel.sourceId.isNotEmpty) _chip(tel.sourceId),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _chip(String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0C0F15),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0xFF313B50)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF94A3B8),
+            fontSize: 12,
+            fontFamily: 'monospace',
+          ),
+        ),
+      );
 }

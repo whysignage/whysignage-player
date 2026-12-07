@@ -17,6 +17,7 @@ class DeviceWsClient {
   final DeviceIdentity identity;
   final DeviceWsMessageHandler onMessage;
   final void Function()? onConnected;
+  final Map<String, dynamic>? Function()? audioTelemetryProvider;
   RelayTunnelClient? _relayTunnel;
 
   WebSocket? _ws;
@@ -30,6 +31,7 @@ class DeviceWsClient {
     required this.identity,
     required this.onMessage,
     this.onConnected,
+    this.audioTelemetryProvider,
     RelayTunnelClient? relayTunnel,
   }) : _relayTunnel = relayTunnel;
 
@@ -168,13 +170,19 @@ class DeviceWsClient {
     }
   }
 
+  void sendHeartbeatNow() {
+    final audioTel = audioTelemetryProvider?.call();
+    sendJson('heartbeat', {
+      'ts_utc': DateTime.now().toUtc().toIso8601String(),
+      'app_version': '2.26.0',
+      'audio_telemetry': ?audioTel,
+    });
+  }
+
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      sendJson('heartbeat', {
-        'ts_utc': DateTime.now().toUtc().toIso8601String(),
-        'app_version': '2.26.0',
-      });
+      sendHeartbeatNow();
     });
   }
 

@@ -1,10 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../crypto/pqc_envelope.dart';
+import '../crypto/pqc_ffi.dart';
 import '../crypto/signage_crypto.dart';
 import '../models/device_identity.dart';
+import '../system/device_capabilities.dart';
 import 'lan_discovery.dart';
 import 'server_connector.dart';
 
@@ -56,6 +61,7 @@ class PairingService {
     String? relayUrl,
     String? enrollmentToken,
     String resolution = '1920x1080',
+    String deviceMode = 'signage',
   }) async {
     var resolvedServerUrl = serverUrl?.trim() ?? '';
     final cleanRelayUrl = relayUrl?.trim() ?? '';
@@ -78,11 +84,46 @@ class PairingService {
       identity.ed25519PublicB64,
     );
 
+    String? pairingNonce;
+    Map<String, dynamic>? popEnvelopeV2;
+    if (identity.mldsa65PublicB64 != null &&
+        identity.mldsa65PublicB64!.isNotEmpty &&
+        identity.mldsa65SeedB64 != null &&
+        identity.mldsa65SeedB64!.isNotEmpty &&
+        PqcFfiBindings.isAvailable) {
+      final rng = Random.secure();
+      final nonceBytes = Uint8List.fromList(
+        List<int>.generate(16, (_) => rng.nextInt(256)),
+      );
+      pairingNonce = encodeBase64UrlNoPad(nonceBytes);
+      final edSeed = base64Decode(identity.ed25519SeedB64.trim());
+      final mlSeed = decodeBase64UrlStrict(identity.mldsa65SeedB64!.trim());
+      final sk64 = Uint8List(wsHybridSkLen)
+        ..setRange(0, wsEd25519SeedLen, edSeed)
+        ..setRange(wsEd25519SeedLen, wsHybridSkLen, mlSeed);
+      final popPayload = utf8.encode(jsonEncode({
+        'server_id': serverId.trim().toLowerCase(),
+        'pairing_nonce': pairingNonce,
+        'crypto_profile': pqcProfileHybridV2,
+      }));
+      popEnvelopeV2 = signEnvelopeV2(
+        hybridSecretKey64: sk64,
+        keyId: 'player-pop',
+        domainCtx: pqcDomainPairingV2,
+        sequenceNumber: 1,
+        rawPayload: popPayload,
+      ).toJson();
+    }
+
     final updated = identity.copyWith(
       serverId: serverId.trim().toLowerCase(),
       serverUrl: resolvedServerUrl.isNotEmpty ? resolvedServerUrl : null,
       relayUrl: cleanRelayUrl.isNotEmpty ? cleanRelayUrl : null,
+      pairingNonce: pairingNonce,
       pairingState: PairingState.pendingApproval,
+    );
+    final caps = await DeviceCapabilitiesEnvelope.detect(
+      pqcHybridV2: updated.mldsa65PublicB64 != null,
     );
     final connector = ServerConnector(identity: updated);
     try {
@@ -94,6 +135,18 @@ class PairingService {
           'server_id': updated.serverId,
           'device_pub_ed25519': updated.ed25519PublicB64,
           'device_pub_x25519': updated.x25519PublicB64,
+          if (updated.mldsa65PublicB64 != null &&
+              updated.mldsa65PublicB64!.isNotEmpty)
+            'device_pub_mldsa65': updated.mldsa65PublicB64,
+          'pairing_nonce': ?pairingNonce,
+          'crypto_profile': updated.mldsa65PublicB64 != null
+              ? pqcProfileHybridV2
+              : pqcProfileEd25519V1,
+          'capabilities': {
+            'pqc_hybrid_v2': updated.mldsa65PublicB64 != null,
+          },
+          'device_capabilities': caps.toJson(),
+          'pop_envelope_v2': ?popEnvelopeV2,
           'code_commitment': commitment,
           'hostname': profileName.trim().isEmpty
               ? Platform.localHostname
@@ -101,6 +154,7 @@ class PairingService {
           'os_type': Platform.operatingSystem,
           'resolution': resolution,
           'app_version': '2.26.0',
+          if (deviceMode.trim().isNotEmpty) 'device_mode': deviceMode.trim(),
           if (enrollmentToken != null && enrollmentToken.trim().isNotEmpty)
             'enrollment_token': enrollmentToken.trim(),
         })),
@@ -134,13 +188,58 @@ class PairingService {
       final status = data['status'] as String? ?? 'pending';
       if (status == 'approved') {
         final serverPub = data['server_public_key_b64'] as String? ?? '';
-        final sas = SignageCrypto.computeSasFingerprint(
+        final serverMldsa = data['server_pub_mldsa65_b64u'] as String?;
+        final serverKeyId = data['server_key_id'] as String?;
+        final respNonce = data['pairing_nonce'] as String? ?? identity.pairingNonce;
+        final certRaw = data['pairing_cert_v2'];
+        var sas = SignageCrypto.computeSasFingerprint(
           serverPub,
           identity.ed25519PublicB64,
         );
+        var minProfile = identity.minCryptoProfile;
+        if (serverMldsa != null &&
+            serverMldsa.isNotEmpty &&
+            certRaw is Map<String, dynamic> &&
+            PqcFfiBindings.isAvailable) {
+          final serverEdBytes = base64Decode(serverPub.trim());
+          final bundle = PublicBundleV2(
+            keyId: serverKeyId ?? '',
+            ed25519PubB64u: encodeBase64UrlNoPad(serverEdBytes),
+            mldsa65PubB64u: serverMldsa,
+          );
+          verifyEnvelopeV2(
+            SignedEnvelopeV2.fromJson(certRaw),
+            bundle,
+            const PqcVerifyOptions(
+              expectedDomainCtx: pqcDomainPairingV2,
+              minCryptoProfile: pqcProfileHybridV2,
+              skipReplayCheck: true,
+            ),
+          );
+          if (identity.mldsa65PublicB64 != null &&
+              identity.mldsa65PublicB64!.isNotEmpty &&
+              respNonce != null &&
+              respNonce.isNotEmpty) {
+            final serverMlBytes = decodeBase64UrlStrict(serverMldsa);
+            final devEdBytes = base64Decode(identity.ed25519PublicB64.trim());
+            final devMlBytes = decodeBase64UrlStrict(identity.mldsa65PublicB64!);
+            final nonceBytes = decodeBase64UrlStrict(respNonce);
+            sas = computeSasV2(
+              serverEd25519Pub: serverEdBytes,
+              serverMldsa65Pub: serverMlBytes,
+              playerEd25519Pub: devEdBytes,
+              playerMldsa65Pub: devMlBytes,
+              nonce: nonceBytes,
+            );
+          }
+          minProfile = pqcProfileHybridV2;
+        }
         final approved = identity.copyWith(
           pairingState: PairingState.approved,
           pinnedServerPubEd25519B64: serverPub,
+          pinnedServerKeyId: serverKeyId,
+          pinnedServerPubMldsa65B64u: serverMldsa,
+          minCryptoProfile: minProfile,
           sas: sas,
         );
         await saveIdentity(approved);

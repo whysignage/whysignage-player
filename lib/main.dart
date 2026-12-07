@@ -36,10 +36,13 @@ void main(List<String> args) {
     orElse: () => '',
   ).trim();
   final initialDeeplink = deeplinkArg.isNotEmpty ? deeplinkArg : rawUriArg;
+  final audioOnlyEnv = (Platform.environment['WHYSIGNAGE_AUDIO_ONLY'] ?? '').trim().toLowerCase();
+  final forceAudioOnly = args.contains('--audio-only') || audioOnlyEnv == 'true' || audioOnlyEnv == '1';
   final hwConfig = parseHardwareTriggerConfig(args: args, env: Platform.environment);
   runApp(
     WhySignageApp(
       startInPoc: _pocLinux,
+      forceAudioOnly: forceAudioOnly,
       profileName: profile,
       displayOutput: displayOutput,
       initFilePath: initFilePath,

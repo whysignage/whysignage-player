@@ -2,9 +2,11 @@ package com.whysignage.whysignage_player
 
 import android.Manifest
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.location.LocationManager
 import android.media.MediaCodecList
@@ -145,6 +147,25 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     result.success(mapOf("hevc_hw" to hevcHw, "av1_hw" to av1Hw))
+                }
+                "getPlatformDetails" -> {
+                    val pm = packageManager
+                    val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                    val isTvMode = (uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION)
+                    val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                    val hasTouch = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+                    val isFireOs = Build.MANUFACTURER.equals("Amazon", ignoreCase = true) ||
+                        pm.hasSystemFeature("amazon.hardware.fire_tv")
+                    result.success(
+                        mapOf(
+                            "is_tv" to (isTvMode || hasLeanback || isFireOs),
+                            "is_fire_os" to isFireOs,
+                            "has_touchscreen" to hasTouch,
+                            "sdk_int" to Build.VERSION.SDK_INT,
+                            "manufacturer" to Build.MANUFACTURER,
+                            "model" to Build.MODEL,
+                        )
+                    )
                 }
                 "setCursorVisible" -> result.success(true)
                 else -> result.notImplemented()

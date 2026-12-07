@@ -11,6 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cd native/whysignage_pqc_ffi
+          cargo test
+          cargo build --release
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -24,12 +29,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv
+          cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build linux --release
 
@@ -38,10 +45,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - run: |
+          cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build windows --release
 
@@ -50,10 +59,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - run: |
+          cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build macos --release
 
@@ -62,6 +73,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -70,5 +84,6 @@ jobs:
         with:
           channel: stable
       - run: |
+          cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build apk --release

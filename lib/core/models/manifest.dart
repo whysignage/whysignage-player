@@ -60,18 +60,26 @@ class SignedManifestEnvelope {
   final String manifestBytesB64;
   final String signatureB64;
   final String serverPublicKeyB64;
+  final Map<String, dynamic>? envelopeV2;
+  final Map<String, dynamic>? keyRotationCert;
 
   const SignedManifestEnvelope({
     required this.manifestBytesB64,
     required this.signatureB64,
     required this.serverPublicKeyB64,
+    this.envelopeV2,
+    this.keyRotationCert,
   });
 
   factory SignedManifestEnvelope.fromJson(Map<String, dynamic> json) {
+    final ev2 = json['envelope_v2'];
+    final krc = json['key_rotation_cert'];
     return SignedManifestEnvelope(
       manifestBytesB64: json['manifest_bytes_b64'] as String? ?? '',
       signatureB64: json['signature_b64'] as String? ?? '',
       serverPublicKeyB64: json['server_public_key_b64'] as String? ?? '',
+      envelopeV2: ev2 is Map<String, dynamic> ? ev2 : null,
+      keyRotationCert: krc is Map<String, dynamic> ? krc : null,
     );
   }
 
@@ -79,6 +87,8 @@ class SignedManifestEnvelope {
         'manifest_bytes_b64': manifestBytesB64,
         'signature_b64': signatureB64,
         'server_public_key_b64': serverPublicKeyB64,
+        if (envelopeV2 != null) 'envelope_v2': envelopeV2,
+        if (keyRotationCert != null) 'key_rotation_cert': keyRotationCert,
       };
 }
 
@@ -411,6 +421,8 @@ class Manifest {
   final List<String> allowedActions;
   final List<String> purgedAssetHashes;
   final bool hasLocation;
+  final String deviceMode;
+  final AudioLayerSpec? audioLayer;
   final List<DisplayOutputSpec> displayOutputs;
 
   const Manifest({
@@ -436,6 +448,8 @@ class Manifest {
     this.allowedActions = const [],
     this.purgedAssetHashes = const [],
     this.hasLocation = false,
+    this.deviceMode = 'signage',
+    this.audioLayer,
     this.displayOutputs = const [],
   });
 
@@ -605,6 +619,8 @@ class Manifest {
       allowedActions: allowedActions,
       purgedAssetHashes: purgedAssetHashes,
       hasLocation: hasLocation,
+      deviceMode: deviceMode,
+      audioLayer: audioLayer,
       displayOutputs: displayOutputs,
     );
   }
@@ -675,6 +691,14 @@ class Manifest {
               .map((e) => e.toString())
               .toList(),
       hasLocation: json['has_location'] as bool? ?? false,
+      deviceMode: (json['device_mode'] as String?)?.isNotEmpty == true
+          ? (json['device_mode'] as String)
+          : 'signage',
+      audioLayer: json['audio_layer'] != null
+          ? AudioLayerSpec.fromJson(
+              json['audio_layer'] as Map<String, dynamic>,
+            )
+          : null,
       displayOutputs: ((json['display_outputs'] as List<dynamic>?) ?? const [])
           .map((e) => DisplayOutputSpec.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -713,6 +737,9 @@ class Manifest {
         if (purgedAssetHashes.isNotEmpty)
           'purged_asset_hashes': purgedAssetHashes,
         if (hasLocation) 'has_location': hasLocation,
+        if (deviceMode.isNotEmpty && deviceMode != 'signage')
+          'device_mode': deviceMode,
+        if (audioLayer != null) 'audio_layer': audioLayer!.toJson(),
         if (displayOutputs.isNotEmpty)
           'display_outputs': displayOutputs.map((o) => o.toJson()).toList(),
       };
@@ -1329,6 +1356,8 @@ class AssetSpec {
   final int sizeBytes;
   final int durationMs;
   final String sha256Hash;
+  final String? sha384Hash;
+  final String hashAlg;
   final String downloadPath;
   final List<String> tags;
   final bool hasAudio;
@@ -1345,6 +1374,8 @@ class AssetSpec {
     required this.sizeBytes,
     required this.durationMs,
     required this.sha256Hash,
+    this.sha384Hash,
+    this.hashAlg = 'sha256',
     required this.downloadPath,
     this.tags = const [],
     this.hasAudio = false,
@@ -1356,6 +1387,7 @@ class AssetSpec {
   });
 
   factory AssetSpec.fromJson(Map<String, dynamic> json) {
+    final rawAlg = (json['hash_alg'] as String?)?.trim().toLowerCase() ?? '';
     return AssetSpec(
       id: json['id'] as String? ?? '',
       filename: json['filename'] as String? ?? '',
@@ -1363,6 +1395,10 @@ class AssetSpec {
       sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
       durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
       sha256Hash: json['sha256_hash'] as String? ?? '',
+      sha384Hash: (json['sha384_hash'] as String?)?.trim().isNotEmpty == true
+          ? (json['sha384_hash'] as String).trim()
+          : null,
+      hashAlg: rawAlg.isNotEmpty ? rawAlg : 'sha256',
       downloadPath: json['download_path'] as String? ?? '',
       tags: ((json['tags'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
@@ -1393,6 +1429,8 @@ class AssetSpec {
         'size_bytes': sizeBytes,
         'duration_ms': durationMs,
         'sha256_hash': sha256Hash,
+        if (sha384Hash != null && sha384Hash!.isNotEmpty) 'sha384_hash': sha384Hash,
+        if (hashAlg != 'sha256') 'hash_alg': hashAlg,
         'download_path': downloadPath,
         if (tags.isNotEmpty) 'tags': tags,
         if (hasAudio) 'has_audio': hasAudio,
@@ -1523,5 +1561,412 @@ class DisplayOutputSpec {
         if (cropY != 0) 'crop_y': cropY,
         if (cropW != 0) 'crop_w': cropW,
         if (cropH != 0) 'crop_h': cropH,
+      };
+}
+
+class VideoZoneDuckingSpec {
+  final bool enabled;
+  final int duckLevelPercent;
+  final int fadeMs;
+
+  const VideoZoneDuckingSpec({
+    this.enabled = true,
+    this.duckLevelPercent = 15,
+    this.fadeMs = 800,
+  });
+
+  factory VideoZoneDuckingSpec.fromJson(Map<String, dynamic> json) =>
+      VideoZoneDuckingSpec(
+        enabled: json['enabled'] as bool? ?? true,
+        duckLevelPercent:
+            ((json['duck_level_percent'] as num?)?.toInt() ?? 15).clamp(0, 100),
+        fadeMs: ((json['fade_ms'] as num?)?.toInt() ?? 800).clamp(50, 10000),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'duck_level_percent': duckLevelPercent,
+        'fade_ms': fadeMs,
+      };
+}
+
+class AudioSourceSpec {
+  final String type; // plugin_stream, stream, smart_feed, offline_playlist
+  final String pluginId;
+  final String channelId;
+  final String streamUrl;
+  final String smartFeedUrl;
+  final String apiToken;
+  final String mode; // icy_live, track_by_track, offline_fallback
+
+  const AudioSourceSpec({
+    this.type = 'stream',
+    this.pluginId = '',
+    this.channelId = '',
+    this.streamUrl = '',
+    this.smartFeedUrl = '',
+    this.apiToken = '',
+    this.mode = 'icy_live',
+  });
+
+  String get sourceIdentifier =>
+      pluginId.isNotEmpty && channelId.isNotEmpty
+          ? '$pluginId:$channelId'
+          : (pluginId.isNotEmpty ? pluginId : streamUrl);
+
+  factory AudioSourceSpec.fromJson(Map<String, dynamic> json) => AudioSourceSpec(
+        type: (json['type'] as String?)?.isNotEmpty == true
+            ? (json['type'] as String)
+            : 'stream',
+        pluginId: json['plugin_id'] as String? ?? '',
+        channelId: json['channel_id'] as String? ?? '',
+        streamUrl: json['stream_url'] as String? ?? '',
+        smartFeedUrl: json['smart_feed_url'] as String? ?? '',
+        apiToken: json['api_token'] as String? ?? '',
+        mode: (json['mode'] as String?)?.isNotEmpty == true
+            ? (json['mode'] as String)
+            : 'icy_live',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'type': type,
+        if (pluginId.isNotEmpty) 'plugin_id': pluginId,
+        if (channelId.isNotEmpty) 'channel_id': channelId,
+        if (streamUrl.isNotEmpty) 'stream_url': streamUrl,
+        if (smartFeedUrl.isNotEmpty) 'smart_feed_url': smartFeedUrl,
+        if (apiToken.isNotEmpty) 'api_token': apiToken,
+        'mode': mode,
+      };
+}
+
+class AudioDaypartingScheduleSpec {
+  final String id;
+  final List<int> daysOfWeek;
+  final String startTime;
+  final String endTime;
+  final int? volumePercent;
+  final AudioSourceSpec source;
+
+  const AudioDaypartingScheduleSpec({
+    required this.id,
+    this.daysOfWeek = const [0, 1, 2, 3, 4, 5, 6],
+    this.startTime = '00:00',
+    this.endTime = '23:59',
+    this.volumePercent,
+    required this.source,
+  });
+
+  factory AudioDaypartingScheduleSpec.fromJson(Map<String, dynamic> json) =>
+      AudioDaypartingScheduleSpec(
+        id: json['id'] as String? ?? '',
+        daysOfWeek: ((json['days_of_week'] as List<dynamic>?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toList(),
+        startTime: json['start_time'] as String? ?? '00:00',
+        endTime: json['end_time'] as String? ?? '23:59',
+        volumePercent: (json['volume_percent'] as num?)?.toInt(),
+        source: AudioSourceSpec.fromJson(
+          (json['source'] as Map<String, dynamic>?) ?? const {},
+        ),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'days_of_week': daysOfWeek,
+        'start_time': startTime,
+        'end_time': endTime,
+        if (volumePercent != null) 'volume_percent': volumePercent,
+        'source': source.toJson(),
+      };
+}
+
+class JingleTriggerSpec {
+  final String type; // interval | fixed_time
+  final int everyMinutes;
+  final List<String> activeWindow;
+  final List<String> times;
+
+  const JingleTriggerSpec({
+    this.type = 'interval',
+    this.everyMinutes = 20,
+    this.activeWindow = const [],
+    this.times = const [],
+  });
+
+  factory JingleTriggerSpec.fromJson(Map<String, dynamic> json) =>
+      JingleTriggerSpec(
+        type: (json['type'] as String?)?.isNotEmpty == true
+            ? (json['type'] as String)
+            : 'interval',
+        everyMinutes: ((json['every_minutes'] as num?)?.toInt() ?? 20).clamp(1, 1440),
+        activeWindow: ((json['active_window'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList(),
+        times: ((json['times'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'type': type,
+        if (everyMinutes > 0) 'every_minutes': everyMinutes,
+        if (activeWindow.isNotEmpty) 'active_window': activeWindow,
+        if (times.isNotEmpty) 'times': times,
+      };
+}
+
+class JingleTransitionSpec {
+  final String strategy; // ducking | crossfade | icy_boundary_timeshift
+  final int maxWaitTimeoutSec;
+  final String fallbackStrategy; // ducking | crossfade
+  final int fadeOutMs;
+  final int fadeInMs;
+  final int duckLevelPercent;
+
+  const JingleTransitionSpec({
+    this.strategy = 'ducking',
+    this.maxWaitTimeoutSec = 240,
+    this.fallbackStrategy = 'ducking',
+    this.fadeOutMs = 800,
+    this.fadeInMs = 1000,
+    this.duckLevelPercent = 18,
+  });
+
+  factory JingleTransitionSpec.fromJson(Map<String, dynamic> json) =>
+      JingleTransitionSpec(
+        strategy: (json['strategy'] as String?)?.isNotEmpty == true
+            ? (json['strategy'] as String)
+            : 'ducking',
+        maxWaitTimeoutSec:
+            ((json['max_wait_timeout_sec'] as num?)?.toInt() ?? 240).clamp(5, 1800),
+        fallbackStrategy: (json['fallback_strategy'] as String?)?.isNotEmpty == true
+            ? (json['fallback_strategy'] as String)
+            : 'ducking',
+        fadeOutMs: ((json['fade_out_ms'] as num?)?.toInt() ?? 800).clamp(0, 10000),
+        fadeInMs: ((json['fade_in_ms'] as num?)?.toInt() ?? 1000).clamp(0, 10000),
+        duckLevelPercent:
+            ((json['duck_level_percent'] as num?)?.toInt() ?? 18).clamp(0, 100),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'strategy': strategy,
+        'max_wait_timeout_sec': maxWaitTimeoutSec,
+        'fallback_strategy': fallbackStrategy,
+        'fade_out_ms': fadeOutMs,
+        'fade_in_ms': fadeInMs,
+        'duck_level_percent': duckLevelPercent,
+      };
+}
+
+class JingleRuleSpec {
+  final String id;
+  final String assetId;
+  final String sha256;
+  final String url;
+  final int durationMs;
+  final double? loudnessLufs;
+  final JingleTriggerSpec trigger;
+  final JingleTransitionSpec transition;
+
+  const JingleRuleSpec({
+    required this.id,
+    required this.assetId,
+    required this.sha256,
+    this.url = '',
+    this.durationMs = 0,
+    this.loudnessLufs,
+    required this.trigger,
+    required this.transition,
+  });
+
+  factory JingleRuleSpec.fromJson(Map<String, dynamic> json) => JingleRuleSpec(
+        id: json['id'] as String? ?? '',
+        assetId: json['asset_id'] as String? ?? '',
+        sha256: json['sha256'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+        loudnessLufs: (json['loudness_lufs'] as num?)?.toDouble(),
+        trigger: JingleTriggerSpec.fromJson(
+          (json['trigger'] as Map<String, dynamic>?) ?? const {},
+        ),
+        transition: JingleTransitionSpec.fromJson(
+          (json['transition'] as Map<String, dynamic>?) ?? const {},
+        ),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'asset_id': assetId,
+        'sha256': sha256,
+        if (url.isNotEmpty) 'url': url,
+        if (durationMs > 0) 'duration_ms': durationMs,
+        if (loudnessLufs != null) 'loudness_lufs': loudnessLufs,
+        'trigger': trigger.toJson(),
+        'transition': transition.toJson(),
+      };
+}
+
+class AudioFallbackTrackSpec {
+  final String assetId;
+  final String sha256;
+  final String url;
+  final int durationMs;
+  final double? loudnessLufs;
+
+  const AudioFallbackTrackSpec({
+    required this.assetId,
+    required this.sha256,
+    this.url = '',
+    this.durationMs = 0,
+    this.loudnessLufs,
+  });
+
+  factory AudioFallbackTrackSpec.fromJson(Map<String, dynamic> json) =>
+      AudioFallbackTrackSpec(
+        assetId: json['asset_id'] as String? ?? '',
+        sha256: json['sha256'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+        loudnessLufs: (json['loudness_lufs'] as num?)?.toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'asset_id': assetId,
+        'sha256': sha256,
+        if (url.isNotEmpty) 'url': url,
+        if (durationMs > 0) 'duration_ms': durationMs,
+        if (loudnessLufs != null) 'loudness_lufs': loudnessLufs,
+      };
+}
+
+class OfflineFallbackSpec {
+  final int triggerAfterOfflineSec;
+  final int recoveryStableSec;
+  final bool shuffle;
+  final List<AudioFallbackTrackSpec> tracks;
+
+  const OfflineFallbackSpec({
+    this.triggerAfterOfflineSec = 8,
+    this.recoveryStableSec = 10,
+    this.shuffle = true,
+    this.tracks = const [],
+  });
+
+  factory OfflineFallbackSpec.fromJson(Map<String, dynamic> json) =>
+      OfflineFallbackSpec(
+        triggerAfterOfflineSec:
+            ((json['trigger_after_offline_sec'] as num?)?.toInt() ?? 8)
+                .clamp(1, 300),
+        recoveryStableSec:
+            ((json['recovery_stable_sec'] as num?)?.toInt() ?? 10).clamp(1, 300),
+        shuffle: json['shuffle'] as bool? ?? true,
+        tracks: ((json['tracks'] as List<dynamic>?) ?? const [])
+            .map((e) => AudioFallbackTrackSpec.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'trigger_after_offline_sec': triggerAfterOfflineSec,
+        'recovery_stable_sec': recoveryStableSec,
+        'shuffle': shuffle,
+        if (tracks.isNotEmpty) 'tracks': tracks.map((t) => t.toJson()).toList(),
+      };
+}
+
+class AudioLayerSpec {
+  final bool enabled;
+  final int masterVolume;
+  final double targetLufs;
+  final VideoZoneDuckingSpec? videoZoneDucking;
+  final List<AudioDaypartingScheduleSpec> daypartingSchedules;
+  final List<JingleRuleSpec> jingleRules;
+  final OfflineFallbackSpec? offlineFallback;
+
+  const AudioLayerSpec({
+    this.enabled = false,
+    this.masterVolume = 75,
+    this.targetLufs = -16.0,
+    this.videoZoneDucking,
+    this.daypartingSchedules = const [],
+    this.jingleRules = const [],
+    this.offlineFallback,
+  });
+
+  factory AudioLayerSpec.fromJson(Map<String, dynamic> json) => AudioLayerSpec(
+        enabled: json['enabled'] as bool? ?? false,
+        masterVolume: ((json['master_volume'] as num?)?.toInt() ?? 75).clamp(0, 100),
+        targetLufs: (json['target_lufs'] as num?)?.toDouble() ?? -16.0,
+        videoZoneDucking: json['video_zone_ducking'] != null
+            ? VideoZoneDuckingSpec.fromJson(
+                json['video_zone_ducking'] as Map<String, dynamic>,
+              )
+            : null,
+        daypartingSchedules:
+            ((json['dayparting_schedules'] as List<dynamic>?) ?? const [])
+                .map(
+                  (e) => AudioDaypartingScheduleSpec.fromJson(
+                    e as Map<String, dynamic>,
+                  ),
+                )
+                .toList(),
+        jingleRules: ((json['jingle_rules'] as List<dynamic>?) ?? const [])
+            .map((e) => JingleRuleSpec.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        offlineFallback: json['offline_fallback'] != null
+            ? OfflineFallbackSpec.fromJson(
+                json['offline_fallback'] as Map<String, dynamic>,
+              )
+            : null,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'master_volume': masterVolume,
+        'target_lufs': targetLufs,
+        if (videoZoneDucking != null)
+          'video_zone_ducking': videoZoneDucking!.toJson(),
+        if (daypartingSchedules.isNotEmpty)
+          'dayparting_schedules':
+              daypartingSchedules.map((d) => d.toJson()).toList(),
+        if (jingleRules.isNotEmpty)
+          'jingle_rules': jingleRules.map((j) => j.toJson()).toList(),
+        if (offlineFallback != null)
+          'offline_fallback': offlineFallback!.toJson(),
+      };
+}
+
+class AudioTelemetrySnapshot {
+  final String status; // playing_live | offline_fallback | smart_feed | paused | idle
+  final String sourceId;
+  final String currentTrackTitle;
+  final int volumePercent;
+  final bool muted;
+  final int timeshiftLagSec;
+  final bool offlineFallbackActive;
+  final int streamReconnectCount24h;
+  final String jingleState;
+
+  const AudioTelemetrySnapshot({
+    this.status = 'idle',
+    this.sourceId = '',
+    this.currentTrackTitle = '',
+    this.volumePercent = 75,
+    this.muted = false,
+    this.timeshiftLagSec = 0,
+    this.offlineFallbackActive = false,
+    this.streamReconnectCount24h = 0,
+    this.jingleState = 'idle',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'status': status,
+        'source_id': sourceId,
+        'current_track_title': currentTrackTitle,
+        'volume_percent': volumePercent,
+        'muted': muted,
+        'timeshift_lag_sec': timeshiftLagSec,
+        'offline_fallback_active': offlineFallbackActive,
+        'stream_reconnect_count_24h': streamReconnectCount24h,
+        'jingle_state': jingleState,
       };
 }
