@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/cache/html5_bundle_server.dart';
+import '../../core/edge_ai/edge_plugin_sdk.dart';
 import 'interactive_controller.dart';
 
 typedef DeeplinkHandler = void Function(Uri uri);
@@ -97,6 +98,95 @@ class SignageWebView extends StatefulWidget {
       await file.parent.create(recursive: true);
       await file.writeAsString(jsonEncode(map), flush: true);
     } catch (_) {}
+  }
+
+  /// Resolves effective allowedActions for a web/plugin zone item.
+  /// Preserves explicit zone-level restrictions when configured; when empty,
+  /// derives declared permissions for official device-signed AI plugins.
+  static List<String> resolveEffectiveAllowedActions({
+    required List<String> zoneAllowedActions,
+    String? itemRawUrl,
+    String? activeUrl,
+  }) {
+    if (zoneAllowedActions.isNotEmpty) {
+      return zoneAllowedActions;
+    }
+    final combined = '${itemRawUrl ?? ''} ${activeUrl ?? ''}'.toLowerCase();
+    if (combined.contains('/api/v1/device/plugins/com.whysignage.ai-voice-kiosk/') ||
+        combined.contains('plugin:com.whysignage.ai-voice-kiosk')) {
+      return const ['ai.voice.local', 'wayfinder.open', 'events.emit', 'locale.set'];
+    }
+    if (combined.contains('/api/v1/device/plugins/com.whysignage.ai-audience-counter/') ||
+        combined.contains('plugin:com.whysignage.ai-audience-counter')) {
+      return const ['ai.vision.anonymous', 'events.emit', 'storage.kv', 'locale.set'];
+    }
+    return const [];
+  }
+
+  /// Strictly enforces zero-trust deny-by-default permissions for WebView microphone/camera requests.
+  static bool isWebViewPermissionAllowed(
+    Set<WebViewPermissionResourceType> types,
+    List<String> allowedActions,
+  ) {
+    if (types.isEmpty || allowedActions.isEmpty) return false;
+    final cleanAllowed = allowedActions
+        .map((a) => a.trim().toLowerCase())
+        .where((a) => a.isNotEmpty)
+        .toSet();
+    if (cleanAllowed.contains('*')) return true;
+
+    for (final t in types) {
+      if (t == WebViewPermissionResourceType.microphone) {
+        final ok = cleanAllowed.contains('ai') ||
+            cleanAllowed.contains('ai.*') ||
+            cleanAllowed.contains('ai.voice.local');
+        if (!ok) return false;
+      } else if (t == WebViewPermissionResourceType.camera) {
+        final ok = cleanAllowed.contains('ai') ||
+            cleanAllowed.contains('ai.*') ||
+            cleanAllowed.contains('ai.vision.anonymous');
+        if (!ok) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Test seam for overriding Android OS permission prompt behavior in headless tests.
+  static Future<bool> Function({bool camera, bool microphone})?
+      osPermissionRequesterOverride;
+
+  /// Enforces zone manifest allowlist first, then prompts Android OS runtime permissions if needed.
+  static Future<bool> handleWebViewPermissionRequest({
+    required Set<WebViewPermissionResourceType> types,
+    required List<String> allowedActions,
+    required Future<void> Function() grant,
+    required Future<void> Function() deny,
+  }) async {
+    if (!isWebViewPermissionAllowed(types, allowedActions)) {
+      await deny();
+      return false;
+    }
+    final needsCamera = types.contains(WebViewPermissionResourceType.camera);
+    final needsMicrophone =
+        types.contains(WebViewPermissionResourceType.microphone);
+    final requester = osPermissionRequesterOverride ??
+        ({bool camera = false, bool microphone = false}) =>
+            const DeviceMediaPermissionBridge().ensurePermissions(
+              camera: camera,
+              microphone: microphone,
+            );
+    final granted = await requester(
+      camera: needsCamera,
+      microphone: needsMicrophone,
+    );
+    if (granted) {
+      await grant();
+      return true;
+    }
+    await deny();
+    return false;
   }
 
   /// Strictly enforces zero-trust deny-by-default permissions for sensitive bridge capabilities.
@@ -474,7 +564,18 @@ class _SignageWebViewState extends State<SignageWebView> {
     super.initState();
     if (_supportsInlineWebView) {
       try {
-        final ctrl = WebViewController();
+        final ctrl = WebViewController(
+          onPermissionRequest: (WebViewPermissionRequest request) {
+            unawaited(
+              SignageWebView.handleWebViewPermissionRequest(
+                types: request.types,
+                allowedActions: widget.allowedActions,
+                grant: request.grant,
+                deny: request.deny,
+              ),
+            );
+          },
+        );
         ctrl
           ..setJavaScriptMode(JavaScriptMode.unrestricted)
           ..setNavigationDelegate(

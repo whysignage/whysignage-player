@@ -1379,16 +1379,24 @@ class _ZonePlayerState extends State<ZonePlayer> {
         }
         return viewer;
       case 'web':
+        final effectiveAllowed = SignageWebView.resolveEffectiveAllowedActions(
+          zoneAllowedActions: widget.zone.allowedActions,
+          itemRawUrl: _displayedItem?.url ?? _activeOverride?.url,
+          activeUrl: _activeUrl,
+        );
         return SignageWebView(
           url: _activeUrl ?? 'about:blank',
           baseUrl: widget.pwaBaseUrl,
           zoneId: widget.zone.id,
           interactive: _activeInteractive,
-          allowedActions: widget.zone.allowedActions,
+          allowedActions: effectiveAllowed,
           sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
           onBridgeRequest: widget.onBridgeRequest != null
               ? (action, params) {
                   if (action == 'ai.getTelemetry' ||
+                      action == 'ai.voice.recordStart' ||
+                      action == 'ai.voice.recordStop' ||
+                      action == 'ai.voice.ask' ||
                       action == 'sensors.getState' ||
                       action == 'videowall.syncStatus') {
                     return widget.onBridgeRequest!(action, params);
@@ -1405,7 +1413,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
             widget.interactiveController?.handleDeeplink(
               uri,
               sourceZoneId: widget.zone.id,
-              allowedActions: widget.zone.allowedActions,
+              allowedActions: effectiveAllowed,
             );
             widget.onDeeplink?.call(uri);
           },

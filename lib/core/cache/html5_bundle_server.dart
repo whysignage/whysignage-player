@@ -77,6 +77,7 @@ const String kWhySignageSdkJs = r'''
   var fallback = {
     __initialized: true,
     version: '2.28.0',
+    init: function (opts) { return Promise.resolve({ initialized: true, version: '2.28.0', opts: opts || {} }); },
     post: postBridge,
     request: requestBridge,
     switchPlaylist: function (id, zone) {
@@ -102,8 +103,12 @@ const String kWhySignageSdkJs = r'''
     setLocale: function (lang) {
       return postBridge('locale.set', { lang: lang });
     },
-    openWayfinder: function (buildingId, dest) {
-      var params = { id: buildingId || 'default' };
+    openWayfinder: function (buildingIdOrDest, destOrOpts) {
+      var bldg = (destOrOpts && typeof destOrOpts === 'object' && destOrOpts.buildingId)
+        ? destOrOpts.buildingId
+        : (buildingIdOrDest || 'default');
+      var dest = (destOrOpts && typeof destOrOpts === 'object') ? buildingIdOrDest : destOrOpts;
+      var params = { id: bldg, building: bldg };
       if (dest) params.dest = dest;
       return postBridge('wayfinder.open', params);
     },
@@ -181,7 +186,18 @@ const String kWhySignageSdkJs = r'''
           dwell_ms_avg: Number(dwellMsAvg || 0)
         }, extra || {});
         return postBridge('ai.vision.anonymous', payload);
-      }
+      },
+      reportAnonymousAudience: function (p) {
+        var payload = Object.assign({ sensor_kind: 'vision_anonymous' }, p || {});
+        return postBridge('ai.vision.anonymous', payload);
+      },
+      emitVoiceIntent: function (p) {
+        var payload = Object.assign({ sensor_kind: 'voice_local' }, p || {});
+        return postBridge('ai.voice.local', payload);
+      },
+      voiceRecordStart: function () { return requestBridge('ai.voice.recordStart', {}); },
+      voiceRecordStop: function (opts) { return requestBridge('ai.voice.recordStop', opts || {}); },
+      voiceAsk: function (opts) { return requestBridge('ai.voice.ask', opts || {}); }
     },
     sensors: {
       getState: function () { return requestBridge('sensors.getState', {}); },

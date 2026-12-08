@@ -9,7 +9,10 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.location.LocationManager
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaCodecList
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
@@ -23,11 +26,31 @@ import com.google.zxing.integration.android.IntentIntegrator
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
+    private data class PendingMediaPermission(
+        val permissions: List<String>,
+        val onComplete: (Boolean, Boolean, Boolean) -> Unit,
+    )
+
     private var windowChannel: MethodChannel? = null
     private var pendingDeeplink: String? = null
     private var pendingQrResult: MethodChannel.Result? = null
+    private val pendingMediaPermissions = mutableListOf<PendingMediaPermission>()
+    private var voiceAudioRecord: AudioRecord? = null
+    private var voiceCaptureThread: Thread? = null
+    private val voiceRecordingActive = AtomicBoolean(false)
+    private val voicePcmLock = Any()
+    private var voicePcmOut: ByteArrayOutputStream? = null
+
+    override fun onDestroy() {
+        stopAndReleaseVoiceRecorder()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -168,6 +191,57 @@ class MainActivity : FlutterActivity() {
                     )
                 }
                 "setCursorVisible" -> result.success(true)
+                "checkMediaPermissions" -> {
+                    val camOk = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    result.success(mapOf("camera" to camOk, "microphone" to micOk))
+                }
+                "requestMediaPermissions" -> {
+                    val requestedRaw = call.argument<List<String>>("permissions") ?: emptyList()
+                    val androidPerms = mutableListOf<String>()
+                    for (item in requestedRaw) {
+                        when (item.trim().lowercase()) {
+                            "camera" -> if (!androidPerms.contains(Manifest.permission.CAMERA)) {
+                                androidPerms.add(Manifest.permission.CAMERA)
+                            }
+                            "microphone", "record_audio", "audio" -> if (!androidPerms.contains(Manifest.permission.RECORD_AUDIO)) {
+                                androidPerms.add(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                    ensureAndroidPermissions(androidPerms) { allOk, camOk, micOk ->
+                        result.success(
+                            mapOf(
+                                "granted" to allOk,
+                                "camera" to camOk,
+                                "microphone" to micOk,
+                            )
+                        )
+                    }
+                }
+                "startVoiceRecording" -> {
+                    ensureAndroidPermissions(listOf(Manifest.permission.RECORD_AUDIO)) { _, _, micOk ->
+                        if (!micOk) {
+                            result.error("MIC_PERMISSION_DENIED", "RECORD_AUDIO permission denied", null)
+                            return@ensureAndroidPermissions
+                        }
+                        try {
+                            startAndroidVoiceRecorder()
+                            result.success(true)
+                        } catch (e: Throwable) {
+                            stopAndReleaseVoiceRecorder()
+                            result.error("MIC_INIT_FAILED", e.message ?: "AudioRecord initialization failed", null)
+                        }
+                    }
+                }
+                "stopVoiceRecording" -> {
+                    try {
+                        val pcm = stopAndReleaseVoiceRecorder()
+                        result.success(encodePcm16ToWav(pcm, VOICE_SAMPLE_RATE))
+                    } catch (e: Throwable) {
+                        result.error("MIC_STOP_FAILED", e.message ?: "Failed stopping AudioRecord", null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -224,8 +298,157 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != MEDIA_PERMISSION_REQUEST_CODE) return
+        val waiters = synchronized(pendingMediaPermissions) {
+            val copy = pendingMediaPermissions.toList()
+            pendingMediaPermissions.clear()
+            copy
+        }
+        val camOk = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        for (waiter in waiters) {
+            val allOk = waiter.permissions.all {
+                checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+            }
+            waiter.onComplete(allOk, camOk, micOk)
+        }
+    }
+
+    private fun ensureAndroidPermissions(
+        androidPerms: List<String>,
+        onComplete: (Boolean, Boolean, Boolean) -> Unit,
+    ) {
+        val camOk = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val missing = androidPerms.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || missing.isEmpty()) {
+            val allOk = androidPerms.all {
+                checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+            }
+            onComplete(allOk, camOk, micOk)
+            return
+        }
+        synchronized(pendingMediaPermissions) {
+            pendingMediaPermissions.add(PendingMediaPermission(androidPerms, onComplete))
+        }
+        runOnUiThread {
+            requestPermissions(missing.toTypedArray(), MEDIA_PERMISSION_REQUEST_CODE)
+        }
+    }
+
+    private fun startAndroidVoiceRecorder() {
+        stopAndReleaseVoiceRecorder()
+        val minBuf = AudioRecord.getMinBufferSize(
+            VOICE_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        val bufferSize = maxOf(if (minBuf > 0) minBuf * 2 else 4096, 4096)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("RECORD_AUDIO permission not granted")
+        }
+        val recorder = AudioRecord(
+            MediaRecorder.AudioSource.MIC,
+            VOICE_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            bufferSize,
+        )
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            throw IllegalStateException("AudioRecord failed to initialize")
+        }
+        val out = ByteArrayOutputStream()
+        synchronized(voicePcmLock) {
+            voicePcmOut = out
+        }
+        voiceAudioRecord = recorder
+        voiceRecordingActive.set(true)
+        recorder.startRecording()
+        val worker = Thread({
+            val buf = ByteArray(bufferSize)
+            while (voiceRecordingActive.get()) {
+                val read = try {
+                    recorder.read(buf, 0, buf.size)
+                } catch (_: Throwable) {
+                    break
+                }
+                if (read > 0) {
+                    synchronized(voicePcmLock) {
+                        val stream = voicePcmOut
+                        if (stream != null && stream.size() < VOICE_MAX_PCM_BYTES) {
+                            val allowed = minOf(read, VOICE_MAX_PCM_BYTES - stream.size())
+                            stream.write(buf, 0, allowed)
+                        }
+                    }
+                }
+            }
+        }, "ws-android-voice-capture")
+        voiceCaptureThread = worker
+        worker.start()
+    }
+
+    private fun stopAndReleaseVoiceRecorder(): ByteArray {
+        voiceRecordingActive.set(false)
+        val recorder = voiceAudioRecord
+        voiceAudioRecord = null
+        if (recorder != null) {
+            try {
+                recorder.stop()
+            } catch (_: Throwable) {}
+            try {
+                recorder.release()
+            } catch (_: Throwable) {}
+        }
+        val worker = voiceCaptureThread
+        voiceCaptureThread = null
+        if (worker != null && worker != Thread.currentThread()) {
+            try {
+                worker.join(1500)
+            } catch (_: InterruptedException) {}
+        }
+        return synchronized(voicePcmLock) {
+            val bytes = voicePcmOut?.toByteArray() ?: ByteArray(0)
+            voicePcmOut = null
+            bytes
+        }
+    }
+
+    private fun encodePcm16ToWav(pcmBytes: ByteArray, sampleRate: Int): ByteArray {
+        val byteRate = sampleRate * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray(Charsets.US_ASCII))
+        header.putInt(36 + pcmBytes.size)
+        header.put("WAVE".toByteArray(Charsets.US_ASCII))
+        header.put("fmt ".toByteArray(Charsets.US_ASCII))
+        header.putInt(16) // Subchunk1Size for PCM
+        header.putShort(1) // AudioFormat = PCM
+        header.putShort(1) // NumChannels = Mono
+        header.putInt(sampleRate)
+        header.putInt(byteRate)
+        header.putShort(2) // BlockAlign
+        header.putShort(16) // BitsPerSample
+        header.put("data".toByteArray(Charsets.US_ASCII))
+        header.putInt(pcmBytes.size)
+        val out = ByteArrayOutputStream(44 + pcmBytes.size)
+        out.write(header.array())
+        out.write(pcmBytes)
+        return out.toByteArray()
+    }
+
     private companion object {
         const val QR_REQUEST_CODE = 0x5153
+        const val MEDIA_PERMISSION_REQUEST_CODE = 0x5154
+        const val VOICE_SAMPLE_RATE = 16000
+        const val VOICE_MAX_PCM_BYTES = 16000 * 2 * 60
     }
 
     private fun applySystemUiMode(immersive: Boolean) {
