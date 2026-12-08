@@ -33,8 +33,13 @@ class AppLocalizations {
       case 'zh-cn':
       case 'zh-hans':
         return 'zh';
+      case 'ja':
+      case 'ja-jp':
+        return 'ja';
       default:
-        return supportedLocales.contains(norm) ? norm : 'it';
+        if (supportedLocales.contains(norm)) return norm;
+        final base = norm.split('-').first;
+        return supportedLocales.contains(base) ? base : 'it';
     }
   }
 
