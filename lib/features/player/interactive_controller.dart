@@ -224,7 +224,9 @@ class InteractiveController extends ChangeNotifier {
         }
         break;
       case 'locale.set':
-        final lang = uri.queryParameters['lang'] ?? defaultLocale;
+        final lang = uri.queryParameters['lang'] ??
+            uri.queryParameters['loc'] ??
+            defaultLocale;
         _activeLocale = lang;
         break;
       case 'wayfinder.open':

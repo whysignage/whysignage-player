@@ -240,6 +240,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   String _onboardingLocale = 'it';
   final SystemTelemetryCollector _sysTelemetry = SystemTelemetryCollector();
   final LocalWebhookEdgeSensorPlugin _localWebhookSensor = LocalWebhookEdgeSensorPlugin();
+  final LocalVoiceKioskClient _voiceKioskClient = LocalVoiceKioskClient();
   final List<Map<String, dynamic>> _playerLogs = [];
   bool _logsSubscribed = false;
   final Map<String, String> _standaloneShellCwd = {};
@@ -318,9 +319,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   int? _applianceDisplayRotation;
   final Map<String, Map<String, dynamic>> _latestSensorsByKind = <String, Map<String, dynamic>>{};
 
-  void _handleEdgeAiEvent(AnonymousEdgeEvent ev) {
-    _lastEdgeEvent = ev;
-    _latestSensorsByKind[sensorKindWireName(ev.sensorKind)] = ev.toJson();
+  List<String> _collectAllowedZoneActions() {
     final allowed = <String>{};
     final zones = _manifest?.template.zones ?? const [];
     for (final z in zones) {
@@ -329,10 +328,16 @@ class _WhySignageAppState extends State<WhySignageApp> {
     if (allowed.isEmpty) {
       allowed.addAll(const ['locale.set', 'wayfinder.open', 'playlist.switch']);
     }
+    return allowed.toList();
+  }
+
+  void _handleEdgeAiEvent(AnonymousEdgeEvent ev) {
+    _lastEdgeEvent = ev;
+    _latestSensorsByKind[sensorKindWireName(ev.sensorKind)] = ev.toJson();
     EdgeAiReactiveBridge.handleEvent(
       ev,
       controller: _interactiveCtrl,
-      allowedActions: allowed.toList(),
+      allowedActions: _collectAllowedZoneActions(),
     );
   }
 
@@ -350,6 +355,47 @@ class _WhySignageAppState extends State<WhySignageApp> {
           if (ev != null) 'last_event': ev.toJson(),
           'occurred_at_utc': ev?.occurredAtUtc.toUtc().toIso8601String(),
         };
+      case 'ai.voice.recordStart':
+        await _voiceKioskClient.recorder.start();
+        return <String, dynamic>{'recording': _voiceKioskClient.recorder.isRecording};
+      case 'ai.voice.recordStop':
+        final audioBytes = await _voiceKioskClient.recorder.stop();
+        final whisperUri = Uri.tryParse(
+          (params['whisper_endpoint'] ?? 'http://127.0.0.1:8088/transcribe').toString(),
+        );
+        final ollamaUri = Uri.tryParse(
+          (params['ollama_endpoint'] ?? 'http://127.0.0.1:11434').toString(),
+        );
+        if (whisperUri == null || ollamaUri == null) {
+          throw ArgumentError('Invalid local Whisper/Ollama endpoint');
+        }
+        final res = await _voiceKioskClient.processVoiceAudio(
+          audioBytes: audioBytes,
+          whisperEndpoint: whisperUri,
+          ollamaEndpoint: ollamaUri,
+          model: (params['ollama_model'] ?? 'llama3.2:1b').toString(),
+          locale: (params['locale'] ?? _interactiveCtrl?.activeLocale ?? 'it').toString(),
+          router: _interactiveCtrl != null ? LocalVoiceIntentRouter(_interactiveCtrl!) : null,
+          allowedActions: _collectAllowedZoneActions(),
+        );
+        return res.toJson();
+      case 'ai.voice.ask':
+        final question = (params['question'] ?? '').toString();
+        final ollamaUri = Uri.tryParse(
+          (params['ollama_endpoint'] ?? 'http://127.0.0.1:11434').toString(),
+        );
+        if (ollamaUri == null || question.trim().isEmpty) {
+          throw ArgumentError('question and local ollama_endpoint required');
+        }
+        final res = await _voiceKioskClient.processTextQuestion(
+          question: question,
+          ollamaEndpoint: ollamaUri,
+          model: (params['ollama_model'] ?? 'llama3.2:1b').toString(),
+          locale: (params['locale'] ?? _interactiveCtrl?.activeLocale ?? 'it').toString(),
+          router: _interactiveCtrl != null ? LocalVoiceIntentRouter(_interactiveCtrl!) : null,
+          allowedActions: _collectAllowedZoneActions(),
+        );
+        return res.toJson();
       case 'sensors.getState':
         return <String, dynamic>{
           'sensors': Map<String, Map<String, dynamic>>.from(_latestSensorsByKind),
@@ -430,6 +476,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_wsClient!.dispose());
     }
     _edgeSub?.cancel();
+    unawaited(_voiceKioskClient.dispose());
     unawaited(_edgeRegistry.dispose());
     _hidFocusNode.dispose();
     _scanAndCheckCtrl?.dispose();
@@ -820,6 +867,25 @@ class _WhySignageAppState extends State<WhySignageApp> {
       recorder: recorder,
       deviceId: id.deviceId ?? '',
       onCustomEvent: (zoneId, name, meta) {
+        if (name == 'ai.vision.anonymous' || name == 'ai.voice.local') {
+          try {
+            final qp = Uri.splitQueryString(meta);
+            final rawMap = <String, dynamic>{
+              'zone_id': zoneId,
+              if (qp['occupancy_count'] != null)
+                'occupancy_count': num.tryParse(qp['occupancy_count']!) ?? 0,
+              if (qp['dwell_ms_avg'] != null)
+                'dwell_ms_avg': num.tryParse(qp['dwell_ms_avg']!) ?? 0,
+              if (qp['intent'] != null) 'intent': qp['intent'],
+            };
+            _edgeRegistry.ingestRaw(
+              name == 'ai.voice.local'
+                  ? EdgeSensorKind.voiceLocal
+                  : EdgeSensorKind.visionAnonymous,
+              rawMap,
+            );
+          } catch (_) {}
+        }
         _wsClient?.sendJson('plugin_event', {
           'zone_id': zoneId,
           'name': name,

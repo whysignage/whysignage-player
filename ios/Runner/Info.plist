@@ -46,6 +46,8 @@
 	<string>WhySignage Player utilizza la rete locale per rilevare automaticamente il server WhySignage tramite Server ID.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>WhySignage Player utilizza la fotocamera per la scansione dei QR code di abbinamento.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>WhySignage Player utilizza il microfono esclusivamente su pressione per comandi vocali elaborati sulla rete locale (Whisper/Ollama).</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>WhySignage Player utilizza la posizione per posizionare automaticamente il display sulla mappa della flotta.</string>
 	<key>NSBonjourServices</key>
