@@ -18,6 +18,8 @@ class DeviceCapabilitiesSpec {
   final bool audioAutoplayRequiresGesture;
   final bool touchInteractive;
   final bool remoteDpad;
+  final bool ddcCi;
+  final bool usbHidScanner;
 
   const DeviceCapabilitiesSpec({
     this.maxConcurrentVideos = 2,
@@ -25,6 +27,7 @@ class DeviceCapabilitiesSpec {
     this.hlsSupported = true,
     this.rtspNative = true,
     this.hdmiCec = false,
+    this.ddcCi = false,
     this.autoBootSupported = false,
     this.watchdogOsLevel = false,
     this.offlineCachePersistent = true,
@@ -35,6 +38,7 @@ class DeviceCapabilitiesSpec {
     this.audioAutoplayRequiresGesture = false,
     this.touchInteractive = false,
     this.remoteDpad = false,
+    this.usbHidScanner = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -43,6 +47,7 @@ class DeviceCapabilitiesSpec {
         'hls_supported': hlsSupported,
         'rtsp_native': rtspNative,
         'hdmi_cec': hdmiCec,
+        'ddc_ci': ddcCi,
         'auto_boot_supported': autoBootSupported,
         'watchdog_os_level': watchdogOsLevel,
         'offline_cache_persistent': offlineCachePersistent,
@@ -53,6 +58,7 @@ class DeviceCapabilitiesSpec {
         'audio_autoplay_requires_gesture': audioAutoplayRequiresGesture,
         'touch_interactive': touchInteractive,
         'remote_dpad': remoteDpad,
+        'usb_hid_scanner': usbHidScanner,
       };
 }
 
@@ -102,6 +108,7 @@ class DeviceCapabilitiesEnvelope {
           hlsSupported: true,
           rtspNative: true,
           hdmiCec: isTv,
+          ddcCi: false,
           autoBootSupported: isTv,
           watchdogOsLevel: isTv,
           offlineCachePersistent: true,
@@ -112,6 +119,7 @@ class DeviceCapabilitiesEnvelope {
           audioAutoplayRequiresGesture: false,
           touchInteractive: hasTouchscreen && !isTv,
           remoteDpad: isTv,
+          usbHidScanner: true,
         ),
       );
     }
@@ -152,6 +160,7 @@ class DeviceCapabilitiesEnvelope {
         hlsSupported: true,
         rtspNative: true,
         hdmiCec: desktopPlat == 'linux' || desktopPlat == 'windows',
+        ddcCi: desktopPlat == 'linux' || desktopPlat == 'windows',
         autoBootSupported: true,
         watchdogOsLevel: true,
         offlineCachePersistent: true,
@@ -162,6 +171,7 @@ class DeviceCapabilitiesEnvelope {
         audioAutoplayRequiresGesture: false,
         touchInteractive: hasTouchscreen,
         remoteDpad: true,
+        usbHidScanner: true,
       ),
     );
   }
