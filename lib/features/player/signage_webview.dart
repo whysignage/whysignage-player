@@ -47,6 +47,8 @@ class SignageWebView extends StatefulWidget {
   static final StreamController<Map<String, dynamic>> _globalEventController =
       StreamController<Map<String, dynamic>>.broadcast();
 
+  static Stream<Map<String, dynamic>> get globalEventsStream => _globalEventController.stream;
+
   static void emitGlobalEvent(String eventName, dynamic payload) {
     _globalEventController.add(<String, dynamic>{
       'event': eventName,

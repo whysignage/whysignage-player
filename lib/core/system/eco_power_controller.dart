@@ -48,6 +48,20 @@ class EcoPowerController {
     this.co2KgPerKwh = 0.256,
   });
 
+  /// Returns true when a workspace `power_control` / `dim_level` broadcast targets this device
+  /// (`""`, `"*"`, `"all"`, or exact [ownDeviceId] match).
+  static bool matchesTargetDevice(String? targetDeviceId, String? ownDeviceId) {
+    final target = (targetDeviceId ?? '').trim();
+    if (target.isEmpty || target == '*' || target.toLowerCase() == 'all') {
+      return true;
+    }
+    final own = (ownDeviceId ?? '').trim();
+    if (own.isEmpty) {
+      return false;
+    }
+    return target == own;
+  }
+
   EcoPowerState get state => _state;
   double get totalKwhSaved => _savedKwh;
   double get totalEurSaved => _savedEur;

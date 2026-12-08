@@ -33,9 +33,11 @@ import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
 import 'core/sync/playback_priority.dart';
 import 'core/system/device_capabilities.dart';
+import 'core/system/eco_power_controller.dart';
 import 'core/system/system_telemetry.dart';
 import 'core/triggers/hardware_trigger_watcher.dart';
 import 'core/triggers/local_trigger_listener.dart';
+import 'core/triggers/scan_and_check_controller.dart';
 import 'core/ui/brand_logo.dart';
 import 'core/videowall/bezel_viewport.dart';
 import 'core/wayfinder/wayfinder_models.dart';
@@ -194,6 +196,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final Set<String> _activeAudioZones = <String>{};
   InteractiveController? _interactiveCtrl;
   LocalTriggerListener? _hidListener;
+  ScanAndCheckController? _scanAndCheckCtrl;
+  EcoPowerController? _ecoPowerCtrl;
+  double _ecoBlackoutOpacity = 0.0;
   HardwareTriggerWatcher? _hwWatcher;
   StreamSubscription<AnonymousEdgeEvent>? _edgeSub;
   WayfinderBuilding? _activeWayfinderBuilding;
@@ -278,6 +283,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _hidListener = LocalTriggerListener(
       onScan: (code) => unawaited(_handleHidScan(code)),
+    );
+    _scanAndCheckCtrl = ScanAndCheckController(
+      onLookup: _handleScanAndCheckLookup,
+      onIdleTimeout: () {
+        SignageWebView.emitGlobalEvent('scan_idle', const <String, dynamic>{});
+      },
     );
     if (widget.gpioPaths.isNotEmpty || widget.serialPaths.isNotEmpty) {
       final watcher = HardwareTriggerWatcher(
@@ -421,8 +432,29 @@ class _WhySignageAppState extends State<WhySignageApp> {
     _edgeSub?.cancel();
     unawaited(_edgeRegistry.dispose());
     _hidFocusNode.dispose();
+    _scanAndCheckCtrl?.dispose();
     _interactiveCtrl?.dispose();
     super.dispose();
+  }
+
+  void _handleScanAndCheckLookup(ScanLookupResult res) {
+    final code = res.barcode.trim();
+    if (code.isEmpty) return;
+    final payload = <String, dynamic>{
+      'barcode': code,
+      'found': res.found,
+      'latency_us': res.latencyUs,
+      if (res.item != null) ...<String, dynamic>{
+        'sku': res.item!.sku,
+        'name': res.item!.name,
+        'price_cents': res.item!.priceCents,
+        'promo_price_cents': res.item!.promoPriceCents,
+        'stock_qty': res.item!.stockQty,
+      },
+    };
+    SignageWebView.emitGlobalEvent('barcode_scanned', payload);
+    SignageWebView.emitGlobalEvent('scan_result', payload);
+    unawaited(_handleHidScan(code));
   }
 
   Future<void> _handleHidScan(String code) async {
@@ -440,6 +472,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Future<void> _handleHardwareTrigger(HardwareTriggerEvent ev) async {
+    if (ev.value.trim().isNotEmpty) {
+      _scanAndCheckCtrl?.lookupCode(ev.value);
+    }
     final id = _identity;
     if (id == null || id.pairingState != PairingState.approved) return;
     final conn = ServerConnector(identity: id);
@@ -811,6 +846,17 @@ class _WhySignageAppState extends State<WhySignageApp> {
           SignageWebView.emitGlobalEvent('audio.track_changed', payload),
     );
     _audioEngine = audioEngine;
+    final ecoCaps = (_deviceCaps?.capabilities) ?? const DeviceCapabilitiesSpec();
+    _ecoPowerCtrl = EcoPowerController(
+      capabilities: ecoCaps,
+      hardwareExecutor: (proto, action, brightnessPct) async {
+        if (proto == 'hdmi_cec' && _supervisor.isAvailable) {
+          await _supervisor.setDisplayPower(action != 'power_off');
+          return true;
+        }
+        return false;
+      },
+    );
     if (initialManifest != null &&
         initialEnvelope != null &&
         id.pinnedServerPubEd25519B64 != null) {
@@ -1318,6 +1364,63 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   void _handleWsMessage(String type, Map<String, dynamic> payload) {
     switch (type) {
+      case 'playlist_switch':
+        final targetPl = (payload['playlist_id'] as String?) ?? '';
+        if (targetPl.isNotEmpty) {
+          final zoneId = (payload['zone_id'] as String?) ?? 'main';
+          _interactiveCtrl?.handleDeeplink(
+            Uri(
+              scheme: 'whysignage',
+              host: 'playlist',
+              pathSegments: const ['switch'],
+              queryParameters: {'id': targetPl, 'zone': zoneId},
+            ),
+            sourceZoneId: 'ws_schedule',
+            allowedActions: const ['*'],
+          );
+          SignageWebView.emitGlobalEvent('playlist_switch', payload);
+        }
+        unawaited(_syncManifestAndAssets());
+        break;
+      case 'power_control':
+      case 'dim_level':
+        final targetDev = payload['device_id']?.toString();
+        if (!EcoPowerController.matchesTargetDevice(
+            targetDev, _identity?.deviceId)) {
+          break;
+        }
+        final action = (payload['action'] as String?) ??
+            (type == 'dim_level' ? 'dim' : 'dim');
+        final bright = (payload['brightness_pct'] as num?)?.toInt() ?? 30;
+        final ctrl = _ecoPowerCtrl ??
+            EcoPowerController(
+              capabilities: (_deviceCaps?.capabilities) ??
+                  const DeviceCapabilitiesSpec(),
+            );
+        _ecoPowerCtrl = ctrl;
+        unawaited(() async {
+          final nextState = await ctrl.applyCommand(
+            action: action,
+            brightnessPct: bright,
+          );
+          final isStandby =
+              nextState.mode == 'standby' || (nextState.mode == 'blackout_overlay' && nextState.blackoutOpacity >= 0.99);
+          _manualStandbyOverride = isStandby ? true : (action == 'power_on' ? false : null);
+          if (mounted) {
+            setState(() {
+              _displayStandby = isStandby;
+              _ecoBlackoutOpacity = nextState.blackoutOpacity.clamp(0.0, 1.0);
+            });
+          }
+          SignageWebView.emitGlobalEvent('eco.power_state', {
+            'mode': nextState.mode,
+            'protocol_used': nextState.protocolUsed,
+            'brightness_pct': nextState.brightnessPct,
+            'opacity': nextState.blackoutOpacity,
+            'fallback_applied': nextState.fallbackApplied,
+          });
+        }());
+        break;
       case 'manifest_update':
         unawaited(_syncManifestAndAssets(
           forceReapplyWindowMode: payload['reason'] == 'device_config_updated',
@@ -2207,13 +2310,29 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Widget _withWindowOverlays(Widget child) {
-    if (!_kioskUnlockDialogOpen) return child;
+    final hasDimOverlay = _ecoBlackoutOpacity > 0.0 && !_displayStandby;
+    if (!_kioskUnlockDialogOpen && !hasDimOverlay) return child;
+    final baseChild = hasDimOverlay
+        ? Stack(
+            children: [
+              child,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Container(
+                    color: Colors.black.withValues(alpha: _ecoBlackoutOpacity),
+                  ),
+                ),
+              ),
+            ],
+          )
+        : child;
+    if (!_kioskUnlockDialogOpen) return baseChild;
     final l10n = AppLocalizations(
       _interactiveCtrl?.activeLocale ?? _manifest?.locale ?? _onboardingLocale,
     );
     return Stack(
       children: [
-        child,
+        baseChild,
         Positioned.fill(
           child: Directionality(
             textDirection: l10n.textDirection,
@@ -2420,10 +2539,17 @@ class _WhySignageAppState extends State<WhySignageApp> {
           if (event is KeyDownEvent) {
             final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
                 event.logicalKey == LogicalKeyboardKey.numpadEnter;
-            _hidListener?.handleKey(
-              character: event.character,
-              isEnter: isEnter,
-            );
+            if (_scanAndCheckCtrl != null) {
+              _scanAndCheckCtrl!.handleKey(
+                character: event.character,
+                isEnter: isEnter,
+              );
+            } else {
+              _hidListener?.handleKey(
+                character: event.character,
+                isEnter: isEnter,
+              );
+            }
           }
         },
         child: ListenableBuilder(
