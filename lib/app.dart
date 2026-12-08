@@ -1365,19 +1365,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   void _handleWsMessage(String type, Map<String, dynamic> payload) {
     switch (type) {
       case 'playlist_switch':
-        final targetPl = (payload['playlist_id'] as String?) ?? '';
-        if (targetPl.isNotEmpty) {
-          final zoneId = (payload['zone_id'] as String?) ?? 'main';
-          _interactiveCtrl?.handleDeeplink(
-            Uri(
-              scheme: 'whysignage',
-              host: 'playlist',
-              pathSegments: const ['switch'],
-              queryParameters: {'id': targetPl, 'zone': zoneId},
-            ),
-            sourceZoneId: 'ws_schedule',
-            allowedActions: const ['*'],
-          );
+        if (payload.isNotEmpty) {
           SignageWebView.emitGlobalEvent('playlist_switch', payload);
         }
         unawaited(_syncManifestAndAssets());
