@@ -9,13 +9,8 @@ import 'package:path/path.dart' as p;
 /// and locally served HTML5 .ZIP bundles.
 const String kWhySignageSdkJs = r'''
 (function () {
-  var existing = window.WhySignage || {};
-  if (existing.__initialized) {
-    return;
-  }
   var callbacks = window.__wsBridgeCallbacks || {};
   var eventListeners = window.__wsBridgeEventListeners || {};
-  var seq = 0;
   window.__wsBridgeCallbacks = callbacks;
   window.__wsBridgeEventListeners = eventListeners;
   window.__wsBridgeEmit = function (event, payload) {
@@ -23,7 +18,20 @@ const String kWhySignageSdkJs = r'''
     for (var i = 0; i < list.length; i++) {
       try { list[i](payload); } catch (_) {}
     }
+    if (window.WhySignage && window.WhySignage.events && typeof window.WhySignage.events.on === 'function') {
+      try {
+        window.postMessage({ type: 'whysignage:' + event, payload: payload }, '*');
+      } catch (_) {}
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('whysignage:' + event, { detail: payload }));
+    } catch (_) {}
   };
+  var existing = window.WhySignage || {};
+  if (existing.__initialized) {
+    return;
+  }
+  var seq = 0;
   function onEvent(event, handler) {
     if (typeof handler !== 'function') return function () {};
     eventListeners[event] = eventListeners[event] || [];
