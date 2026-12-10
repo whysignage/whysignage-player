@@ -388,7 +388,12 @@ class ServerConnector {
       return null;
     }
     if (resp.body.trim().isEmpty) return null;
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final hdrCoreVer = (resp.headers['x-whysignage-core-version'] ?? '').trim();
+    if ((decoded['server_core_version'] as String? ?? '').trim().isEmpty && hdrCoreVer.isNotEmpty) {
+      decoded['server_core_version'] = hdrCoreVer;
+    }
+    return decoded;
   }
 
   Future<bool> reportOtaStatus({

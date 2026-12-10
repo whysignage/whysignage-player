@@ -317,5 +317,106 @@ void main() {
       expect(rbRes.outcome, StagedOtaOutcomeType.rolledBack);
       expect(states, contains('rolled_back'));
     });
+
+    test('blocks OTA download/apply when min_core_version exceeds portal server_core_version', () async {
+      final tmp = await Directory.systemTemp.createTemp('ws_ota_test_mincore_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      final serverKey = await Ed25519().newKeyPair();
+      final pubB64 = base64Encode((await serverKey.extractPublicKey()).bytes);
+      final binBytes = Uint8List.fromList(utf8.encode('future-player-binary'));
+      final sha = SignageCrypto.sha256Hex(binBytes);
+
+      final env = await _signOtaManifest(serverKey, {
+        'release_id': 'ota-240',
+        'channel': 'stable',
+        'version': '2.40.0',
+        'os_type': 'linux',
+        'arch': 'amd64',
+        'binary_sha256': sha,
+        'size_bytes': binBytes.length,
+        'download_path': '/api/v1/device/blobs/$sha',
+        'min_core_version': '2.60.0',
+        'apply_policy': {
+          'mode': 'immediate',
+          'allow_download': true,
+          'allow_apply_now': true,
+        },
+      });
+
+      final mgr = StagedOtaManager(stagingDir: tmp, currentVersion: '2.32.0');
+      var downloads = 0;
+      var applies = 0;
+      final reports = <Map<String, dynamic>>[];
+
+      // 1. Portal is 2.53.0 < required 2.60.0 -> refuse BEFORE downloading
+      env['server_core_version'] = '2.53.0';
+      final blocked = await mgr.processSignedEnvelope(
+        envelope: env,
+        pinnedServerPubB64: pubB64,
+        lastAppliedReleaseId: '',
+        downloadBinary: (_) async {
+          downloads++;
+          return binBytes;
+        },
+        applyToSupervisor: ({
+          required envelope,
+          required pinnedServerPubB64,
+          required binaryBytes,
+        }) async {
+          applies++;
+          return {'rolled_back': false};
+        },
+        reportStatus: ({
+          required releaseId,
+          required state,
+          rolloutId,
+          reportedVersion,
+          errorMessage,
+        }) async {
+          reports.add({'state': state, 'error': errorMessage});
+        },
+        reportTamper: (_) async {},
+      );
+      expect(blocked.outcome, StagedOtaOutcomeType.noop);
+      expect(blocked.reason, 'core_version_too_old');
+      expect(downloads, 0);
+      expect(applies, 0);
+      expect(reports.single['state'], 'deferred');
+      expect(reports.single['error'], 'core_version_too_old:requires_2.60.0');
+
+      // 2. Portal upgraded to 2.60.0 -> download and apply succeeds
+      env['server_core_version'] = '2.60.0';
+      final allowed = await mgr.processSignedEnvelope(
+        envelope: env,
+        pinnedServerPubB64: pubB64,
+        lastAppliedReleaseId: '',
+        downloadBinary: (_) async {
+          downloads++;
+          return binBytes;
+        },
+        applyToSupervisor: ({
+          required envelope,
+          required pinnedServerPubB64,
+          required binaryBytes,
+        }) async {
+          applies++;
+          return {'rolled_back': false};
+        },
+        reportStatus: ({
+          required releaseId,
+          required state,
+          rolloutId,
+          reportedVersion,
+          errorMessage,
+        }) async {},
+        reportTamper: (_) async {},
+      );
+      expect(allowed.outcome, StagedOtaOutcomeType.applied);
+      expect(downloads, 1);
+      expect(applies, 1);
+    });
   });
 }

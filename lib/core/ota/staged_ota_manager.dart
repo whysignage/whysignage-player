@@ -138,6 +138,7 @@ class StagedOtaManager {
     required OtaStatusReportFn reportStatus,
     required OtaTamperReportFn reportTamper,
     String? pendingAckReleaseId,
+    String? serverCoreVersion,
     Future<void> Function(String releaseId)? onAppliedPersist,
   }) async {
     final pinnedPub = base64Decode(pinnedServerPubB64.trim());
@@ -147,6 +148,7 @@ class StagedOtaManager {
     final manVersion = (man['version'] as String? ?? '').trim();
     final dlPath = (man['download_path'] as String? ?? '').trim();
     final expectedSha = (man['binary_sha256'] as String? ?? '').trim().toLowerCase();
+    final minCoreVersion = (man['min_core_version'] as String? ?? '').trim();
     final policy = OtaApplyPolicy.fromSources(man, envelope);
 
     if (manVersion.isNotEmpty && compareSemver(manVersion, currentVersion) <= 0) {
@@ -181,6 +183,30 @@ class StagedOtaManager {
         targetVersion: manVersion,
         reason: 'already_applied_or_empty_path',
       );
+    }
+
+    if (minCoreVersion.isNotEmpty) {
+      final effectiveCoreVer =
+          (serverCoreVersion ?? (envelope['server_core_version'] as String? ?? '')).trim();
+      if (effectiveCoreVer.isEmpty || compareSemver(effectiveCoreVer, minCoreVersion) < 0) {
+        try {
+          await reportStatus(
+            releaseId: releaseId,
+            rolloutId: policy.rolloutId.isNotEmpty ? policy.rolloutId : null,
+            state: 'deferred',
+            reportedVersion: currentVersion,
+            errorMessage: 'core_version_too_old:requires_$minCoreVersion',
+          );
+        } catch (_) {
+          // Non-fatal if older Core portal rejects deferred telemetry state
+        }
+        return StagedOtaResult(
+          outcome: StagedOtaOutcomeType.noop,
+          releaseId: releaseId,
+          targetVersion: manVersion,
+          reason: 'core_version_too_old',
+        );
+      }
     }
 
     if (!policy.allowDownload) {
