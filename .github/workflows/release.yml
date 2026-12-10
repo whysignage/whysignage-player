@@ -45,8 +45,8 @@ jobs:
           PLAYER_VER="${GITHUB_REF_NAME#v}"
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
-          flutter build appbundle --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER"
-          flutter build apk --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER"
+          flutter build appbundle --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
+          flutter build apk --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           mkdir -p dist-release
           cp build/app/outputs/flutter-apk/app-release.apk dist-release/whysignage-player-android-arm64.apk
           cp build/app/outputs/bundle/release/app-release.aab dist-release/whysignage-player-android.aab
@@ -70,8 +70,8 @@ jobs:
           PLAYER_VER="${GITHUB_REF_NAME#v}"
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
-          flutter build ios --release --no-codesign --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER"
-          flutter build macos --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER"
+          flutter build ios --release --no-codesign --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
+          flutter build macos --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           mkdir -p dist-release
           tar -czf dist-release/whysignage-player-macos-arm64.tar.gz -C build/macos/Build/Products/Release .
       - uses: actions/upload-artifact@v4
@@ -93,7 +93,7 @@ jobs:
           $ver = $env:GITHUB_REF_NAME -replace '^v', ''
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
-          flutter build windows --release --dart-define=WHYSIGNAGE_PLAYER_VERSION=$ver
+          flutter build windows --release --dart-define=WHYSIGNAGE_PLAYER_VERSION=$ver --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist-release/whysignage-player-windows-amd64.zip" -Force
       - uses: actions/upload-artifact@v4
@@ -103,7 +103,7 @@ jobs:
 
   release-linux:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -116,7 +116,7 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
-          flutter build linux --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER"
+          flutter build linux --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           mkdir -p dist-release
           tar -czf dist-release/whysignage-player-linux-amd64.tar.gz -C build/linux/x64/release/bundle .
       - uses: actions/upload-artifact@v4
@@ -133,6 +133,8 @@ jobs:
           path: all-artifacts
           merge-multiple: true
       - run: |
+          VER="${GITHUB_REF_NAME#v}"
+          printf '{"component":"whysignage-player","version":"%s","min_core_version":"2.52.0","urgent":false}\n' "$VER" > all-artifacts/release-metadata.json
           (cd all-artifacts && sha256sum * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v3
         with:
