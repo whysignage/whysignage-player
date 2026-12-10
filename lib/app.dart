@@ -17,8 +17,10 @@ import 'core/audio/audio_engine.dart';
 import 'core/cache/html5_bundle_server.dart';
 import 'core/cache/offline_cache.dart';
 import 'core/config/appliance_init.dart';
+import 'core/config/player_version.dart';
 import 'core/crypto/pqc_envelope.dart';
 import 'core/crypto/signage_crypto.dart';
+import 'core/ota/staged_ota_manager.dart';
 import 'core/diagnostics/support_bundle.dart';
 import 'core/edge_ai/edge_plugin_sdk.dart';
 import 'core/i18n/app_localizations.dart';
@@ -1037,7 +1039,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         'net_latency_ms': _lastNetLatencyMs,
         'ntp_offset_ms': supTel != null ? supTel.ntpOffsetMs : _clock.offsetMs,
         'uptime_sec': uptimeSec,
-        'app_version': '2.26.0',
+        'app_version': kPlayerAppVersion,
         'supports_hevc': supportsHevc,
         'device_capabilities': caps.toJson(),
         'template_id': _manifest?.template.id ?? '',
@@ -1700,7 +1702,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 utf8.encode(
                   jsonEncode({
                     'device_id': _identity?.deviceId ?? '',
-                    'app_version': '2.26.0',
+                    'app_version': kPlayerAppVersion,
                     'os': Platform.operatingSystem,
                     'display_output': widget.displayOutput,
                     'started_at': _startedAt.toIso8601String(),
@@ -2113,57 +2115,66 @@ class _WhySignageAppState extends State<WhySignageApp> {
       final env = await conn.fetchLatestOtaEnvelope(
         osType: Platform.operatingSystem,
         arch: arch,
+        supportsStaging: true,
+        currentVersion: kPlayerAppVersion,
       );
       if (env == null) return;
-      final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!.trim());
-      final man = await SignageCrypto.verifySignedOtaEnvelope(env, pinnedPub);
-      final releaseId = (man['release_id'] as String? ?? '').trim();
-      final manVersion = (man['version'] as String? ?? '').trim();
-      final dlPath = (man['download_path'] as String? ?? '').trim();
-      final expectedSha = (man['binary_sha256'] as String? ?? '').trim().toLowerCase();
-      if (manVersion.isNotEmpty &&
-          WhySignageApp.compareSemver(manVersion, '2.26.0') <= 0) {
-        return;
-      }
-      if (dlPath.isEmpty ||
-          (releaseId.isNotEmpty && releaseId == _lastAppliedOtaReleaseId)) {
-        return;
-      }
-      final binBytes = await conn.downloadBlobBytes(
-        dlPath,
-        edgeCacheUrl: _manifest?.deviceConfig?.edgeCacheUrl,
-        edgeCacheToken: _manifest?.deviceConfig?.edgeCacheToken,
+      final stagingBase = await getTemporaryDirectory();
+      final mgr = StagedOtaManager(
+        stagingDir: Directory('${stagingBase.path}${Platform.pathSeparator}whysignage_ota_staging'),
+        currentVersion: kPlayerAppVersion,
       );
-      final actualSha = SignageCrypto.sha256Hex(binBytes);
-      if (expectedSha.isNotEmpty && actualSha != expectedSha) {
-        final tamperEvent = TamperEvent(
-          assetId: releaseId.isNotEmpty ? 'ota:$releaseId' : 'ota:binary',
-          expectedSha256: expectedSha,
-          actualSha256: actualSha,
-          quarantinedPath: 'ota-rejected-pre-apply',
-          detectedAtUtc: DateTime.now().toUtc(),
-        );
-        _wsClient?.sendJson('tamper_alert', {
-          'asset_id': tamperEvent.assetId,
-          'expected_sha256': tamperEvent.expectedSha256,
-          'actual_sha256': tamperEvent.actualSha256,
-          'quarantined_at': tamperEvent.quarantinedPath,
-        });
-        await conn.reportTamperAlert(tamperEvent);
-        return;
-      }
-      final res = await _supervisor.applyOtaUpdate(
+      await mgr.processSignedEnvelope(
         envelope: env,
         pinnedServerPubB64: id.pinnedServerPubEd25519B64!,
-        binaryBytes: binBytes,
+        lastAppliedReleaseId: _lastAppliedOtaReleaseId ?? '',
+        downloadBinary: (dlPath) => conn.downloadBlobBytes(
+          dlPath,
+          edgeCacheUrl: _manifest?.deviceConfig?.edgeCacheUrl,
+          edgeCacheToken: _manifest?.deviceConfig?.edgeCacheToken,
+        ),
+        applyToSupervisor: ({
+          required envelope,
+          required pinnedServerPubB64,
+          required binaryBytes,
+        }) =>
+            _supervisor.applyOtaUpdate(
+          envelope: envelope,
+          pinnedServerPubB64: pinnedServerPubB64,
+          binaryBytes: binaryBytes,
+        ),
+        reportStatus: ({
+          required releaseId,
+          required state,
+          rolloutId,
+          reportedVersion,
+          errorMessage,
+        }) async {
+          await conn.reportOtaStatus(
+            releaseId: releaseId,
+            rolloutId: rolloutId,
+            state: state,
+            reportedVersion: reportedVersion,
+            errorMessage: errorMessage,
+          );
+        },
+        reportTamper: (tamperEvent) async {
+          _wsClient?.sendJson('tamper_alert', {
+            'asset_id': tamperEvent.assetId,
+            'expected_sha256': tamperEvent.expectedSha256,
+            'actual_sha256': tamperEvent.actualSha256,
+            'quarantined_at': tamperEvent.quarantinedPath,
+          });
+          await conn.reportTamperAlert(tamperEvent);
+        },
+        onAppliedPersist: (releaseId) async {
+          _lastAppliedOtaReleaseId = releaseId;
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('whysignage_last_ota_release_id', releaseId);
+          } catch (_) {}
+        },
       );
-      if (res != null && res['rolled_back'] != true && releaseId.isNotEmpty) {
-        _lastAppliedOtaReleaseId = releaseId;
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('whysignage_last_ota_release_id', releaseId);
-        } catch (_) {}
-      }
     } catch (_) {
       // Non-fatal OTA check failure
     } finally {

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../analytics/pop_recorder.dart';
 import '../cache/offline_cache.dart';
+import '../config/player_version.dart';
 import '../crypto/signage_crypto.dart';
 import '../location/device_geolocation.dart';
 import '../models/device_identity.dart';
@@ -368,18 +369,54 @@ class ServerConnector {
   Future<Map<String, dynamic>?> fetchLatestOtaEnvelope({
     String? osType,
     String? arch,
+    bool supportsStaging = true,
+    String? currentVersion,
   }) async {
     final qp = <String, String>{};
     if (osType != null && osType.isNotEmpty) qp['os'] = osType;
     if (arch != null && arch.isNotEmpty) qp['arch'] = arch;
+    if (supportsStaging) qp['supports_staging'] = '1';
+    final ver = (currentVersion ?? kPlayerAppVersion).trim();
+    if (ver.isNotEmpty) qp['current_version'] = ver;
     final resp = await send(
       method: 'GET',
       path: '/api/v1/device/ota/latest',
       queryParameters: qp.isEmpty ? null : qp,
       signAsDevice: true,
     );
-    if (resp.statusCode != 200) return null;
+    if (resp.statusCode == 204 || resp.statusCode == 404 || resp.statusCode != 200) {
+      return null;
+    }
+    if (resp.body.trim().isEmpty) return null;
     return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  Future<bool> reportOtaStatus({
+    required String releaseId,
+    required String state,
+    String? rolloutId,
+    String? reportedVersion,
+    String? errorMessage,
+  }) async {
+    if (identity.deviceId == null || releaseId.trim().isEmpty) return false;
+    final payload = <String, dynamic>{
+      'release_id': releaseId.trim(),
+      'state': state.trim(),
+      if (rolloutId != null && rolloutId.trim().isNotEmpty)
+        'rollout_id': rolloutId.trim(),
+      if (reportedVersion != null && reportedVersion.trim().isNotEmpty)
+        'reported_version': reportedVersion.trim(),
+      if (errorMessage != null && errorMessage.trim().isNotEmpty)
+        'error_message': errorMessage.trim(),
+    };
+    final resp = await send(
+      method: 'POST',
+      path: '/api/v1/device/ota/report',
+      headers: {'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(payload)),
+      signAsDevice: true,
+    );
+    return resp.statusCode >= 200 && resp.statusCode < 300;
   }
 
   Future<Map<String, dynamic>?> fetchLatestOta({

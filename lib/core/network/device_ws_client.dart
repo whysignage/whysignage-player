@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import '../config/player_version.dart';
 import 'dart:math' as math;
 
 import '../crypto/signage_crypto.dart';
@@ -174,7 +176,7 @@ class DeviceWsClient {
     final audioTel = audioTelemetryProvider?.call();
     sendJson('heartbeat', {
       'ts_utc': DateTime.now().toUtc().toIso8601String(),
-      'app_version': '2.26.0',
+      'app_version': kPlayerAppVersion,
       'audio_telemetry': ?audioTel,
     });
   }
