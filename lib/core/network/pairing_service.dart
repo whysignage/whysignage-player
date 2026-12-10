@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/player_version.dart';
 import '../crypto/pqc_envelope.dart';
 import '../crypto/pqc_ffi.dart';
 import '../crypto/signage_crypto.dart';
@@ -153,7 +154,7 @@ class PairingService {
               : '${Platform.localHostname} (${profileName.trim()})',
           'os_type': Platform.operatingSystem,
           'resolution': resolution,
-          'app_version': '2.26.0',
+          'app_version': kPlayerAppVersion,
           if (deviceMode.trim().isNotEmpty) 'device_mode': deviceMode.trim(),
           if (enrollmentToken != null && enrollmentToken.trim().isNotEmpty)
             'enrollment_token': enrollmentToken.trim(),
