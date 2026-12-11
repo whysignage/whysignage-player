@@ -39,6 +39,7 @@ jobs:
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build linux --release
+          test -f build/linux/x64/release/bundle/lib/libwhysignage_pqc_ffi.so
 
   build-windows:
     needs: analyze-and-test
@@ -49,10 +50,14 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: |
+      - shell: pwsh
+        run: |
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build windows --release
+          if (!(Test-Path "build/windows/x64/runner/Release/whysignage_pqc_ffi.dll")) {
+            throw "Missing whysignage_pqc_ffi.dll in Windows release bundle"
+          }
 
   build-macos:
     needs: analyze-and-test
@@ -60,13 +65,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - run: |
-          cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
+          ./scripts/build_pqc_apple.sh macos
           flutter pub get
           flutter build macos --release
+          nm -gU "build/macos/Build/Products/Release/WhySignage Player.app/Contents/MacOS/WhySignage Player" | grep -q ws_pqc_verify_hybrid
 
   build-android:
     needs: analyze-and-test
@@ -84,6 +92,9 @@ jobs:
         with:
           channel: stable
       - run: |
-          cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
+          ./scripts/build_pqc_android.sh
           flutter pub get
           flutter build apk --release
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/arm64-v8a/libwhysignage_pqc_ffi.so"
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/armeabi-v7a/libwhysignage_pqc_ffi.so"
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/x86_64/libwhysignage_pqc_ffi.so"

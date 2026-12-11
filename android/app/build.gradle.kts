@@ -34,10 +34,29 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+
     buildTypes {
         release {
             val relCfg = signingConfigs.findByName("release")
             signingConfig = relCfg ?: signingConfigs.getByName("debug")
+        }
+    }
+}
+
+// Fail Android release builds if native PQC FFI shared library was not cross-compiled into jniLibs.
+tasks.matching { it.name == "mergeReleaseJniLibFolders" }.configureEach {
+    doFirst {
+        val arm64Lib = file("src/main/jniLibs/arm64-v8a/libwhysignage_pqc_ffi.so")
+        if (!arm64Lib.exists()) {
+            throw GradleException(
+                "Missing PQC native library at ${arm64Lib.absolutePath}. " +
+                    "Run scripts/build_pqc_android.sh before building an Android release."
+            )
         }
     }
 }

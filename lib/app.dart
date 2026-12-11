@@ -2127,6 +2127,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       await mgr.processSignedEnvelope(
         envelope: env,
         pinnedServerPubB64: id.pinnedServerPubEd25519B64!,
+        pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
+        pinnedServerKeyId: id.pinnedServerKeyId,
+        minCryptoProfile: id.minCryptoProfile,
+        sequenceStore: _pqcSeqStore,
         lastAppliedReleaseId: _lastAppliedOtaReleaseId ?? '',
         downloadBinary: (dlPath) => conn.downloadBlobBytes(
           dlPath,
@@ -2141,6 +2145,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _supervisor.applyOtaUpdate(
           envelope: envelope,
           pinnedServerPubB64: pinnedServerPubB64,
+          pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
+          pinnedServerKeyId: id.pinnedServerKeyId,
+          minCryptoProfile: id.minCryptoProfile,
           binaryBytes: binaryBytes,
         ),
         reportStatus: ({

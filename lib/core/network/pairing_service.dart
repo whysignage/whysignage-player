@@ -145,6 +145,7 @@ class PairingService {
               : pqcProfileEd25519V1,
           'capabilities': {
             'pqc_hybrid_v2': updated.mldsa65PublicB64 != null,
+            'pqc_ffi_available': PqcFfiBindings.isAvailable,
           },
           'device_capabilities': caps.toJson(),
           'pop_envelope_v2': ?popEnvelopeV2,

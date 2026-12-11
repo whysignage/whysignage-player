@@ -159,6 +159,8 @@ class PqcFfiBindings {
     return loaded;
   }
 
+  static const bool isReleaseBuild = bool.fromEnvironment('dart.vm.product');
+
   static bool get isAvailable => tryLoad() != null;
 
   static void resetCacheForTest() {
@@ -168,7 +170,9 @@ class PqcFfiBindings {
 
   static PqcFfiBindings? tryLoad({String? overridePath}) {
     if (overridePath != null && overridePath.isNotEmpty) {
-      return PqcFfiBindings._(DynamicLibrary.open(overridePath));
+      final lib = DynamicLibrary.open(overridePath);
+      _assertRequiredSymbols(lib);
+      return PqcFfiBindings._(lib);
     }
     if (_attemptedLoad) {
       return _cachedInstance;
@@ -176,9 +180,17 @@ class PqcFfiBindings {
     _attemptedLoad = true;
     for (final candidate in _candidateLibraryNames()) {
       try {
-        final lib = candidate.startsWith('__SYSTEM__:')
-            ? DynamicLibrary.open(candidate.substring('__SYSTEM__:'.length))
-            : DynamicLibrary.open(candidate);
+        final DynamicLibrary lib;
+        if (candidate == '__PROCESS__') {
+          lib = DynamicLibrary.process();
+        } else if (candidate == '__EXECUTABLE__') {
+          lib = DynamicLibrary.executable();
+        } else if (candidate.startsWith('__SYSTEM__:')) {
+          lib = DynamicLibrary.open(candidate.substring('__SYSTEM__:'.length));
+        } else {
+          lib = DynamicLibrary.open(candidate);
+        }
+        _assertRequiredSymbols(lib);
         _cachedInstance = PqcFfiBindings._(lib);
         return _cachedInstance;
       } catch (_) {
@@ -188,45 +200,98 @@ class PqcFfiBindings {
     return null;
   }
 
+  static void _assertRequiredSymbols(DynamicLibrary lib) {
+    // Eagerly probe C-ABI symbols so DynamicLibrary.process() only succeeds
+    // when the Rust whysignage_pqc_ffi archive is genuinely linked into the app.
+    lib.lookup<NativeFunction<_WsPqcKeygenNative>>('ws_pqc_keygen');
+    lib.lookup<NativeFunction<_WsPqcVerifyHybridNative>>('ws_pqc_verify_hybrid');
+  }
+
   static List<String> _candidateLibraryNames() {
+    return candidatePathsForMode(
+      isRelease: isReleaseBuild,
+      os: Platform.operatingSystem,
+      resolvedExecutable: Platform.resolvedExecutable,
+      environment: Platform.environment,
+      currentDir: Directory.current,
+    );
+  }
+
+  /// Computes native library load candidates for the given build mode & OS.
+  /// In release builds (`isRelease == true`), environment overrides and CWD
+  /// parent-directory walks (`native/.../target/...`) are strictly disabled so
+  /// only trusted signed app-bundle / process locations can be loaded.
+  static List<String> candidatePathsForMode({
+    required bool isRelease,
+    required String os,
+    required String resolvedExecutable,
+    Map<String, String>? environment,
+    Directory? currentDir,
+  }) {
+    final isMacOS = os == 'macos';
+    final isIOS = os == 'ios';
+    final isAndroid = os == 'android';
+    final isWindows = os == 'windows';
+    final isLinux = os == 'linux';
+
     final String libFileName;
-    if (Platform.isMacOS || Platform.isIOS) {
+    if (isMacOS || isIOS) {
       libFileName = 'libwhysignage_pqc_ffi.dylib';
-    } else if (Platform.isWindows) {
+    } else if (isWindows) {
       libFileName = 'whysignage_pqc_ffi.dll';
     } else {
       libFileName = 'libwhysignage_pqc_ffi.so';
     }
 
+    final sep = isWindows ? r'\' : '/';
+    final exeDir = File(resolvedExecutable).parent.path;
     final candidates = <String>[];
-    final envPath = Platform.environment['WHYSIGNAGE_PQC_FFI_PATH']?.trim();
-    if (envPath != null && envPath.isNotEmpty) {
-      candidates.add(envPath);
+
+    if (!isRelease) {
+      final envPath = environment?['WHYSIGNAGE_PQC_FFI_PATH']?.trim();
+      if (envPath != null && envPath.isNotEmpty) {
+        candidates.add(envPath);
+      }
     }
 
-    final sep = Platform.pathSeparator;
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
-    candidates.add('$exeDir$sep$libFileName');
-    if (Platform.isMacOS) {
+    if (isIOS) {
+      candidates.add('__PROCESS__');
+      candidates.add('__EXECUTABLE__');
+    } else if (isMacOS) {
+      candidates.add('__PROCESS__');
+      candidates.add(
+          '$exeDir$sep..${sep}Frameworks${sep}whysignage_pqc_ffi.framework${sep}whysignage_pqc_ffi');
       candidates.add('$exeDir$sep..${sep}Frameworks$sep$libFileName');
+      candidates.add('$exeDir$sep$libFileName');
+    } else if (isAndroid) {
+      // Android Bionic linker loads strictly from the signed APK's lib/<abi>/ namespace.
+      candidates.add('__SYSTEM__:$libFileName');
+    } else if (isLinux) {
+      candidates.add('$exeDir${sep}lib$sep$libFileName');
+      candidates.add('$exeDir$sep$libFileName');
+    } else if (isWindows) {
+      candidates.add('$exeDir$sep$libFileName');
+    } else {
+      candidates.add('$exeDir$sep$libFileName');
     }
 
-    // Walk up a couple of directory levels from CWD so tests run from repo root
-    // or subdirectories still locate native/whysignage_pqc_ffi/target/{release,debug}.
-    var dir = Directory.current;
-    for (var i = 0; i < 4; i++) {
-      final rel =
-          '${dir.path}${sep}native${sep}whysignage_pqc_ffi${sep}target${sep}release$sep$libFileName';
-      final dbg =
-          '${dir.path}${sep}native${sep}whysignage_pqc_ffi${sep}target${sep}debug$sep$libFileName';
-      if (File(rel).existsSync()) candidates.add(rel);
-      if (File(dbg).existsSync()) candidates.add(dbg);
-      final parent = dir.parent;
-      if (parent.path == dir.path) break;
-      dir = parent;
+    if (!isRelease) {
+      // Debug / `flutter test` only: walk up from CWD to locate Cargo build output.
+      var dir = currentDir ?? Directory.current;
+      for (var i = 0; i < 4; i++) {
+        final rel =
+            '${dir.path}${sep}native${sep}whysignage_pqc_ffi${sep}target${sep}release$sep$libFileName';
+        final dbg =
+            '${dir.path}${sep}native${sep}whysignage_pqc_ffi${sep}target${sep}debug$sep$libFileName';
+        if (File(rel).existsSync()) candidates.add(rel);
+        if (File(dbg).existsSync()) candidates.add(dbg);
+        final parent = dir.parent;
+        if (parent.path == dir.path) break;
+        dir = parent;
+      }
+      candidates.add('__SYSTEM__:$libFileName');
     }
 
-    candidates.add('__SYSTEM__:$libFileName');
     return candidates.toSet().toList();
   }
 

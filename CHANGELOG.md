@@ -1,5 +1,12 @@
 # Changelog — WhySignage Player
 
+## v2.32.1 (2026-12-11)
+### Packaging Nativo PQC v2 su Tutte le Piattaforme, Verifica OTA Ibrida & Hardening Loader FFI
+- **Packaging libreria nativa `whysignage_pqc_ffi` (`scripts/build_pqc_android.sh`, `scripts/build_pqc_apple.sh`, `android/app/build.gradle.kts`, `linux/CMakeLists.txt`, `windows/CMakeLists.txt`, `native/whysignage_pqc_ffi/{macos,ios}/`, `macos/Podfile`, `ios/Podfile`):** cross-compilazione e inclusione reale della libreria Rust `Ed25519 + ML-DSA-65` (FIPS 204) in tutti i pacchetti distribuiti: Android APK/AAB (`jniLibs/{arm64-v8a,armeabi-v7a,x86_64}`), Linux (`bundle/lib/libwhysignage_pqc_ffi.so`), Windows (`whysignage_pqc_ffi.dll`), macOS & iOS (static framework CocoaPods con simboli C-ABI preservati per `DynamicLibrary.process()`).
+- **Controlli CI/Release obbligatori (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):** verifica automatica della presenza della libreria/simboli PQC dentro ogni artefatto finale (`unzip -l` su APK, `nm -gU` su macOS/iOS, `bundle/lib` su Linux, `Release/` su Windows) e fallimento dei test se `PqcFfiBindings.isAvailable` è falso.
+- **Hardening loader FFI in produzione (`lib/core/crypto/pqc_ffi.dart`):** disabilitati la risalita della directory corrente (`native/.../target/...`) e l'override `WHYSIGNAGE_PQC_FFI_PATH` nelle build release (`dart.vm.product`); esposta telemetria `pqc_ffi_available` nel pairing.
+- **Verifica OTA ibrida PQC v2 (`lib/core/crypto/signage_crypto.dart`, `staged_ota_manager.dart`, `supervisor_bridge.dart`, `app.dart`):** `verifySignedOtaEnvelope` verifica `envelope_v2` (`Ed25519 AND ML-DSA-65` su `whysignage-ota-v2`), supporta `key_rotation_cert`, rifiuta il downgrade a `ed25519-v1` quando la chiave ML-DSA-65 del server è pinnata e inoltra i pin PQC al Supervisor su `/local/v1/ota/apply`.
+
 ## v2.30.0 (2026-12-07)
 - **Hybrid Post-Quantum Cryptography v2 (`native/whysignage_pqc_ffi`, `lib/`):** Libreria nativa Rust FFI (`fips204` ML-DSA-65 + `ed25519-dalek`) per verifica doppia `SignedEnvelopeV2`, Pairing QR v2 compatto (`whysignage://pair/v2`), anti-downgrade `min_crypto_profile` e verifica integrità asset dual-hash SHA-256 / SHA-384.
 - **In-Store Radio & Radio Granellìk Smart Feed:** Motore audio ambientale dedicato con supporto canali Radio Granellìk (`main-free` e canali Pro), Smart Feed Track-by-Track sincronizzato, policy spot-break (`ducking`, `pause`, `icy_boundary_timeshift`) ed eventi bridge `audio.track_changed`.

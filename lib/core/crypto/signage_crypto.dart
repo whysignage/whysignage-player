@@ -254,14 +254,84 @@ class SignageCrypto {
     );
   }
 
-  /// Verifies the Ed25519 signature over raw OTA manifest_bytes_b64 against the pinned server public key BEFORE decoding JSON.
+  /// Verifies the PQC v2 hybrid (Ed25519 AND ML-DSA-65 over `whysignage-ota-v2`) or legacy
+  /// Ed25519 signature over the OTA envelope BEFORE decoding JSON.
   static Future<Map<String, dynamic>> verifySignedOtaEnvelope(
     Map<String, dynamic> envelope,
-    List<int> pinnedServerPubKey,
-  ) async {
+    List<int> pinnedServerPubKey, {
+    String? pinnedServerPubMldsa65B64u,
+    String? pinnedServerKeyId,
+    String minCryptoProfile = pqcProfileEd25519V1,
+    PqcSequenceStore? sequenceStore,
+    bool skipReplayCheck = false,
+    DateTime? nowUtc,
+  }) async {
     if (pinnedServerPubKey.length != 32) {
       throw const ManifestVerificationException('Invalid pinned server public key length');
     }
+
+    final pinnedMldsa = (pinnedServerPubMldsa65B64u ?? '').trim();
+    var effectiveBundle = PublicBundleV2(
+      keyId: (pinnedServerKeyId ?? '').trim(),
+      ed25519PubB64u: encodeBase64UrlNoPad(pinnedServerPubKey),
+      mldsa65PubB64u: pinnedMldsa,
+    );
+
+    final rawRotCert = envelope['key_rotation_cert'];
+    if (rawRotCert is Map<String, dynamic> && pinnedMldsa.isNotEmpty) {
+      try {
+        final cert = SignedEnvelopeV2.fromJson(rawRotCert);
+        final rotPayload = verifyKeyRotationCert(
+          cert,
+          effectiveBundle,
+          nowUtc: nowUtc,
+        );
+        effectiveBundle = rotPayload.toNewPublicBundle();
+      } on PqcVerifyException catch (e) {
+        throw ManifestVerificationException('OTA key rotation cert invalid: ${e.message}');
+      }
+    }
+
+    final effectiveMinProfile = pinnedMldsa.isNotEmpty
+        ? pqcProfileHybridV2
+        : (minCryptoProfile.isEmpty ? pqcProfileEd25519V1 : minCryptoProfile);
+
+    final rawEnvV2 = envelope['envelope_v2'];
+    if (rawEnvV2 is Map<String, dynamic>) {
+      if (effectiveBundle.mldsa65PubB64u.isEmpty) {
+        throw const ManifestVerificationException(
+          'Missing pinned server ML-DSA-65 public key for PQC v2 OTA verification',
+        );
+      }
+      try {
+        final envV2 = SignedEnvelopeV2.fromJson(rawEnvV2);
+        final rawPayload = verifyEnvelopeV2(
+          envV2,
+          effectiveBundle,
+          PqcVerifyOptions(
+            expectedDomainCtx: pqcDomainOtaV2,
+            minCryptoProfile: effectiveMinProfile,
+            nowUtc: nowUtc,
+            skipReplayCheck: skipReplayCheck,
+            sequenceStore: sequenceStore,
+          ),
+        );
+        final decoded = jsonDecode(utf8.decode(rawPayload));
+        if (decoded is! Map<String, dynamic>) {
+          throw const ManifestVerificationException('Invalid OTA manifest payload type');
+        }
+        return decoded;
+      } on PqcVerifyException catch (e) {
+        throw ManifestVerificationException('PQC v2 OTA verification failed (${e.code}): ${e.message}');
+      }
+    }
+
+    if (cryptoProfileRank(effectiveMinProfile) >= cryptoProfileRank(pqcProfileHybridV2)) {
+      throw const ManifestVerificationException(
+        'Anti-downgrade policy rejects legacy ed25519-v1 OTA envelope',
+      );
+    }
+
     final rawB64 = (envelope['manifest_bytes_b64'] as String? ?? '').trim();
     final sigB64 = (envelope['signature_b64'] as String? ?? '').trim();
     if (rawB64.isEmpty || sigB64.isEmpty) {

@@ -63,3 +63,7 @@ app.*.map.json
 
 # Rust FFI build artifacts
 /native/**/target/
+/android/app/src/main/jniLibs/
+/native/whysignage_pqc_ffi/macos/*.a
+/native/whysignage_pqc_ffi/macos/*.dylib
+/native/whysignage_pqc_ffi/ios/*.a

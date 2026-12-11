@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../cache/offline_cache.dart';
 import '../config/player_version.dart';
+import '../crypto/pqc_envelope.dart';
 import '../crypto/signage_crypto.dart';
 
 /// Parsed server-issued apply policy embedded inside a signed OTA manifest/envelope.
@@ -137,12 +138,23 @@ class StagedOtaManager {
     required OtaSupervisorApplyFn applyToSupervisor,
     required OtaStatusReportFn reportStatus,
     required OtaTamperReportFn reportTamper,
+    String? pinnedServerPubMldsa65B64u,
+    String? pinnedServerKeyId,
+    String minCryptoProfile = pqcProfileEd25519V1,
+    PqcSequenceStore? sequenceStore,
     String? pendingAckReleaseId,
     String? serverCoreVersion,
     Future<void> Function(String releaseId)? onAppliedPersist,
   }) async {
     final pinnedPub = base64Decode(pinnedServerPubB64.trim());
-    final man = await SignageCrypto.verifySignedOtaEnvelope(envelope, pinnedPub);
+    final man = await SignageCrypto.verifySignedOtaEnvelope(
+      envelope,
+      pinnedPub,
+      pinnedServerPubMldsa65B64u: pinnedServerPubMldsa65B64u,
+      pinnedServerKeyId: pinnedServerKeyId,
+      minCryptoProfile: minCryptoProfile,
+      sequenceStore: sequenceStore,
+    );
 
     final releaseId = (man['release_id'] as String? ?? '').trim();
     final manVersion = (man['version'] as String? ?? '').trim();

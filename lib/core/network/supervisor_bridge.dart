@@ -224,6 +224,9 @@ class SupervisorBridge {
     required Map<String, dynamic> envelope,
     required String pinnedServerPubB64,
     required List<int> binaryBytes,
+    String? pinnedServerPubMldsa65B64u,
+    String? pinnedServerKeyId,
+    String? minCryptoProfile,
   }) async {
     if (!_available && !await probe()) return null;
     try {
@@ -234,6 +237,13 @@ class SupervisorBridge {
             body: jsonEncode({
               'envelope': envelope,
               'pinned_server_pub_b64': pinnedServerPubB64,
+              if (pinnedServerPubMldsa65B64u != null &&
+                  pinnedServerPubMldsa65B64u.isNotEmpty)
+                'pinned_server_pub_mldsa65_b64u': pinnedServerPubMldsa65B64u,
+              if (pinnedServerKeyId != null && pinnedServerKeyId.isNotEmpty)
+                'pinned_server_key_id': pinnedServerKeyId,
+              if (minCryptoProfile != null && minCryptoProfile.isNotEmpty)
+                'min_crypto_profile': minCryptoProfile,
               'binary_b64': base64Encode(binaryBytes),
             }),
           )

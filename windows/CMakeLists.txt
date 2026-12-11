@@ -87,6 +87,19 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# Bundle the Rust PQC FFI DLL (Ed25519 + NIST FIPS 204 ML-DSA-65) alongside whysignage_player.exe.
+set(WHYSIGNAGE_PQC_FFI_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../native/whysignage_pqc_ffi/target/release/whysignage_pqc_ffi.dll")
+if(NOT EXISTS "${WHYSIGNAGE_PQC_FFI_DLL}")
+  set(WHYSIGNAGE_PQC_FFI_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../native/whysignage_pqc_ffi/target/debug/whysignage_pqc_ffi.dll")
+endif()
+if(EXISTS "${WHYSIGNAGE_PQC_FFI_DLL}")
+  install(FILES "${WHYSIGNAGE_PQC_FFI_DLL}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+else()
+  message(FATAL_ERROR "Missing PQC native DLL whysignage_pqc_ffi.dll. Run `cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release` first.")
+endif()
+
 # Copy the native assets provided by the hook/build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

@@ -106,6 +106,19 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     COMPONENT Runtime)
 endforeach(bundled_library)
 
+# Bundle the Rust PQC FFI library (Ed25519 + NIST FIPS 204 ML-DSA-65) into bundle/lib/.
+set(WHYSIGNAGE_PQC_FFI_SO "${CMAKE_CURRENT_SOURCE_DIR}/../native/whysignage_pqc_ffi/target/release/libwhysignage_pqc_ffi.so")
+if(NOT EXISTS "${WHYSIGNAGE_PQC_FFI_SO}" AND CMAKE_BUILD_TYPE MATCHES "Debug")
+  set(WHYSIGNAGE_PQC_FFI_SO "${CMAKE_CURRENT_SOURCE_DIR}/../native/whysignage_pqc_ffi/target/debug/libwhysignage_pqc_ffi.so")
+endif()
+if(EXISTS "${WHYSIGNAGE_PQC_FFI_SO}")
+  install(FILES "${WHYSIGNAGE_PQC_FFI_SO}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+elseif(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
+  message(FATAL_ERROR "Missing PQC native library ${WHYSIGNAGE_PQC_FFI_SO}. Run `cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release` first.")
+endif()
+
 # Copy the native assets provided by the hook/build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

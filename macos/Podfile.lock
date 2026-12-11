@@ -4,11 +4,13 @@ PODS:
     - FlutterMacOS
   - media_kit_video (0.0.1):
     - FlutterMacOS
+  - whysignage_pqc_ffi (0.1.0)
 
 DEPENDENCIES:
   - FlutterMacOS (from `Flutter/ephemeral`)
   - media_kit_libs_macos_video (from `Flutter/ephemeral/.symlinks/plugins/media_kit_libs_macos_video/macos`)
   - media_kit_video (from `Flutter/ephemeral/.symlinks/plugins/media_kit_video/macos`)
+  - whysignage_pqc_ffi (from `../native/whysignage_pqc_ffi/macos`)
 
 EXTERNAL SOURCES:
   FlutterMacOS:
@@ -17,12 +19,15 @@ EXTERNAL SOURCES:
     :path: Flutter/ephemeral/.symlinks/plugins/media_kit_libs_macos_video/macos
   media_kit_video:
     :path: Flutter/ephemeral/.symlinks/plugins/media_kit_video/macos
+  whysignage_pqc_ffi:
+    :path: "../native/whysignage_pqc_ffi/macos"
 
 SPEC CHECKSUMS:
   FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
   media_kit_libs_macos_video: 85a23e549b5f480e72cae3e5634b5514bc692f65
   media_kit_video: fa6564e3799a0a28bff39442334817088b7ca758
+  whysignage_pqc_ffi: 22f6d12a44861dd63eb3232bef9b0e4f871c299e
 
-PODFILE CHECKSUM: 1e95c36afbfd1cb6423ceca4de7a8e1b256fb6ac
+PODFILE CHECKSUM: 5dbd72d54a689f96a451ca5d7f249cd504f5c912
 
 COCOAPODS: 1.17.0
