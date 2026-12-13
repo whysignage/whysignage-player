@@ -550,6 +550,13 @@ class LocalHtml5BundleServer {
   void Function(Map<String, dynamic> event)? onEdgeSensorEvent;
 
   /// Configures signed upstream device proxy credentials for `/auth-proxy/*` and `/device-proxy/*`.
+  void clearDeviceProxy() {
+    _proxyGrants.clear();
+    _proxyUpstreamBase = null;
+    _proxySigner = null;
+    _proxyFallback = null;
+  }
+
   void configureDeviceProxy({
     Uri? upstreamServerUri,
     Future<Map<String, String>> Function(String method, String path, List<int> body)? signHeaders,

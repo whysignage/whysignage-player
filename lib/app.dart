@@ -214,6 +214,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   DeviceWsClient? _wsClient;
   Timer? _pollTimer;
   Timer? _manifestSyncTimer;
+  Timer? _manifestExpiryTimer;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
   Timer? _watchdogTimer;
@@ -451,6 +452,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_windowControl.exitKioskMode());
     }
     _pollTimer?.cancel();
+    _manifestExpiryTimer?.cancel();
     _manifestSyncTimer?.cancel();
     _analyticsTimer?.cancel();
     _telemetryTimer?.cancel();
@@ -769,7 +771,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             parsedEnv, id, sequenceStore: _pqcSeqStore!, fromCache: true,
           )).forDisplayOutput(widget.displayOutput);
           initialEnvelope = parsedEnv;
-          initialManifestTrust = _playbackTrustFor(id, pinnedPub);
+          initialManifestTrust = _playbackTrustFor(id, base64Decode(id.pinnedServerPubEd25519B64!));
         }
       } catch (_) {
         // Ignore corrupt cached manifest and fetch fresh copy from server
@@ -964,6 +966,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _manifest = initialManifest;
       }
     });
+    if (initialEnvelope != null && initialManifest != null) {
+      _scheduleManifestExpiry(initialEnvelope, initialManifest);
+    }
     _configureProxyFor(id);
     final pendingDeeplink = _pendingDeeplink ?? widget.initialDeeplink;
     _pendingDeeplink = null;
@@ -1817,6 +1822,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         unawaited(_syncManifestAndAssets());
         break;
       case 'device_revoked':
+        _manifestExpiryTimer?.cancel();
+        LocalHtml5BundleServer.instance.clearDeviceProxy();
         if (_wsClient != null) {
           unawaited(_wsClient!.dispose());
           _wsClient = null;
@@ -1928,6 +1935,25 @@ class _WhySignageAppState extends State<WhySignageApp> {
         keyId: id.pinnedServerKeyId,
         minCryptoProfile: id.minCryptoProfile,
       );
+
+  void _scheduleManifestExpiry(SignedManifestEnvelope envelope, Manifest manifest) {
+    _manifestExpiryTimer?.cancel();
+    final hybrid = envelope.envelopeV2;
+    final limit = hybrid == null
+        ? DateTime.tryParse(manifest.issuedAtUtc)?.add(const Duration(hours: 24))
+        : DateTime.tryParse((hybrid['expires_at_utc'] as String?) ?? '');
+    final remaining = limit?.difference(DateTime.now()) ?? Duration.zero;
+    _manifestExpiryTimer = Timer(remaining, () {
+      if (!mounted || !identical(_envelope, envelope)) return;
+      _stopLiveStream();
+      unawaited(_audioEngine?.applyManifest(null));
+      setState(() {
+        _envelope = null;
+        _manifest = null;
+        _manifestTrust = null;
+      });
+    });
+  }
 
   Future<void> _syncManifestAndAssets({
     bool forceReapplyWindowMode = false,
@@ -2042,7 +2068,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
           manifestTrust: manifestTrust,
         ),
       );
-      unawaited(cache.saveManifestJson(jsonEncode(env.toJson())));
+      _scheduleManifestExpiry(env, verified);
+      await cache.saveManifestJson(jsonEncode(env.toJson()));
       _recordPlayerLog('info', 'manifest', 'Verified manifest ${verified.manifestId}');
       _evaluateLiveSchedules();
       final cfgInterval = verified.deviceConfig?.screenshotIntervalSec ?? 300;
