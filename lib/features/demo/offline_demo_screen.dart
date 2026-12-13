@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
 import '../../core/sync/ntp_clock.dart';
+import '../../core/ui/tv_focus_wrapper.dart';
 import '../player/multizone_stage.dart';
 import 'offline_demo_catalog.dart';
 
@@ -33,7 +33,6 @@ class OfflineDemoScreen extends StatefulWidget {
 
 class _OfflineDemoScreenState extends State<OfflineDemoScreen> {
   final NtpClock _clock = NtpClock();
-  final FocusNode _focusNode = FocusNode();
 
   PreparedOfflineDemo? _prepared;
   OfflineDemoScenario _scenario = OfflineDemoScenario.cafeRetail;
@@ -122,7 +121,6 @@ class _OfflineDemoScreenState extends State<OfflineDemoScreen> {
     if (prepared != null) {
       _cleanupDir(prepared.demoDir);
     }
-    _focusNode.dispose();
     super.dispose();
   }
 
@@ -137,33 +135,24 @@ class _OfflineDemoScreenState extends State<OfflineDemoScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) widget.onExit();
       },
-      child: KeyboardListener(
-        focusNode: _focusNode,
-        autofocus: true,
-        onKeyEvent: (event) {
-          if (event is KeyDownEvent &&
-              (event.logicalKey == LogicalKeyboardKey.escape ||
-                  event.logicalKey == LogicalKeyboardKey.goBack)) {
-            widget.onExit();
-          }
-        },
-        child: Directionality(
-          textDirection: l10n.textDirection,
-          child: Scaffold(
-            backgroundColor: const Color(0xFF0A0C10),
-            body: Stack(
-              children: [
-                Positioned.fill(
-                  child: _buildStageOrLoading(l10n),
-                ),
-                SafeArea(
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 14, 0),
+      child: Directionality(
+        textDirection: l10n.textDirection,
+        child: Scaffold(
+          backgroundColor: const Color(0xFF0A0C10),
+          body: Stack(
+            children: [
+              Positioned.fill(child: _buildStageOrLoading(l10n)),
+              SafeArea(
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 14, 0),
+                    child: TvFocusableScope(
+                      onBack: widget.onExit,
                       child: _DemoFloatingToolbar(
                         l10n: l10n,
                         scenario: _scenario,
+                        initialScenario: widget.initialScenario,
                         onSelectScenario: (next) {
                           if (next == _scenario) return;
                           unawaited(
@@ -178,8 +167,8 @@ class _OfflineDemoScreenState extends State<OfflineDemoScreen> {
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -194,7 +183,11 @@ class _OfflineDemoScreenState extends State<OfflineDemoScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.error_outline, color: Color(0xFFF87171), size: 36),
+              const Icon(
+                Icons.error_outline,
+                color: Color(0xFFF87171),
+                size: 36,
+              ),
               const SizedBox(height: 10),
               Text(
                 _loadError!,
@@ -226,12 +219,14 @@ class _OfflineDemoScreenState extends State<OfflineDemoScreen> {
 class _DemoFloatingToolbar extends StatelessWidget {
   final AppLocalizations l10n;
   final OfflineDemoScenario scenario;
+  final OfflineDemoScenario initialScenario;
   final ValueChanged<OfflineDemoScenario> onSelectScenario;
   final VoidCallback onExit;
 
   const _DemoFloatingToolbar({
     required this.l10n,
     required this.scenario,
+    required this.initialScenario,
     required this.onSelectScenario,
     required this.onExit,
   });
@@ -280,44 +275,26 @@ class _DemoFloatingToolbar extends StatelessWidget {
               ),
             ],
           ),
-          _ScenarioPill(
+          _DemoToolbarButton(
             key: const Key('demo-scene-cafe'),
             label: l10n.tr('demo_scene_cafe'),
             selected: scenario == OfflineDemoScenario.cafeRetail,
-            onTap: () => onSelectScenario(OfflineDemoScenario.cafeRetail),
+            autofocus: initialScenario == OfflineDemoScenario.cafeRetail,
+            onPressed: () => onSelectScenario(OfflineDemoScenario.cafeRetail),
           ),
-          _ScenarioPill(
+          _DemoToolbarButton(
             key: const Key('demo-scene-corporate'),
             label: l10n.tr('demo_scene_corporate'),
             selected: scenario == OfflineDemoScenario.corporateLobby,
-            onTap: () => onSelectScenario(OfflineDemoScenario.corporateLobby),
+            autofocus: initialScenario == OfflineDemoScenario.corporateLobby,
+            onPressed: () =>
+                onSelectScenario(OfflineDemoScenario.corporateLobby),
           ),
-          InkWell(
+          _DemoToolbarButton(
             key: const Key('exit-offline-demo-button'),
-            onTap: onExit,
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.close_rounded, size: 14, color: Colors.white),
-                  const SizedBox(width: 4),
-                  Text(
-                    l10n.tr('offline_demo_exit'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            label: l10n.tr('offline_demo_exit'),
+            icon: Icons.close_rounded,
+            onPressed: onExit,
           ),
         ],
       ),
@@ -325,40 +302,63 @@ class _DemoFloatingToolbar extends StatelessWidget {
   }
 }
 
-class _ScenarioPill extends StatelessWidget {
+class _DemoToolbarButton extends StatelessWidget {
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final bool autofocus;
+  final IconData? icon;
+  final VoidCallback onPressed;
 
-  const _ScenarioPill({
+  const _DemoToolbarButton({
     super.key,
     required this.label,
-    required this.selected,
-    required this.onTap,
+    required this.onPressed,
+    this.selected = false,
+    this.autofocus = false,
+    this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF2563EB) : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? const Color(0xFF60A5FA) : const Color(0xFF334155),
+    final isExit = icon != null;
+    return TextButton(
+      autofocus: autofocus,
+      onPressed: onPressed,
+      style:
+          TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: selected
+                ? const Color(0xFF2563EB)
+                : (isExit ? const Color(0xFF1E293B) : Colors.transparent),
+            foregroundColor: selected || isExit
+                ? Colors.white
+                : const Color(0xFFCBD5E1),
+            textStyle: TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected || isExit
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+            ),
+          ).copyWith(
+            side: WidgetStateProperty.resolveWith<BorderSide>((states) {
+              if (states.contains(WidgetState.focused)) {
+                return const BorderSide(color: Colors.white, width: 2);
+              }
+              return BorderSide(
+                color: selected
+                    ? const Color(0xFF60A5FA)
+                    : const Color(0xFF334155),
+              );
+            }),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? Colors.white : const Color(0xFFCBD5E1),
-            fontSize: 11,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          ),
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[Icon(icon, size: 14), const SizedBox(width: 4)],
+          Text(label),
+        ],
       ),
     );
   }
