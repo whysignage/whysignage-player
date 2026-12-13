@@ -10,3 +10,5 @@ WhySignage Player è progettato per la distribuzione **Store-First** (nessun dow
 
 ## Trigger Release Automatica
 Tagga una versione semantica (`git tag v0.2.0 && git push origin v0.2.0`) per avviare `.github/workflows/release.yml`.
+
+Per il rilascio Android e il recupero dei dispositivi esistenti, vedi [Android release signing](ANDROID_SIGNING_CONTINUITY.md).
