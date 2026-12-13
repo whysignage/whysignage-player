@@ -52,7 +52,11 @@ different signature on an already-installed sideloaded APK.
    subprocesses, not to the app build. Pin the approved public certificate in
    `packaging/stores/google-play/direct-release-cert.sha256`. Only the verified
    APK and its checksum are candidates for distribution. The script does not
-   upload either artifact and does not change the v2.32.2 desktop release gate.
+   upload either artifact. v2.32.2 remains desktop-only; use a later reviewed
+   tag with version code greater than 34. Local build prerequisites are Flutter
+   3.50.1, Java/keytool, Android SDK Build Tools 36.0.0, the pinned Android NDK,
+   and Rust target support for `aarch64-linux-android`,
+   `armv7-linux-androideabi`, and `x86_64-linux-android`.
 4. Gate each release on an increasing version code, exact app ID, expected
    certificate, and an in-place install over a retained previous **production**
    APK on device(s), preserving the paired identity and playback. Compare
