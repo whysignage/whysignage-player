@@ -42,6 +42,7 @@ cd "$root"
 version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$/\1/p' pubspec.yaml)"
 version_code="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$/\2/p' pubspec.yaml)"
 [[ -n "$version" && -n "$version_code" ]] || fail 'Invalid player version.'
+[[ "$version_code" -gt 34 ]] || fail 'Local direct signing starts after desktop-only v2.32.2.'
 tag="$(git describe --exact-match --tags HEAD 2>/dev/null)" || fail 'Build from a reviewed version tag.'
 [[ "$tag" == "v$version" ]] || fail 'Tag and pubspec version differ.'
 flutter --version --machine | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["frameworkVersion"] != "3.50.1")' ||
