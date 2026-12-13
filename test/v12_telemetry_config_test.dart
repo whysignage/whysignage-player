@@ -1,3 +1,4 @@
+import 'memory_identity_vault.dart';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -75,8 +76,8 @@ void main() {
   testWidgets('WhySignageApp applies portrait rotationDegrees via RotatedBox when configured',
       (WidgetTester tester) async {
     await tester.pumpWidget(
-      const WhySignageApp(
-        enableMediaKit: false,
+      WhySignageApp(
+        identityVault: MemoryIdentityVault(),        enableMediaKit: false,
         rotationDegrees: 90,
       ),
     );

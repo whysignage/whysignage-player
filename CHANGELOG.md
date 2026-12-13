@@ -1,5 +1,22 @@
 # Changelog — WhySignage Player
 
+## v2.32.2
+
+- Require authenticated direct TLS for remote control. Desktop shell is disabled
+  unless a local operator explicitly sets `WHYSIGNAGE_ENABLE_REMOTE_SHELL=1`.
+- Verify the signed manifest is addressed to the paired device, and constrain
+  offline replay to the last accepted manifest. Existing players reconnect once
+  to refresh their signed offline cache after upgrading.
+- Migrate device signing material from ordinary preferences to a device-local
+  vault. Android uses Keystore, Apple platforms use Keychain, Windows uses user
+  DPAPI, and Linux appliances use a user-only local identity directory.
+- Isolate local web content and restrict the signed device proxy to scoped view
+  capabilities. Portable WebViews no longer grant camera or microphone requests
+  whose origin cannot be verified. Set a local `WHYSIGNAGE_EDGE_SENSOR_TOKEN`
+  (at least 32 characters) for sensor ingestion and pass it as a bearer token.
+- Enforce size limits for local archives and HTTP bridge traffic, bind the
+  network bridge to validated DNS addresses, and require an OTA binary digest.
+
 ## v2.32.1 (2026-12-11)
 ### Packaging Nativo PQC v2 su Tutte le Piattaforme, Verifica OTA Ibrida & Hardening Loader FFI
 - **Packaging libreria nativa `whysignage_pqc_ffi` (`scripts/build_pqc_android.sh`, `scripts/build_pqc_apple.sh`, `android/app/build.gradle.kts`, `linux/CMakeLists.txt`, `windows/CMakeLists.txt`, `native/whysignage_pqc_ffi/{macos,ios}/`, `macos/Podfile`, `ios/Podfile`):** cross-compilazione e inclusione reale della libreria Rust `Ed25519 + ML-DSA-65` (FIPS 204) in tutti i pacchetti distribuiti: Android APK/AAB (`jniLibs/{arm64-v8a,armeabi-v7a,x86_64}`), Linux (`bundle/lib/libwhysignage_pqc_ffi.so`), Windows (`whysignage_pqc_ffi.dll`), macOS & iOS (static framework CocoaPods con simboli C-ABI preservati per `DynamicLibrary.process()`).

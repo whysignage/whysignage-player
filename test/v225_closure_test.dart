@@ -126,6 +126,8 @@ void main() {
         final srv = LocalHtml5BundleServer.instance;
         Map<String, dynamic>? receivedSensor;
         srv.onEdgeSensorEvent = (ev) => receivedSensor = ev;
+        final localSensorToken = List.filled(32, 't').join();
+        srv.edgeSensorToken = localSensorToken;
         srv.configureDeviceProxy(
           upstreamServerUri: Uri.parse('http://127.0.0.1:${upstream.port}'),
           signHeaders: (method, path, body) async => {'X-Device-ID': 'dev-225'},
@@ -137,13 +139,14 @@ void main() {
 
         final sensorReq = await client.postUrl(base.replace(path: '/edge-sensor'));
         sensorReq.headers.contentType = ContentType.json;
+        sensorReq.headers.set('authorization', 'Bearer $localSensorToken');
         sensorReq.write('{"sensor_kind":"proximity","occupancy_count":3}');
         final sensorResp = await sensorReq.close();
         await sensorResp.drain<void>();
         expect(sensorResp.statusCode, equals(HttpStatus.accepted));
         expect(receivedSensor?['occupancy_count'], equals(3));
 
-        final proxyReq = await client.getUrl(base.replace(path: '/auth-proxy/aw-1/view'));
+        final proxyReq = await client.getUrl(Uri.parse(await srv.resolveSignedProxyUrl('/api/v1/device/auth-proxy/aw-1/view')));
         proxyReq.followRedirects = false;
         proxyReq.headers.set(HttpHeaders.cookieHeader, 'client_ck=val1');
         final proxyResp = await proxyReq.close();
@@ -154,9 +157,10 @@ void main() {
           proxyResp.headers.value(HttpHeaders.locationHeader),
           equals('/auth-proxy/aw-1/next'),
         );
-        expect(proxyResp.headers[HttpHeaders.setCookieHeader]?.first, contains('ws_session=abc'));
+        expect(proxyResp.headers[HttpHeaders.setCookieHeader]?.join(';'), contains('ws_session=abc'));
 
         srv.onEdgeSensorEvent = null;
+        srv.edgeSensorToken = null;
         await srv.stop();
       }, _RealHttpOverrides());
     });

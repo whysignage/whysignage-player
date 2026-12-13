@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../config/player_version.dart';
+
 import 'dart:math' as math;
 
 import '../crypto/signage_crypto.dart';
@@ -19,6 +20,28 @@ class DeviceWsClient {
   final DeviceIdentity identity;
   final DeviceWsMessageHandler onMessage;
   final void Function()? onConnected;
+  final bool allowRemoteShell;
+
+  static bool mayDispatchCommand(
+    String type,
+    Map<String, dynamic> payload, {
+    required bool authenticatedCoreTransport,
+    required bool allowRemoteShell,
+  }) {
+    if (type.startsWith('shell_')) {
+      return authenticatedCoreTransport && allowRemoteShell;
+    }
+    if (authenticatedCoreTransport) return true;
+    // These are notifications only: the playback path independently verifies
+    // the signed manifest before it can change what is shown.
+    return type == 'manifest_update' ||
+        (type == 'command' &&
+            const {
+              'refresh_manifest',
+              'sync',
+            }.contains(payload['command'] ?? payload['action']));
+  }
+
   final Map<String, dynamic>? Function()? audioTelemetryProvider;
   RelayTunnelClient? _relayTunnel;
 
@@ -33,6 +56,7 @@ class DeviceWsClient {
     required this.identity,
     required this.onMessage,
     this.onConnected,
+    this.allowRemoteShell = false,
     this.audioTelemetryProvider,
     RelayTunnelClient? relayTunnel,
   }) : _relayTunnel = relayTunnel;
@@ -42,13 +66,17 @@ class DeviceWsClient {
       (_relayVirtualConnected && (_relayTunnel?.isConnected ?? false));
 
   Uri? buildWsUri() {
-    final rawBase = (identity.serverUrl != null && identity.serverUrl!.trim().isNotEmpty)
+    final rawBase =
+        (identity.serverUrl != null && identity.serverUrl!.trim().isNotEmpty)
         ? identity.serverUrl!.trim()
         : identity.relayUrl?.trim();
     if (rawBase == null || rawBase.isEmpty) return null;
     final parsed = Uri.parse(rawBase);
-    final scheme = parsed.scheme == 'https' || parsed.scheme == 'wss' ? 'wss' : 'ws';
-    final useRelay = identity.serverUrl == null || identity.serverUrl!.trim().isEmpty;
+    final scheme = parsed.scheme == 'https' || parsed.scheme == 'wss'
+        ? 'wss'
+        : 'ws';
+    final useRelay =
+        identity.serverUrl == null || identity.serverUrl!.trim().isEmpty;
     if (useRelay) {
       final sid = (identity.serverId ?? '').trim().toLowerCase();
       if (sid.isNotEmpty) {
@@ -107,7 +135,10 @@ class DeviceWsClient {
           _startHeartbeat();
 
           ws.listen(
-            _handleRawFrame,
+            (raw) => _handleRawFrame(
+              raw,
+              authenticatedCoreTransport: uri.scheme == 'wss',
+            ),
             onDone: _scheduleReconnect,
             onError: (_) => _scheduleReconnect(),
             cancelOnError: true,
@@ -143,7 +174,8 @@ class DeviceWsClient {
             'X-Device-Timestamp': ts.toString(),
             'X-Device-Signature': sig,
           },
-          onMessage: _handleRawFrame,
+          onMessage: (raw) =>
+              _handleRawFrame(raw, authenticatedCoreTransport: false),
           onClosed: _scheduleReconnect,
         );
         if (opened) {
@@ -158,13 +190,23 @@ class DeviceWsClient {
     _scheduleReconnect();
   }
 
-  void _handleRawFrame(dynamic raw) {
+  void _handleRawFrame(
+    dynamic raw, {
+    required bool authenticatedCoreTransport,
+  }) {
     try {
       final decoded = jsonDecode(raw.toString()) as Map<String, dynamic>;
       final typ = decoded['type'] as String? ?? '';
-      final payload = (decoded['payload'] as Map?)?.cast<String, dynamic>() ??
+      final payload =
+          (decoded['payload'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{};
-      if (typ.isNotEmpty) {
+      if (typ.isNotEmpty &&
+          mayDispatchCommand(
+            typ,
+            payload,
+            authenticatedCoreTransport: authenticatedCoreTransport,
+            allowRemoteShell: allowRemoteShell,
+          )) {
         onMessage(typ, payload);
       }
     } catch (_) {

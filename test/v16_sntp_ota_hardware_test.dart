@@ -1,3 +1,4 @@
+import 'memory_identity_vault.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -103,13 +104,13 @@ void main() {
       await tester.runAsync(() => pinFile.writeAsString('0\n'));
       await tester.pumpWidget(
         WhySignageApp(
-          enableMediaKit: false,
+        identityVault: MemoryIdentityVault(),          enableMediaKit: false,
           gpioPaths: {'pin17': pinFile.path},
         ),
       );
       await tester.pump();
       expect(find.byType(WhySignageApp), findsOneWidget);
-      await tester.pumpWidget(const WhySignageApp(enableMediaKit: false));
+      await tester.pumpWidget(WhySignageApp(enableMediaKit: false, identityVault: MemoryIdentityVault()));
     } finally {
       await tester.runAsync(() => tmpDir!.delete(recursive: true));
     }

@@ -1,3 +1,4 @@
+import Security
 import AVFoundation
 import Cocoa
 import CoreLocation
@@ -207,6 +208,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    registerWhySignageIdentityVault(flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
 
@@ -777,5 +779,57 @@ final class MacQrScannerViewController: NSViewController, AVCaptureVideoDataOutp
     sessionQueue.async { [session] in session.stopRunning() }
     done(value)
     presentingViewController?.dismiss(self)
+  }
+}
+
+private func registerWhySignageIdentityVault(_ messenger: FlutterBinaryMessenger) {
+  let channel = FlutterMethodChannel(name: "whysignage/identity_vault", binaryMessenger: messenger)
+  channel.setMethodCallHandler { call, result in
+    guard let args = call.arguments as? [String: String], let key = args["key"],
+          !key.isEmpty, key.count <= 255 else {
+      result(FlutterError(code: "IDENTITY_KEY", message: "Invalid identity vault label", details: nil))
+      return
+    }
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.whysignage.player.device-identity",
+      kSecAttrAccount as String: key,
+    ]
+    // The GitHub archive uses the login Keychain, not entitlements for
+    // the provisioned, data-protection Keychain. An OS authorization
+    // request when replacing the binary is intentional.
+    switch call.method {
+    case "read":
+      query[kSecReturnData as String] = true
+      query[kSecMatchLimit as String] = kSecMatchLimitOne
+      var raw: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &raw)
+      if status == errSecItemNotFound {
+        result(nil)
+      } else if status == errSecSuccess, let bytes = raw as? Data,
+                let value = String(data: bytes, encoding: .utf8) {
+        result(value)
+      } else {
+        result(FlutterError(code: "IDENTITY_VAULT", message: "Identity Keychain unavailable", details: Int(status)))
+      }
+    case "write":
+      guard let value = args["value"] else {
+        result(FlutterError(code: "IDENTITY_VAULT", message: "Missing identity", details: nil))
+        return
+      }
+      let update = [kSecValueData as String: Data(value.utf8)]
+      var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+      if status == errSecItemNotFound {
+        query[kSecValueData as String] = Data(value.utf8)
+        status = SecItemAdd(query as CFDictionary, nil)
+      }
+      if status == errSecSuccess {
+        result(nil)
+      } else {
+        result(FlutterError(code: "IDENTITY_VAULT", message: "Identity Keychain unavailable", details: Int(status)))
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 }

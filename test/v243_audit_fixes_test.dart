@@ -18,7 +18,7 @@ void main() {
 
   test('kWhySignageSdkJs exposes __wsBridgeEmit before re-init guard and dispatches CustomEvent', () {
     final emitIdx = kWhySignageSdkJs.indexOf('window.__wsBridgeEmit');
-    final guardIdx = kWhySignageSdkJs.indexOf('if (existing.__initialized)');
+    final guardIdx = kWhySignageSdkJs.indexOf('if (existing.__initialized && !nativeCapability)');
     expect(emitIdx, greaterThan(-1));
     expect(guardIdx, greaterThan(emitIdx));
     expect(kWhySignageSdkJs, contains("CustomEvent('whysignage:' + event"));

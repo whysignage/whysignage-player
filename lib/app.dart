@@ -30,6 +30,7 @@ import 'core/models/device_identity.dart';
 import 'core/models/manifest.dart';
 import 'core/network/device_ws_client.dart';
 import 'core/network/pairing_service.dart';
+import 'core/network/identity_vault.dart';
 import 'core/network/server_connector.dart';
 import 'core/network/supervisor_bridge.dart';
 import 'core/sync/ntp_clock.dart';
@@ -117,6 +118,7 @@ class WhySignageApp extends StatefulWidget {
   final String displayOutput;
   final String initFilePath;
   final String initialDeeplink;
+  final IdentityVault identityVault;
 
   const WhySignageApp({
     super.key,
@@ -133,6 +135,7 @@ class WhySignageApp extends StatefulWidget {
     this.displayOutput = '',
     this.initFilePath = '',
     this.initialDeeplink = '',
+    this.identityVault = const PlatformIdentityVault(),
   });
 
   static int compareSemver(String a, String b) {
@@ -176,6 +179,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final KioskEnableDetector _kioskEnableDetector = KioskEnableDetector();
 
   DeviceIdentity? _identity;
+  bool _identityVaultUnavailable = false;
+  bool _manifestSyncInFlight = false;
   String? _confirmationCode;
   String? _errorMsg;
   String? _pairingStatusMsg;
@@ -188,6 +193,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   SignedManifestEnvelope? _envelope;
   Manifest? _manifest;
+  PlaybackManifestTrust? _manifestTrust;
   PrePlaybackGate? _gate;
   OfflineCache? _cache;
   PqcSequenceStore? _pqcSeqStore;
@@ -208,6 +214,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   DeviceWsClient? _wsClient;
   Timer? _pollTimer;
   Timer? _manifestSyncTimer;
+  Timer? _manifestExpiryTimer;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
   Timer? _watchdogTimer;
@@ -274,7 +281,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   @override
   void initState() {
     super.initState();
-    _pairingService = PairingService(profileName: widget.profileName);
+    _pairingService = PairingService(profileName: widget.profileName, vault: widget.identityVault);
     _showPoc = widget.startInPoc;
     _platformChannel.setMethodCallHandler((call) async {
       if (call.method == 'onDeeplink') {
@@ -304,6 +311,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _hwWatcher = watcher;
     }
     _edgeRegistry.register(_localWebhookSensor);
+    LocalHtml5BundleServer.instance.edgeSensorToken = Platform.environment['WHYSIGNAGE_EDGE_SENSOR_TOKEN'];
     LocalHtml5BundleServer.instance.onEdgeSensorEvent = (ev) {
       _localWebhookSensor.pushRawSample(ev);
     };
@@ -378,7 +386,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           model: (params['ollama_model'] ?? 'llama3.2:1b').toString(),
           locale: (params['locale'] ?? _interactiveCtrl?.activeLocale ?? 'it').toString(),
           router: _interactiveCtrl != null ? LocalVoiceIntentRouter(_interactiveCtrl!) : null,
-          allowedActions: _collectAllowedZoneActions(),
+          allowedActions: (params['_trusted_zone_actions'] as List?)?.whereType<String>().toList() ?? const [],
         );
         return res.toJson();
       case 'ai.voice.ask':
@@ -395,7 +403,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           model: (params['ollama_model'] ?? 'llama3.2:1b').toString(),
           locale: (params['locale'] ?? _interactiveCtrl?.activeLocale ?? 'it').toString(),
           router: _interactiveCtrl != null ? LocalVoiceIntentRouter(_interactiveCtrl!) : null,
-          allowedActions: _collectAllowedZoneActions(),
+          allowedActions: (params['_trusted_zone_actions'] as List?)?.whereType<String>().toList() ?? const [],
         );
         return res.toJson();
       case 'sensors.getState':
@@ -444,6 +452,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_windowControl.exitKioskMode());
     }
     _pollTimer?.cancel();
+    _manifestExpiryTimer?.cancel();
     _manifestSyncTimer?.cancel();
     _analyticsTimer?.cancel();
     _telemetryTimer?.cancel();
@@ -663,7 +672,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
         _lastAppliedOtaReleaseId = savedOtaId;
       }
     } catch (_) {}
-    var id = await _pairingService.loadOrCreateIdentity();
+    late DeviceIdentity id;
+    try {
+      id = await _pairingService.loadOrCreateIdentity();
+    } catch (_) {
+      if (mounted) setState(() => _identityVaultUnavailable = true);
+      return;
+    }
     try {
       final detected = await DeviceCapabilitiesEnvelope.detect(
         pqcHybridV2: id.mldsa65PublicB64 != null,
@@ -742,6 +757,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       setState(() => _cachedBranding = savedBranding);
     }
 
+    PlaybackManifestTrust? initialManifestTrust;
     SignedManifestEnvelope? initialEnvelope;
     Manifest? initialManifest;
     if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
@@ -751,18 +767,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
           final parsedEnv = SignedManifestEnvelope.fromJson(
             jsonDecode(rawCached) as Map<String, dynamic>,
           );
-          final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
-          initialManifest = (await SignageCrypto.verifySignedManifest(
-            parsedEnv,
-            pinnedPub,
-            pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
-            pinnedServerKeyId: id.pinnedServerKeyId,
-            minCryptoProfile: id.minCryptoProfile,
-            sequenceStore: _pqcSeqStore,
-            skipReplayCheck: true,
-          ))
-              .forDisplayOutput(widget.displayOutput);
+          initialManifest = (await SignageCrypto.verifyBoundDeviceManifest(
+            parsedEnv, id, sequenceStore: _pqcSeqStore!, fromCache: true,
+          )).forDisplayOutput(widget.displayOutput);
           initialEnvelope = parsedEnv;
+          initialManifestTrust = _playbackTrustFor(id, base64Decode(id.pinnedServerPubEd25519B64!));
         }
       } catch (_) {
         // Ignore corrupt cached manifest and fetch fresh copy from server
@@ -932,6 +941,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         audioEngine.applyManifest(
           initialManifest,
           envelope: initialEnvelope,
+          manifestTrust: initialManifestTrust,
           pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
         ),
       );
@@ -952,9 +962,13 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _interactiveCtrl = interactive;
       if (initialEnvelope != null && initialManifest != null) {
         _envelope = initialEnvelope;
+        _manifestTrust = initialManifestTrust;
         _manifest = initialManifest;
       }
     });
+    if (initialEnvelope != null && initialManifest != null) {
+      _scheduleManifestExpiry(initialEnvelope, initialManifest);
+    }
     _configureProxyFor(id);
     final pendingDeeplink = _pendingDeeplink ?? widget.initialDeeplink;
     _pendingDeeplink = null;
@@ -1225,6 +1239,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final client = DeviceWsClient(
       identity: id,
       onMessage: _handleWsMessage,
+      allowRemoteShell: const {'macos', 'windows', 'linux'}.contains(Platform.operatingSystem) &&
+          Platform.environment['WHYSIGNAGE_ENABLE_REMOTE_SHELL'] == '1',
       onConnected: () => unawaited(_syncManifestAndAssets()),
       audioTelemetryProvider: () => _audioEngine?.telemetrySnapshot.toJson(),
     );
@@ -1516,7 +1532,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         final sessionId = (payload['session_id'] as String?) ?? 'default';
         final timeoutSec = (payload['timeout_sec'] as num?)?.toInt() ?? 10;
         if (reqId.isNotEmpty && cmd.isNotEmpty) {
-          _recordPlayerLog('warn', 'ws', 'remote shell_exec: $cmd');
+          _recordPlayerLog('warn', 'ws', 'authorized remote shell request');
           unawaited(() async {
             final res = await _supervisor.execShellCommand(
               cmd,
@@ -1806,6 +1822,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
         unawaited(_syncManifestAndAssets());
         break;
       case 'device_revoked':
+        _manifestExpiryTimer?.cancel();
+        LocalHtml5BundleServer.instance.clearDeviceProxy();
         if (_wsClient != null) {
           unawaited(_wsClient!.dispose());
           _wsClient = null;
@@ -1843,6 +1861,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _identity = revoked;
             _manifest = null;
             _envelope = null;
+            _manifestTrust = null;
             _kioskUnlockDialogOpen = false;
             _kioskUnlockError = null;
             _kioskPasswordCtrl.clear();
@@ -1909,26 +1928,51 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
   }
 
+  PlaybackManifestTrust _playbackTrustFor(DeviceIdentity id, List<int> ed25519) =>
+      PlaybackManifestTrust(
+        ed25519PublicKey: ed25519,
+        mldsa65PublicKey: id.pinnedServerPubMldsa65B64u,
+        keyId: id.pinnedServerKeyId,
+        minCryptoProfile: id.minCryptoProfile,
+      );
+
+  void _scheduleManifestExpiry(SignedManifestEnvelope envelope, Manifest manifest) {
+    _manifestExpiryTimer?.cancel();
+    final hybrid = envelope.envelopeV2;
+    final limit = hybrid == null
+        ? DateTime.tryParse(manifest.issuedAtUtc)?.add(const Duration(hours: 24))
+        : DateTime.tryParse((hybrid['expires_at_utc'] as String?) ?? '');
+    final remaining = limit?.difference(DateTime.now()) ?? Duration.zero;
+    _manifestExpiryTimer = Timer(remaining, () {
+      if (!mounted || !identical(_envelope, envelope)) return;
+      _stopLiveStream();
+      unawaited(_audioEngine?.applyManifest(null));
+      setState(() {
+        _envelope = null;
+        _manifest = null;
+        _manifestTrust = null;
+      });
+    });
+  }
+
   Future<void> _syncManifestAndAssets({
     bool forceReapplyWindowMode = false,
   }) async {
     final id = _identity;
     final cache = _cache;
-    if (id == null || cache == null || id.pinnedServerPubEd25519B64 == null) return;
+    if (_manifestSyncInFlight || id == null || id.pairingState != PairingState.approved ||
+        cache == null || id.pinnedServerPubEd25519B64 == null) return;
+    _manifestSyncInFlight = true;
 
     final conn = ServerConnector(identity: id);
     try {
       final env = await conn.fetchSignedManifest(displayOutput: widget.displayOutput);
       final pinnedPub = base64Decode(id.pinnedServerPubEd25519B64!);
-      final verified = (await SignageCrypto.verifySignedManifest(
-        env,
-        pinnedPub,
-        pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
-        pinnedServerKeyId: id.pinnedServerKeyId,
-        minCryptoProfile: id.minCryptoProfile,
-        sequenceStore: _pqcSeqStore,
-      ))
-          .forDisplayOutput(widget.displayOutput);
+      final verified = (await SignageCrypto.verifyBoundDeviceManifest(
+        env, id, sequenceStore: _pqcSeqStore!, fromCache: false,
+      )).forDisplayOutput(widget.displayOutput);
+      if (!mounted || !identical(id, _identity)) return;
+      final manifestTrust = _playbackTrustFor(id, pinnedPub);
       if (env.keyRotationCert != null &&
           id.pinnedServerPubMldsa65B64u != null &&
           id.pinnedServerPubMldsa65B64u!.isNotEmpty) {
@@ -1950,8 +1994,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             pinnedServerPubMldsa65B64u: newBundle.mldsa65PubB64u,
           );
           _identity = rotatedId;
-          await PairingService(profileName: widget.profileName)
-              .saveIdentity(rotatedId);
+          await _pairingService.saveIdentity(rotatedId);
         } catch (_) {}
       }
 
@@ -2006,13 +2049,15 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
       await cache.enforceSpaceBudget(pinnedHashes: pinnedHashes);
       await cache.gcExtractedHtml5Bundles(pinnedHashes);
-      if (!mounted) return;
+      if (!mounted || _identity?.pairingState != PairingState.approved ||
+          _identity?.deviceId != id.deviceId || _identity?.serverId != id.serverId) return;
       if (verified.fallback != null) {
         unawaited(cache.saveCachedBranding(verified.fallback!));
         _cachedBranding = verified.fallback;
       }
       setState(() {
         _envelope = env;
+        _manifestTrust = manifestTrust;
         _manifest = verified;
       });
       unawaited(
@@ -2020,9 +2065,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
           verified,
           envelope: env,
           pinnedServerPubKey: pinnedPub,
+          manifestTrust: manifestTrust,
         ),
       );
-      unawaited(cache.saveManifestJson(jsonEncode(env.toJson())));
+      _scheduleManifestExpiry(env, verified);
+      await cache.saveManifestJson(jsonEncode(env.toJson()));
       _recordPlayerLog('info', 'manifest', 'Verified manifest ${verified.manifestId}');
       _evaluateLiveSchedules();
       final cfgInterval = verified.deviceConfig?.screenshotIntervalSec ?? 300;
@@ -2075,6 +2122,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       // Offline-First: retain last verified manifest
       debugPrint('Manifest sync failed: $e');
     } finally {
+      _manifestSyncInFlight = false;
       await conn.close();
     }
   }
@@ -2517,6 +2565,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
   }
 
   Widget _buildHome() {
+    if (_identityVaultUnavailable) {
+      return const Scaffold(
+        body: Center(child: Text('Secure device identity storage is unavailable. Unlock the system vault and restart.')),
+      );
+    }
     if (_showPoc) {
       return LinuxMultizonePocScreen(
         enableMediaKit: widget.enableMediaKit,
@@ -2586,6 +2639,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               manifest: _manifest,
               signedEnvelope: _envelope,
               pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+              manifestTrust: _manifestTrust,
               gate: _gate,
               clock: _clock,
               enableMediaKit: widget.enableMediaKit,
@@ -2636,6 +2690,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 manifest: _manifest,
                 signedEnvelope: _envelope,
                 pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+                manifestTrust: _manifestTrust,
                 gate: _gate,
                 clock: _clock,
                 enableMediaKit: widget.enableMediaKit,

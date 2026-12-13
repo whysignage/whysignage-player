@@ -11,6 +11,7 @@ import '../crypto/pqc_ffi.dart';
 import '../crypto/signage_crypto.dart';
 import '../models/device_identity.dart';
 import '../system/device_capabilities.dart';
+import 'identity_vault.dart';
 import 'lan_discovery.dart';
 import 'server_connector.dart';
 
@@ -30,20 +31,35 @@ class PairingService {
 
   final String profileName;
   final LanServerDiscovery _lanDiscovery;
+  final IdentityVault _vault;
 
   PairingService({
     this.profileName = '',
     LanServerDiscovery? lanDiscovery,
-  }) : _lanDiscovery = lanDiscovery ?? const LanServerDiscovery();
+    IdentityVault vault = const PlatformIdentityVault(),
+  }) : _lanDiscovery = lanDiscovery ?? const LanServerDiscovery(),
+       _vault = vault;
 
-  String get storageKey =>
-      profileName.trim().isEmpty ? _identityStorageKey : '${_identityStorageKey}_${profileName.trim()}';
+  String get storageKey => profileName.trim().isEmpty
+      ? _identityStorageKey
+      : '${_identityStorageKey}_${profileName.trim()}';
 
   Future<DeviceIdentity> loadOrCreateIdentity() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(storageKey);
-    if (raw != null && raw.isNotEmpty) {
-      return DeviceIdentity.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    final protected = await _vault.read(storageKey);
+    if (protected != null && protected.isNotEmpty) {
+      if (prefs.containsKey(storageKey)) await prefs.remove(storageKey);
+      return DeviceIdentity.fromJson(
+        jsonDecode(protected) as Map<String, dynamic>,
+      );
+    }
+    final legacy = prefs.getString(storageKey);
+    if (legacy != null && legacy.isNotEmpty) {
+      final identity = DeviceIdentity.fromJson(
+        jsonDecode(legacy) as Map<String, dynamic>,
+      );
+      await saveIdentity(identity);
+      return identity;
     }
     final created = await SignageCrypto.generateIdentity();
     await saveIdentity(created);
@@ -51,8 +67,15 @@ class PairingService {
   }
 
   Future<void> saveIdentity(DeviceIdentity identity) async {
+    final serialized = jsonEncode(identity.toJson());
+    await _vault.write(storageKey, serialized);
+    if (await _vault.read(storageKey) != serialized) {
+      throw StateError('Unable to verify protected identity storage');
+    }
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(storageKey, jsonEncode(identity.toJson()));
+    if (prefs.containsKey(storageKey) && !await prefs.remove(storageKey)) {
+      throw StateError('Unable to remove legacy identity from preferences');
+    }
   }
 
   Future<PairingStartResult> requestPairing({
@@ -102,11 +125,13 @@ class PairingService {
       final sk64 = Uint8List(wsHybridSkLen)
         ..setRange(0, wsEd25519SeedLen, edSeed)
         ..setRange(wsEd25519SeedLen, wsHybridSkLen, mlSeed);
-      final popPayload = utf8.encode(jsonEncode({
-        'server_id': serverId.trim().toLowerCase(),
-        'pairing_nonce': pairingNonce,
-        'crypto_profile': pqcProfileHybridV2,
-      }));
+      final popPayload = utf8.encode(
+        jsonEncode({
+          'server_id': serverId.trim().toLowerCase(),
+          'pairing_nonce': pairingNonce,
+          'crypto_profile': pqcProfileHybridV2,
+        }),
+      );
       popEnvelopeV2 = signEnvelopeV2(
         hybridSecretKey64: sk64,
         keyId: 'player-pop',
@@ -132,37 +157,41 @@ class PairingService {
         method: 'POST',
         path: '/api/v1/pair/request',
         headers: {'Content-Type': 'application/json'},
-        body: utf8.encode(jsonEncode({
-          'server_id': updated.serverId,
-          'device_pub_ed25519': updated.ed25519PublicB64,
-          'device_pub_x25519': updated.x25519PublicB64,
-          if (updated.mldsa65PublicB64 != null &&
-              updated.mldsa65PublicB64!.isNotEmpty)
-            'device_pub_mldsa65': updated.mldsa65PublicB64,
-          'pairing_nonce': ?pairingNonce,
-          'crypto_profile': updated.mldsa65PublicB64 != null
-              ? pqcProfileHybridV2
-              : pqcProfileEd25519V1,
-          'capabilities': {
-            'pqc_hybrid_v2': updated.mldsa65PublicB64 != null,
-            'pqc_ffi_available': PqcFfiBindings.isAvailable,
-          },
-          'device_capabilities': caps.toJson(),
-          'pop_envelope_v2': ?popEnvelopeV2,
-          'code_commitment': commitment,
-          'hostname': profileName.trim().isEmpty
-              ? Platform.localHostname
-              : '${Platform.localHostname} (${profileName.trim()})',
-          'os_type': Platform.operatingSystem,
-          'resolution': resolution,
-          'app_version': kPlayerAppVersion,
-          if (deviceMode.trim().isNotEmpty) 'device_mode': deviceMode.trim(),
-          if (enrollmentToken != null && enrollmentToken.trim().isNotEmpty)
-            'enrollment_token': enrollmentToken.trim(),
-        })),
+        body: utf8.encode(
+          jsonEncode({
+            'server_id': updated.serverId,
+            'device_pub_ed25519': updated.ed25519PublicB64,
+            'device_pub_x25519': updated.x25519PublicB64,
+            if (updated.mldsa65PublicB64 != null &&
+                updated.mldsa65PublicB64!.isNotEmpty)
+              'device_pub_mldsa65': updated.mldsa65PublicB64,
+            'pairing_nonce': ?pairingNonce,
+            'crypto_profile': updated.mldsa65PublicB64 != null
+                ? pqcProfileHybridV2
+                : pqcProfileEd25519V1,
+            'capabilities': {
+              'pqc_hybrid_v2': updated.mldsa65PublicB64 != null,
+              'pqc_ffi_available': PqcFfiBindings.isAvailable,
+            },
+            'device_capabilities': caps.toJson(),
+            'pop_envelope_v2': ?popEnvelopeV2,
+            'code_commitment': commitment,
+            'hostname': profileName.trim().isEmpty
+                ? Platform.localHostname
+                : '${Platform.localHostname} (${profileName.trim()})',
+            'os_type': Platform.operatingSystem,
+            'resolution': resolution,
+            'app_version': kPlayerAppVersion,
+            if (deviceMode.trim().isNotEmpty) 'device_mode': deviceMode.trim(),
+            if (enrollmentToken != null && enrollmentToken.trim().isNotEmpty)
+              'enrollment_token': enrollmentToken.trim(),
+          }),
+        ),
       );
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw StateError('Pairing request failed (${resp.statusCode}): ${resp.body}');
+        throw StateError(
+          'Pairing request failed (${resp.statusCode}): ${resp.body}',
+        );
       }
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
       final persisted = updated.copyWith(
@@ -192,7 +221,8 @@ class PairingService {
         final serverPub = data['server_public_key_b64'] as String? ?? '';
         final serverMldsa = data['server_pub_mldsa65_b64u'] as String?;
         final serverKeyId = data['server_key_id'] as String?;
-        final respNonce = data['pairing_nonce'] as String? ?? identity.pairingNonce;
+        final respNonce =
+            data['pairing_nonce'] as String? ?? identity.pairingNonce;
         final certRaw = data['pairing_cert_v2'];
         var sas = SignageCrypto.computeSasFingerprint(
           serverPub,
@@ -224,7 +254,9 @@ class PairingService {
               respNonce.isNotEmpty) {
             final serverMlBytes = decodeBase64UrlStrict(serverMldsa);
             final devEdBytes = base64Decode(identity.ed25519PublicB64.trim());
-            final devMlBytes = decodeBase64UrlStrict(identity.mldsa65PublicB64!);
+            final devMlBytes = decodeBase64UrlStrict(
+              identity.mldsa65PublicB64!,
+            );
             final nonceBytes = decodeBase64UrlStrict(respNonce);
             sas = computeSasV2(
               serverEd25519Pub: serverEdBytes,

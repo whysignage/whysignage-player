@@ -19,6 +19,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           flutter pub get
           flutter analyze --no-fatal-infos
@@ -33,6 +34,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv
@@ -47,9 +49,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+      - name: Install pinned Flutter SDK from official Windows archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $origin = 'https://storage.googleapis.com/flutter_infra_release/releases'
+          $manifest = Invoke-RestMethod "$origin/releases_windows.json" -MaximumRetryCount 3
+          $record = $manifest.releases | Where-Object { $_.version -eq '3.50.1' -and $_.channel -eq 'stable' -and ($_.dart_sdk_arch -eq 'x64' -or -not $_.dart_sdk_arch) } | Select-Object -First 1
+          if (-not $record -or $record.sha256 -notmatch '^[0-9a-f]{64}$' -or $record.archive -notmatch '^stable/windows/[a-zA-Z0-9_.-]+[.]zip$') { throw 'Official Flutter Windows release metadata missing' }
+          $zip = Join-Path $env:RUNNER_TEMP 'whysignage-flutter-windows.zip'
+          Invoke-WebRequest "$origin/$($record.archive)" -OutFile $zip -MaximumRetryCount 3
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $record.sha256) { throw 'Flutter Windows archive checksum mismatch' }
+          $sdk = Join-Path $env:RUNNER_TEMP 'ws-f'
+          7z x $zip "-o$sdk" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter SDK extraction failed' }
+          (Join-Path $sdk 'flutter/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - shell: pwsh
         run: |
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
@@ -70,6 +84,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           ./scripts/build_pqc_apple.sh macos
           flutter pub get
@@ -91,6 +106,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           ./scripts/build_pqc_android.sh
           flutter pub get

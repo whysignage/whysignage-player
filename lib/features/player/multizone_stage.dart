@@ -133,6 +133,7 @@ class MultizoneStage extends StatelessWidget {
   final Manifest? manifest;
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
+  final PlaybackManifestTrust? manifestTrust;
   final PrePlaybackGate? gate;
   final NtpClock clock;
   final bool enableMediaKit;
@@ -155,6 +156,7 @@ class MultizoneStage extends StatelessWidget {
     required this.manifest,
     this.signedEnvelope,
     this.pinnedServerPubKey,
+    this.manifestTrust,
     this.gate,
     required this.clock,
     this.enableMediaKit = true,
@@ -436,6 +438,7 @@ class MultizoneStage extends StatelessWidget {
                           accentColor: brandAccent,
                           signedEnvelope: signedEnvelope,
                           pinnedServerPubKey: pinnedServerPubKey,
+                          manifestTrust: manifestTrust,
                           gate: gate,
                           clock: clock,
                           enableMediaKit: enableMediaKit,

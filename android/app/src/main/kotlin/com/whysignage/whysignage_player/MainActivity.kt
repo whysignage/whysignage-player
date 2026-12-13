@@ -26,6 +26,14 @@ import com.google.zxing.integration.android.IntentIntegrator
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -74,8 +82,68 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun registerIdentityVault(flutterEngine: FlutterEngine) {
+        val prefs = getSharedPreferences("whysignage_identity_vault", Context.MODE_PRIVATE)
+        val alias = "whysignage_device_identity_aes_v1"
+        fun key(create: Boolean): SecretKey {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val existing = store.getKey(alias, null) as? SecretKey
+            if (existing != null) return existing
+            check(create) { "Android identity key unavailable" }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(KeyGenParameterSpec.Builder(alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(256)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build())
+            }.generateKey()
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "whysignage/identity_vault")
+            .setMethodCallHandler { call, result ->
+                val storageKey = call.argument<String>("key")
+                if (storageKey.isNullOrEmpty() || storageKey.length > 255) {
+                    result.error("IDENTITY_KEY", "Invalid identity vault label", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    when (call.method) {
+                        "read" -> {
+                            val raw = prefs.getString(storageKey, null)
+                            if (raw == null) {
+                                result.success(null)
+                                return@setMethodCallHandler
+                            }
+                            val parts = raw.split('.', limit = 2)
+                            check(parts.size == 2)
+                            val nonce = Base64.decode(parts[0], Base64.NO_WRAP)
+                            val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
+                            cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, nonce))
+                            cipher.updateAAD(storageKey.toByteArray(Charsets.UTF_8))
+                            result.success(String(cipher.doFinal(encrypted), Charsets.UTF_8))
+                        }
+                        "write" -> {
+                            val value = call.argument<String>("value") ?: error("Missing identity")
+                            cipher.init(Cipher.ENCRYPT_MODE, key(true))
+                            cipher.updateAAD(storageKey.toByteArray(Charsets.UTF_8))
+                            val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+                            val raw = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + "." +
+                                Base64.encodeToString(encrypted, Base64.NO_WRAP)
+                            check(prefs.edit().putString(storageKey, raw).commit())
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    result.error("IDENTITY_VAULT", "Android identity vault unavailable", null)
+                }
+            }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerIdentityVault(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "whysignage/window_control")
         ch.setMethodCallHandler { call, result ->
             when (call.method) {

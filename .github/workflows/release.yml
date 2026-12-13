@@ -21,13 +21,36 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
 
+  android-signing:
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          KS_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KS_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          if [[ -n "$KS_B64" && -n "$KS_PASSWORD" && -n "$KS_ALIAS" && -n "$KS_KEY_PASSWORD" && "$EXPECTED_CERT" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Android update assets omitted because the production signing configuration is incomplete."
+          fi
+
   release-android:
-    needs: verify
+    needs: [verify, android-signing]
+    if: needs.android-signing.outputs.configured == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -41,15 +64,34 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: |
+          flutter-version: "3.50.1"
+      - name: Build and verify signed Android update assets
+        env:
+          KS_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/whysignage-release.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KS_B64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KS_B64
           PLAYER_VER="${GITHUB_REF_NAME#v}"
           ./scripts/build_pqc_android.sh
           flutter pub get
           flutter build appbundle --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           flutter build apk --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/arm64-v8a/libwhysignage_pqc_ffi.so"
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/armeabi-v7a/libwhysignage_pqc_ffi.so"
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/x86_64/libwhysignage_pqc_ffi.so"
+          unzip -Z1 build/app/outputs/flutter-apk/app-release.apk > "$RUNNER_TEMP/whysignage-apk-files.txt"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fxq "lib/$abi/libwhysignage_pqc_ffi.so" "$RUNNER_TEMP/whysignage-apk-files.txt"
+          done
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          [[ -x "$APKSIGNER" ]]
+          CERT=$("$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ { print $2 }')
+          [[ "${CERT,,}" == "${EXPECTED_CERT,,}" ]] || { echo "::error::Not the configured upgrade-compatible Android certificate"; exit 1; }
           mkdir -p dist-release
           cp build/app/outputs/flutter-apk/app-release.apk dist-release/whysignage-player-android-arm64.apk
           cp build/app/outputs/bundle/release/app-release.aab dist-release/whysignage-player-android.aab
@@ -65,17 +107,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           PLAYER_VER="${GITHUB_REF_NAME#v}"
-          ./scripts/build_pqc_apple.sh all
+          ./scripts/build_pqc_apple.sh macos
           flutter pub get
-          flutter build ios --release --no-codesign --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           flutter build macos --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
-          nm -gU build/ios/iphoneos/Runner.app/Runner | grep -q ws_pqc_verify_hybrid
           nm -gU "build/macos/Build/Products/Release/WhySignage Player.app/Contents/MacOS/WhySignage Player" | grep -q ws_pqc_verify_hybrid
           mkdir -p dist-release
           tar -czf dist-release/whysignage-player-macos-arm64.tar.gz -C build/macos/Build/Products/Release .
@@ -90,9 +131,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+      - name: Install pinned Flutter SDK from official Windows archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $origin = 'https://storage.googleapis.com/flutter_infra_release/releases'
+          $manifest = Invoke-RestMethod "$origin/releases_windows.json" -MaximumRetryCount 3
+          $record = $manifest.releases | Where-Object { $_.version -eq '3.50.1' -and $_.channel -eq 'stable' -and ($_.dart_sdk_arch -eq 'x64' -or -not $_.dart_sdk_arch) } | Select-Object -First 1
+          if (-not $record -or $record.sha256 -notmatch '^[0-9a-f]{64}$' -or $record.archive -notmatch '^stable/windows/[a-zA-Z0-9_.-]+[.]zip$') { throw 'Official Flutter Windows release metadata missing' }
+          $zip = Join-Path $env:RUNNER_TEMP 'whysignage-flutter-windows.zip'
+          Invoke-WebRequest "$origin/$($record.archive)" -OutFile $zip -MaximumRetryCount 3
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $record.sha256) { throw 'Flutter Windows archive checksum mismatch' }
+          $sdk = Join-Path $env:RUNNER_TEMP 'ws-f'
+          7z x $zip "-o$sdk" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter SDK extraction failed' }
+          (Join-Path $sdk 'flutter/bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - shell: pwsh
         run: |
           $ver = $env:GITHUB_REF_NAME -replace '^v', ''
@@ -118,6 +171,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
       - run: |
           PLAYER_VER="${GITHUB_REF_NAME#v}"
           sudo apt-get update
@@ -134,7 +188,8 @@ jobs:
           path: dist-release/*
 
   publish-release:
-    needs: [release-android, release-apple, release-windows, release-linux]
+    needs: [android-signing, release-android, release-apple, release-windows, release-linux]
+    if: ${{ always() && needs.android-signing.result == 'success' && needs.release-apple.result == 'success' && needs.release-windows.result == 'success' && needs.release-linux.result == 'success' && (needs.release-android.result == 'success' || needs.release-android.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -142,6 +197,10 @@ jobs:
           path: all-artifacts
           merge-multiple: true
       - run: |
+          set -euo pipefail
+          test -s all-artifacts/whysignage-player-macos-arm64.tar.gz
+          test -s all-artifacts/whysignage-player-linux-amd64.tar.gz
+          test -s all-artifacts/whysignage-player-windows-amd64.zip
           VER="${GITHUB_REF_NAME#v}"
           printf '{"component":"whysignage-player","version":"%s","min_core_version":"2.52.0","urgent":false}\n' "$VER" > all-artifacts/release-metadata.json
           (cd all-artifacts && sha256sum * > SHA256SUMS.txt)
@@ -149,4 +208,8 @@ jobs:
         with:
           name: WhySignage Player ${{ github.ref_name }}
           generate_release_notes: true
+          body: |
+            Desktop archives update the application while preserving the operating-system user profile and the existing paired identity. Reconnect once to Core to establish the new signed offline cache.
+            On macOS, if the system requests authorization, unlock the login Keychain for the application after replacing the binary.
+            Android files are included only when signed with the configured, verified upgrade certificate. Use the same distribution channel as your existing installation. This release does not install or update the iOS app.
           files: all-artifacts/*

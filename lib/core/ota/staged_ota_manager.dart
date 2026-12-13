@@ -160,6 +160,14 @@ class StagedOtaManager {
     final manVersion = (man['version'] as String? ?? '').trim();
     final dlPath = (man['download_path'] as String? ?? '').trim();
     final expectedSha = (man['binary_sha256'] as String? ?? '').trim().toLowerCase();
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedSha)) {
+      return StagedOtaResult(
+        outcome: StagedOtaOutcomeType.tamperRejected,
+        releaseId: releaseId,
+        targetVersion: manVersion,
+        reason: 'missing_or_invalid_binary_sha256',
+      );
+    }
     final minCoreVersion = (man['min_core_version'] as String? ?? '').trim();
     final policy = OtaApplyPolicy.fromSources(man, envelope);
 
@@ -241,7 +249,7 @@ class StagedOtaManager {
     if (await stagedFile.exists()) {
       final cached = await stagedFile.readAsBytes();
       final cachedSha = SignageCrypto.sha256Hex(cached);
-      if (expectedSha.isEmpty || cachedSha == expectedSha) {
+      if (cachedSha == expectedSha) {
         binBytes = cached;
       } else {
         try {
@@ -253,7 +261,7 @@ class StagedOtaManager {
     if (binBytes == null) {
       final downloaded = await downloadBinary(dlPath);
       final actualSha = SignageCrypto.sha256Hex(downloaded);
-      if (expectedSha.isNotEmpty && actualSha != expectedSha) {
+      if (actualSha != expectedSha) {
         final tamperEvent = TamperEvent(
           assetId: releaseId.isNotEmpty ? 'ota:$releaseId' : 'ota:binary',
           expectedSha256: expectedSha,
@@ -302,7 +310,7 @@ class StagedOtaManager {
 
     // 3. Re-verify SHA-256 right before handoff to A/B supervisor.
     final preApplySha = SignageCrypto.sha256Hex(binBytes);
-    if (expectedSha.isNotEmpty && preApplySha != expectedSha) {
+    if (preApplySha != expectedSha) {
       await reportStatus(
         releaseId: releaseId,
         rolloutId: policy.rolloutId.isNotEmpty ? policy.rolloutId : null,
