@@ -874,6 +874,23 @@ class OfflineCache {
 /// Pre-Playback Gate: verifies Ed25519 manifest signature AND file integrity immediately before rendering.
 /// Large video files (>= [largeFileFastPathBytes]) use FSEvents + metadata + sampled chunk verification
 /// after initial full SHA-256 verification to prevent clip-switch lag while maintaining integrity.
+/// Trust used when the active signed manifest was accepted. Keep it with that
+/// envelope, including across in-memory key rotation, rather than reading a
+/// newer set of pins during playback.
+class PlaybackManifestTrust {
+  final List<int> ed25519PublicKey;
+  final String? mldsa65PublicKey;
+  final String? keyId;
+  final String minCryptoProfile;
+
+  PlaybackManifestTrust({
+    required List<int> ed25519PublicKey,
+    this.mldsa65PublicKey,
+    this.keyId,
+    required this.minCryptoProfile,
+  }) : ed25519PublicKey = List<int>.unmodifiable(ed25519PublicKey);
+}
+
 class PrePlaybackGate {
   static const int defaultLargeFileFastPathBytes = 16 * 1024 * 1024;
 
@@ -891,6 +908,7 @@ class PrePlaybackGate {
     required SignedManifestEnvelope envelope,
     required List<int> pinnedServerPubKey,
     required AssetSpec asset,
+    PlaybackManifestTrust? manifestTrust,
     String? pinnedServerPubMldsa65B64u,
     String? pinnedServerKeyId,
     String minCryptoProfile = pqcProfileEd25519V1,
@@ -899,10 +917,12 @@ class PrePlaybackGate {
     // 1. Verify signed manifest against pinned server Ed25519 (+ ML-DSA-65 when PQC v2) key
     await SignageCrypto.verifySignedManifest(
       envelope,
-      pinnedServerPubKey,
-      pinnedServerPubMldsa65B64u: pinnedServerPubMldsa65B64u,
-      pinnedServerKeyId: pinnedServerKeyId,
-      minCryptoProfile: minCryptoProfile,
+      manifestTrust?.ed25519PublicKey ?? pinnedServerPubKey,
+      pinnedServerPubMldsa65B64u: manifestTrust == null
+          ? pinnedServerPubMldsa65B64u
+          : manifestTrust.mldsa65PublicKey,
+      pinnedServerKeyId: manifestTrust == null ? pinnedServerKeyId : manifestTrust.keyId,
+      minCryptoProfile: manifestTrust?.minCryptoProfile ?? minCryptoProfile,
       sequenceStore: sequenceStore,
       skipReplayCheck: true,
     );

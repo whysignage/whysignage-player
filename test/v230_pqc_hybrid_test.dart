@@ -8,6 +8,7 @@ import 'package:whysignage_player/core/crypto/pqc_envelope.dart';
 import 'package:whysignage_player/core/crypto/pqc_ffi.dart';
 import 'package:whysignage_player/core/crypto/signage_crypto.dart';
 import 'package:whysignage_player/core/models/manifest.dart';
+import 'package:whysignage_player/features/player/zone_player.dart';
 
 void main() {
   late Map<String, dynamic> vectors;
@@ -304,6 +305,7 @@ void main() {
   });
 
   test('PrePlaybackGate enforces SHA-384 integrity alongside hybrid manifest signature', () async {
+    final now = DateTime.now().toUtc();
     final tmpDir = Directory.systemTemp.createTempSync('ws_pqc_gate_');
     try {
       final cache = OfflineCache(tmpDir);
@@ -329,7 +331,7 @@ void main() {
         'manifest_id': 'man-gate-1',
         'workspace_id': 'ws_1',
         'device_id': 'dev_1',
-        'issued_at_utc': fixedNowUtc.toIso8601String(),
+        'issued_at_utc': now.toIso8601String(),
         'template': {'id': 'tpl_1', 'name': 'Default', 'width': 1920, 'height': 1080, 'zones': []},
         'playlists': [],
         'assets': [asset.toJson()],
@@ -340,8 +342,8 @@ void main() {
         domainCtx: pqcDomainManifestV2,
         sequenceNumber: 1,
         rawPayload: manifestBytes,
-        issuedAtUtc: fixedNowUtc.subtract(const Duration(minutes: 1)),
-        expiresAtUtc: fixedNowUtc.add(const Duration(days: 7)),
+        issuedAtUtc: now.subtract(const Duration(minutes: 1)),
+        expiresAtUtc: now.add(const Duration(days: 7)),
       );
       final sEdBytes = decodeBase64UrlStrict(serverBundle.ed25519PubB64u);
       final signedEnv = SignedManifestEnvelope(
@@ -367,6 +369,39 @@ void main() {
       );
       expect(await verifiedFile.exists(), isTrue);
       expect(tampers, isEmpty);
+
+      final item = PlaylistItemSpec(
+        id: 'hybrid-prefetch',
+        mediaId: asset.id,
+        type: 'video',
+        durationMs: 5000,
+        order: 0,
+      );
+      final trust = PlaybackManifestTrust(
+        ed25519PublicKey: sEdBytes,
+        mldsa65PublicKey: serverBundle.mldsa65PubB64u,
+        keyId: serverBundle.keyId,
+        minCryptoProfile: pqcProfileHybridV2,
+      );
+      expect(await resolvePrebufferMediaTarget(
+        nextItem: item,
+        assetsById: {asset.id: asset},
+        gate: gate,
+        signedEnvelope: signedEnv,
+        pinnedServerPubKey: sEdBytes,
+        manifestTrust: trust,
+      ), verifiedFile.path);
+      expect(await resolvePrebufferMediaTarget(
+        nextItem: item,
+        assetsById: {asset.id: asset},
+        gate: gate,
+        signedEnvelope: signedEnv,
+        pinnedServerPubKey: sEdBytes,
+        manifestTrust: PlaybackManifestTrust(
+          ed25519PublicKey: sEdBytes,
+          minCryptoProfile: pqcProfileHybridV2,
+        ),
+      ), isNull);
 
       // Same valid SHA-256 on disk, mismatched SHA-384 expectation -> blocked & quarantined
       final wrongSha384Asset = AssetSpec(

@@ -52,6 +52,7 @@ class AudioEngine {
   AudioLayerSpec? _spec;
   SignedManifestEnvelope? _signedEnvelope;
   List<int>? _pinnedServerPubKey;
+  PlaybackManifestTrust? _manifestTrust;
   Map<String, AssetSpec> _assetsById = const {};
   String _configFingerprint = '';
   int _masterVolume = 75;
@@ -203,10 +204,12 @@ class AudioEngine {
     Manifest? manifest, {
     SignedManifestEnvelope? envelope,
     List<int>? pinnedServerPubKey,
+    PlaybackManifestTrust? manifestTrust,
   }) async {
     if (_disposed) return;
     _signedEnvelope = envelope;
     _pinnedServerPubKey = pinnedServerPubKey;
+    _manifestTrust = manifestTrust;
     _assetsById = manifest == null
         ? const {}
         : {for (final a in manifest.assets) a.id: a};
@@ -600,6 +603,7 @@ class AudioEngine {
         return await prePlaybackGate!.verifyAndPrepare(
           envelope: _signedEnvelope!,
           pinnedServerPubKey: _pinnedServerPubKey!,
+          manifestTrust: _manifestTrust,
           asset: asset,
         );
       } on TamperDetectedException catch (e) {

@@ -193,6 +193,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   SignedManifestEnvelope? _envelope;
   Manifest? _manifest;
+  PlaybackManifestTrust? _manifestTrust;
   PrePlaybackGate? _gate;
   OfflineCache? _cache;
   PqcSequenceStore? _pqcSeqStore;
@@ -754,6 +755,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       setState(() => _cachedBranding = savedBranding);
     }
 
+    PlaybackManifestTrust? initialManifestTrust;
     SignedManifestEnvelope? initialEnvelope;
     Manifest? initialManifest;
     if (id.pairingState == PairingState.approved && id.pinnedServerPubEd25519B64 != null) {
@@ -767,6 +769,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             parsedEnv, id, sequenceStore: _pqcSeqStore!, fromCache: true,
           )).forDisplayOutput(widget.displayOutput);
           initialEnvelope = parsedEnv;
+          initialManifestTrust = _playbackTrustFor(id, pinnedPub);
         }
       } catch (_) {
         // Ignore corrupt cached manifest and fetch fresh copy from server
@@ -936,6 +939,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         audioEngine.applyManifest(
           initialManifest,
           envelope: initialEnvelope,
+          manifestTrust: initialManifestTrust,
           pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
         ),
       );
@@ -956,6 +960,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       _interactiveCtrl = interactive;
       if (initialEnvelope != null && initialManifest != null) {
         _envelope = initialEnvelope;
+        _manifestTrust = initialManifestTrust;
         _manifest = initialManifest;
       }
     });
@@ -1849,6 +1854,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             _identity = revoked;
             _manifest = null;
             _envelope = null;
+            _manifestTrust = null;
             _kioskUnlockDialogOpen = false;
             _kioskUnlockError = null;
             _kioskPasswordCtrl.clear();
@@ -1915,6 +1921,14 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
   }
 
+  PlaybackManifestTrust _playbackTrustFor(DeviceIdentity id, List<int> ed25519) =>
+      PlaybackManifestTrust(
+        ed25519PublicKey: ed25519,
+        mldsa65PublicKey: id.pinnedServerPubMldsa65B64u,
+        keyId: id.pinnedServerKeyId,
+        minCryptoProfile: id.minCryptoProfile,
+      );
+
   Future<void> _syncManifestAndAssets({
     bool forceReapplyWindowMode = false,
   }) async {
@@ -1932,6 +1946,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         env, id, sequenceStore: _pqcSeqStore!, fromCache: false,
       )).forDisplayOutput(widget.displayOutput);
       if (!mounted || !identical(id, _identity)) return;
+      final manifestTrust = _playbackTrustFor(id, pinnedPub);
       if (env.keyRotationCert != null &&
           id.pinnedServerPubMldsa65B64u != null &&
           id.pinnedServerPubMldsa65B64u!.isNotEmpty) {
@@ -2016,6 +2031,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       }
       setState(() {
         _envelope = env;
+        _manifestTrust = manifestTrust;
         _manifest = verified;
       });
       unawaited(
@@ -2023,6 +2039,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           verified,
           envelope: env,
           pinnedServerPubKey: pinnedPub,
+          manifestTrust: manifestTrust,
         ),
       );
       unawaited(cache.saveManifestJson(jsonEncode(env.toJson())));
@@ -2595,6 +2612,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
               manifest: _manifest,
               signedEnvelope: _envelope,
               pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+              manifestTrust: _manifestTrust,
               gate: _gate,
               clock: _clock,
               enableMediaKit: widget.enableMediaKit,
@@ -2645,6 +2663,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 manifest: _manifest,
                 signedEnvelope: _envelope,
                 pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
+                manifestTrust: _manifestTrust,
                 gate: _gate,
                 clock: _clock,
                 enableMediaKit: widget.enableMediaKit,

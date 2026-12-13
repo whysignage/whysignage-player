@@ -59,6 +59,7 @@ Future<String?> resolvePrebufferMediaTarget({
   PrePlaybackGate? gate,
   SignedManifestEnvelope? signedEnvelope,
   List<int>? pinnedServerPubKey,
+  PlaybackManifestTrust? manifestTrust,
 }) async {
   final mediaId = (nextItem.mediaId ?? '').trim();
   if (mediaId.isNotEmpty) {
@@ -71,6 +72,7 @@ Future<String?> resolvePrebufferMediaTarget({
         final f = await gate.verifyAndPrepare(
           envelope: signedEnvelope,
           pinnedServerPubKey: pinnedServerPubKey,
+          manifestTrust: manifestTrust,
           asset: asset,
         );
         return f.path;
@@ -196,6 +198,7 @@ class ZonePlayer extends StatefulWidget {
   final Color accentColor;
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
+  final PlaybackManifestTrust? manifestTrust;
   final PrePlaybackGate? gate;
   final NtpClock clock;
   final bool enableMediaKit;
@@ -228,6 +231,7 @@ class ZonePlayer extends StatefulWidget {
     this.accentColor = const Color(0xFF2563EB),
     required this.signedEnvelope,
     required this.pinnedServerPubKey,
+    this.manifestTrust,
     required this.gate,
     required this.clock,
     this.enableMediaKit = true,
@@ -956,6 +960,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
                     gate: widget.gate,
                     signedEnvelope: widget.signedEnvelope,
                     pinnedServerPubKey: widget.pinnedServerPubKey,
+                    manifestTrust: widget.manifestTrust,
                   );
                   if (!mounted || nextTarget == null || nextTarget.isEmpty) {
                     return;
@@ -1020,6 +1025,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           resolvedFile = await widget.gate!.verifyAndPrepare(
             envelope: widget.signedEnvelope!,
             pinnedServerPubKey: widget.pinnedServerPubKey!,
+            manifestTrust: widget.manifestTrust,
             asset: asset,
           );
         } on TamperDetectedException catch (e) {
@@ -1079,6 +1085,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
             final f = await widget.gate!.verifyAndPrepare(
               envelope: widget.signedEnvelope!,
               pinnedServerPubKey: widget.pinnedServerPubKey!,
+              manifestTrust: widget.manifestTrust,
               asset: pAsset,
             );
             final rel = pAsset.filename
