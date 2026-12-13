@@ -27,8 +27,10 @@ const String kWhySignageSdkJs = r'''
       window.dispatchEvent(new CustomEvent('whysignage:' + event, { detail: payload }));
     } catch (_) {}
   };
+  var nativeCapability = typeof __WHYSIGNAGE_BRIDGE_CAPABILITY__ === 'string'
+    ? __WHYSIGNAGE_BRIDGE_CAPABILITY__ : null;
   var existing = window.WhySignage || {};
-  if (existing.__initialized) {
+  if (existing.__initialized && !nativeCapability) {
     return;
   }
   var seq = 0;
@@ -55,7 +57,9 @@ const String kWhySignageSdkJs = r'''
     if (requestId) payloadObj.requestId = requestId;
     var payload = JSON.stringify(payloadObj);
     if (window.WhySignageBridge && typeof window.WhySignageBridge.postMessage === 'function') {
-      window.WhySignageBridge.postMessage(payload);
+      if (!nativeCapability) return false;
+      payloadObj.capability = nativeCapability;
+      window.WhySignageBridge.postMessage(JSON.stringify(payloadObj));
       return true;
     }
     if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
@@ -218,7 +222,7 @@ const String kWhySignageSdkJs = r'''
     onEvent: onEvent
   };
   for (var k in fallback) {
-    if (Object.prototype.hasOwnProperty.call(fallback, k) && existing[k] === undefined) {
+    if (Object.prototype.hasOwnProperty.call(fallback, k) && (nativeCapability || existing[k] === undefined)) {
       existing[k] = fallback[k];
     }
   }
@@ -309,6 +313,8 @@ Future<Directory> extractZipArchive(Uint8List zipBytes, Directory destDir) async
   }
 
   final totalEntries = bd.getUint16(eocdOffset + 10, Endian.little);
+  if (totalEntries > 500) throw const FormatException('ZIP entry count exceeds limit');
+  var totalDecoded = 0;
   final cdOffset = bd.getUint32(eocdOffset + 16, Endian.little);
   if (cdOffset < 0 || cdOffset >= zipBytes.length) {
     throw const FormatException('Invalid ZIP archive: central directory out of bounds');
@@ -329,6 +335,10 @@ Future<Directory> extractZipArchive(Uint8List zipBytes, Directory destDir) async
 
     final compressionMethod = bd.getUint16(pos + 10, Endian.little);
     final compressedSize = bd.getUint32(pos + 20, Endian.little);
+    final boundedSize = bd.getUint32(pos + 24, Endian.little);
+    if (boundedSize > 16 * 1024 * 1024 || totalDecoded + boundedSize > 64 * 1024 * 1024) {
+      throw const FormatException('ZIP decoded size exceeds limit');
+    }
     final fileNameLen = bd.getUint16(pos + 28, Endian.little);
     final extraLen = bd.getUint16(pos + 30, Endian.little);
     final commentLen = bd.getUint16(pos + 32, Endian.little);
@@ -378,11 +388,13 @@ Future<Directory> extractZipArchive(Uint8List zipBytes, Directory destDir) async
     if (compressionMethod == 0) {
       decoded = compressed;
     } else if (compressionMethod == 8) {
-      decoded = ZLibDecoder(raw: true).convert(compressed);
+      decoded = await _readBounded(Stream<List<int>>.value(compressed).transform(ZLibDecoder(raw: true)), boundedSize);
     } else {
       throw FormatException('Unsupported ZIP compression method: $compressionMethod');
     }
 
+    if (decoded.length != boundedSize) throw const FormatException('ZIP decoded size mismatch');
+    totalDecoded += decoded.length;
     final outFile = File(outPath);
     await outFile.parent.create(recursive: true);
     await outFile.writeAsBytes(decoded, flush: true);
@@ -398,12 +410,137 @@ typedef ProxyFallbackHandler = Future<({int statusCode, Map<String, List<String>
   List<int>? bodyBytes,
 );
 
+const _maxProxyBodyBytes = 1024 * 1024;
+const _proxyCapabilityKey = '__ws_view';
+
+Future<Uint8List> _readBounded(Stream<List<int>> stream, int limit) async {
+  final out = BytesBuilder(copy: false);
+  await for (final chunk in stream) {
+    if (out.length + chunk.length > limit) throw const FormatException('Body exceeds configured limit');
+    out.add(chunk);
+  }
+  return out.takeBytes();
+}
+
 /// Localhost loopback HTTP server that unpacks cached HTML5 .ZIP bundles on disk
 /// and serves them offline with Content-Type headers and WhySignage JS SDK injection.
 class LocalHtml5BundleServer {
   static final LocalHtml5BundleServer instance = LocalHtml5BundleServer();
 
   HttpServer? _server;
+  HttpServer? _proxyServer;
+  final Map<String, HttpServer> _contentOrigins = {};
+
+  bool isIsolatedContent(Uri uri) {
+    if (uri.scheme != 'http' || uri.host != '127.0.0.1' || uri.userInfo.isNotEmpty) return false;
+    return _contentOrigins.entries.any((e) => e.value.port == uri.port && uri.path.startsWith(e.key));
+  }
+
+  Future<Uri> _contentOrigin(String prefix) async {
+    final current = _contentOrigins[prefix];
+    if (current != null) return Uri.parse('http://127.0.0.1:${current.port}');
+    if (_contentOrigins.length >= 64) {
+      final evict = _contentOrigins.keys.first;
+      await _contentOrigins.remove(evict)?.close(force: true);
+    }
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _contentOrigins[prefix] = server;
+    server.listen((req) async {
+      final path = req.uri.path;
+      if (req.headers.value('host') != '127.0.0.1:${server.port}' ||
+          !const {'GET', 'HEAD'}.contains(req.method) ||
+          !(path.startsWith(prefix) || path == '/__whysignage_sdk.js')) {
+        req.response.statusCode = HttpStatus.forbidden;
+        await req.response.close();
+        return;
+      }
+      req.response.headers.set('Content-Security-Policy', "frame-src 'none'; child-src 'none'; frame-ancestors 'none'; object-src 'none'");
+      req.response.headers.set('X-Content-Type-Options', 'nosniff');
+      _handleRequest(req);
+    });
+    return Uri.parse('http://127.0.0.1:${server.port}');
+  }
+  Future<Uri>? _proxyStarting;
+  final Map<String, ({String secret, DateTime expires})> _proxyGrants = {};
+  String? edgeSensorToken;
+
+  static String _newCapability() {
+    final random = math.Random.secure();
+    return base64UrlEncode(List<int>.generate(32, (_) => random.nextInt(256)));
+  }
+
+  /// Allow read-only asset routes, plus interactive requests to the configured dashboard.
+  static String? proxyGrantPath(Uri uri) {
+    final route = uri.pathSegments;
+    if (route.any((s) => s.isEmpty || s == '.' || s == '..' || s.contains('/') ||
+        s.contains('\\') || s.contains('\x00'))) return null;
+    if (route.length >= 3 && route[0] == 'auth-proxy') {
+      return '/auth-proxy/${Uri.encodeComponent(route[1])}/';
+    }
+    if (route.length < 6 || route[0] != 'api' || route[1] != 'v1' || route[2] != 'device') return null;
+    if (route[3] != 'html5' && route[3] != 'plugins') return null;
+    return '/api/v1/device/${route[3]}/${Uri.encodeComponent(route[4])}/';
+  }
+
+  Future<Uri> _startProxy() async {
+    if (_proxyServer != null) return Uri.parse('http://127.0.0.1:${_proxyServer!.port}');
+    if (_proxyStarting != null) return _proxyStarting!;
+    final future = () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _proxyServer = server;
+      final base = Uri.parse('http://127.0.0.1:${server.port}');
+      server.listen((req) => _handleAuthorizedProxy(req, base));
+      return base;
+    }();
+    _proxyStarting = future;
+    try {
+      return await future;
+    } finally {
+      _proxyStarting = null;
+    }
+  }
+
+  Future<void> _handleAuthorizedProxy(HttpRequest req, Uri base) async {
+    final prefix = proxyGrantPath(req.uri);
+    final entry = prefix == null ? null : _proxyGrants[prefix];
+    final now = DateTime.now();
+    final grant = entry != null && entry.expires.isAfter(now) ? entry.secret : null;
+    final method = req.method.toUpperCase();
+    final dashboard = prefix?.startsWith('/auth-proxy/') == true;
+    final reqOrigin = req.headers.value('origin');
+    final referer = Uri.tryParse(req.headers.value('referer') ?? '');
+    final ownReferer = referer != null && referer.hasAuthority && referer.origin == base.origin;
+    final supplied = req.uri.queryParameters[_proxyCapabilityKey];
+    final cookieName = 'ws_view_${prefix?.hashCode.abs()}';
+    final cookieOk = req.cookies.any((c) => c.name == cookieName && c.value == grant);
+    final bootstrap = method == 'GET' && supplied != null && supplied == grant;
+    if (grant == null || req.headers.value('host') != base.authority ||
+        (reqOrigin != null && reqOrigin != base.origin) ||
+        (!bootstrap && !(cookieOk && (ownReferer || reqOrigin == base.origin))) ||
+        !(const {'GET', 'HEAD'}.contains(method) ||
+          (dashboard && const {'POST', 'PUT', 'PATCH', 'DELETE'}.contains(method)))) {
+      req.response.statusCode = HttpStatus.forbidden;
+      await req.response.close();
+      return;
+    }
+    _proxyGrants[prefix!] = (secret: grant, expires: now.add(const Duration(minutes: 30)));
+    req.response.headers.set('Referrer-Policy', 'same-origin');
+    req.response.headers.set('Cache-Control', 'no-store');
+    if (bootstrap) {
+      req.response.cookies.add(Cookie(cookieName, grant)..httpOnly = true..path = prefix);
+    }
+    try {
+      await _handleSignedProxy(req, req.uri.path, capabilityCookieName: cookieName);
+    } on FormatException {
+      req.response.statusCode = HttpStatus.requestEntityTooLarge;
+      await req.response.close();
+    } catch (_) {
+      try {
+        req.response.statusCode = HttpStatus.badGateway;
+        await req.response.close();
+      } catch (_) {}
+    }
+  }
   Future<Uri>? _starting;
   final Map<String, Directory> _bundleDirs = {};
   final Map<String, Map<String, File>> _pluginFiles = {};
@@ -421,6 +558,7 @@ class LocalHtml5BundleServer {
     _proxyUpstreamBase = upstreamServerUri;
     _proxySigner = signHeaders;
     _proxyFallback = relayFallback;
+    _proxyGrants.clear();
   }
 
   /// Detects WebRTC WHEP endpoints (`whep://`, `webrtc://`, or HTTPS URL ending in `/whep`).
@@ -456,15 +594,22 @@ class LocalHtml5BundleServer {
     if ((_proxyUpstreamBase == null || _proxySigner == null) && _proxyFallback == null) {
       return trimmed;
     }
-    final uri = await ensureStarted();
-    if (trimmed.startsWith('/api/v1/device/auth-proxy/')) {
-      final rest = trimmed.substring('/api/v1/device/auth-proxy/'.length);
-      return '${uri.toString()}/auth-proxy/$rest';
-    }
-    if (trimmed.startsWith('/api/v1/device/')) {
-      return '${uri.toString()}$trimmed';
-    }
-    return trimmed;
+    final routed = trimmed.startsWith('/api/v1/device/auth-proxy/')
+        ? trimmed.replaceFirst('/api/v1/device/auth-proxy/', '/auth-proxy/')
+        : trimmed;
+    final parsed = Uri.tryParse(routed);
+    final prefix = parsed == null ? null : proxyGrantPath(parsed);
+    if (parsed == null || parsed.hasAuthority || prefix == null) return 'about:blank';
+    final base = await _startProxy();
+    if (!_proxyGrants.containsKey(prefix) && _proxyGrants.length >= 256) _proxyGrants.clear();
+    final now = DateTime.now();
+    _proxyGrants.removeWhere((_, entry) => !entry.expires.isAfter(now));
+    final grant = _proxyGrants.putIfAbsent(prefix, () => (
+      secret: _newCapability(), expires: now.add(const Duration(minutes: 30)),
+    )).secret;
+    return base.replace(path: parsed.path, queryParameters: {
+      ...parsed.queryParameters, _proxyCapabilityKey: grant,
+    }).toString();
   }
 
   Uri? get baseUri =>
@@ -489,7 +634,14 @@ class LocalHtml5BundleServer {
   Future<Uri> _startInternal() async {
     final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = srv;
-    srv.listen(_handleRequest);
+    srv.listen((req) async {
+      if (req.uri.path.startsWith('/plugins/') || req.uri.path.startsWith('/html5/')) {
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+        return;
+      }
+      _handleRequest(req);
+    });
     return Uri.parse('http://127.0.0.1:${srv.port}');
   }
 
@@ -517,7 +669,7 @@ class LocalHtml5BundleServer {
     }
 
     _bundleDirs[normSha] = targetDir;
-    final uri = await ensureStarted();
+    final uri = await _contentOrigin('/html5/$normSha/');
     return '${uri.toString()}/html5/$normSha/index.html';
   }
 
@@ -557,7 +709,7 @@ class LocalHtml5BundleServer {
     }
 
     _pluginFiles[cleanPluginId] = normalizedMap;
-    final uri = await ensureStarted();
+    final uri = await _contentOrigin('/plugins/${Uri.encodeComponent(cleanPluginId)}/');
     return '${uri.toString()}/plugins/${Uri.encodeComponent(cleanPluginId)}/$cleanEntrypoint';
   }
 
@@ -580,7 +732,13 @@ class LocalHtml5BundleServer {
       }
 
       if (pathStr == '/edge-sensor' && req.method.toUpperCase() == 'POST') {
-        final rawBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+        final token = edgeSensorToken;
+        if (token == null || token.length < 32 || req.headers.value('authorization') != 'Bearer $token') {
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
+        final rawBytes = await _readBounded(req, _maxProxyBodyBytes);
         try {
           final parsed = jsonDecode(utf8.decode(rawBytes));
           if (parsed is Map) {
@@ -595,31 +753,6 @@ class LocalHtml5BundleServer {
         req.response.statusCode = HttpStatus.badRequest;
         req.response.write('Invalid JSON sensor payload');
         await req.response.close();
-        return;
-      }
-
-      if (pathStr.startsWith('/auth-proxy/') ||
-          pathStr.startsWith('/device-proxy/') ||
-          pathStr.startsWith('/api/v1/device/')) {
-        var isTraversal = pathStr.contains('..') || pathStr.contains('\x00');
-        if (!isTraversal) {
-          try {
-            final decoded1 = Uri.decodeFull(pathStr);
-            final decoded2 = Uri.decodeFull(decoded1);
-            isTraversal = decoded1.contains('..') ||
-                decoded1.contains('\x00') ||
-                decoded2.contains('..') ||
-                decoded2.contains('\x00');
-          } catch (_) {
-            isTraversal = true;
-          }
-        }
-        if (isTraversal) {
-          req.response.statusCode = HttpStatus.forbidden;
-          await req.response.close();
-          return;
-        }
-        await _handleSignedProxy(req, pathStr);
         return;
       }
 
@@ -751,7 +884,9 @@ class LocalHtml5BundleServer {
     return filtered.join('; ');
   }
 
-  Future<void> _handleSignedProxy(HttpRequest req, String pathStr) async {
+  Future<void> _handleSignedProxy(HttpRequest req, String pathStr, {
+    required String capabilityCookieName,
+  }) async {
     final base = _proxyUpstreamBase;
     final signer = _proxySigner;
     final fallback = _proxyFallback;
@@ -762,26 +897,23 @@ class LocalHtml5BundleServer {
       return;
     }
     final upstreamPath = pathStr.startsWith('/auth-proxy/')
-        ? '/api/v1/device/auth-proxy/${pathStr.substring('/auth-proxy/'.length)}'
-        : pathStr.startsWith('/api/v1/device/')
-            ? pathStr
-            : () {
-                final raw = pathStr.substring('/device-proxy'.length);
-                return raw.startsWith('/api/') ? raw : '/api/v1/device$raw';
-              }();
-    final bodyBytes = await req.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
+        ? '/api/v1/device$pathStr'
+        : pathStr;
+    final query = Map<String, List<String>>.of(req.uri.queryParametersAll)..remove(_proxyCapabilityKey);
+    final encodedQuery = Uri(queryParameters: query.isEmpty ? null : query).query;
+    final bodyBytes = await _readBounded(req, _maxProxyBodyBytes);
     final fwdHeaders = <String, String>{};
-    for (final h in const ['cookie', 'accept', 'content-type', 'x-requested-with']) {
+    for (final h in const ['accept', 'content-type', 'x-requested-with']) {
       final vals = req.headers[h];
-      if (vals != null && vals.isNotEmpty) {
-        fwdHeaders[h] = vals.join(', ');
-      }
+      if (vals != null && vals.isNotEmpty) fwdHeaders[h] = vals.join(', ');
     }
+    final cookies = req.cookies.where((c) => c.name != capabilityCookieName && !c.name.startsWith('ws_view_'));
+    if (cookies.isNotEmpty) fwdHeaders['cookie'] = cookies.map((c) => '${c.name}=${c.value}').join('; ');
     if (base != null && signer != null) {
       final signedHeaders = await signer(req.method, upstreamPath, bodyBytes);
       final upstreamUri = base.replace(
         path: upstreamPath,
-        query: req.uri.hasQuery ? req.uri.query : null,
+        query: encodedQuery.isEmpty ? null : encodedQuery,
       );
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
       try {
@@ -794,7 +926,7 @@ class LocalHtml5BundleServer {
         }
         final upResp = await upReq.close();
         req.response.statusCode = upResp.statusCode;
-        for (final h in const ['content-type', 'cache-control', 'etag']) {
+        for (final h in const ['content-type', 'etag']) {
           final v = upResp.headers.value(h);
           if (v != null && v.isNotEmpty) {
             req.response.headers.set(h, v);
@@ -832,7 +964,7 @@ class LocalHtml5BundleServer {
       }
     }
     if (fallback != null) {
-      final pathWithQuery = req.uri.hasQuery ? '$upstreamPath?${req.uri.query}' : upstreamPath;
+      final pathWithQuery = encodedQuery.isNotEmpty ? '$upstreamPath?$encodedQuery' : upstreamPath;
       final fbResp = await fallback(
         req.method,
         pathWithQuery,
@@ -854,7 +986,7 @@ class LocalHtml5BundleServer {
             HttpHeaders.locationHeader,
             vals.first.replaceFirst('/api/v1/device/auth-proxy/', '/auth-proxy/'),
           );
-        } else if (lower == 'content-type' || lower == 'cache-control' || lower == 'etag') {
+        } else if (lower == 'content-type' || lower == 'etag') {
           if (vals.isNotEmpty) req.response.headers.set(k, vals.join(', '));
         }
       });
@@ -902,6 +1034,13 @@ class LocalHtml5BundleServer {
   }
 
   Future<void> stop() async {
+    _proxyGrants.clear();
+    for (final server in _contentOrigins.values) {
+      await server.close(force: true);
+    }
+    _contentOrigins.clear();
+    await _proxyServer?.close(force: true);
+    _proxyServer = null;
     _bundleDirs.clear();
     _pluginFiles.clear();
     final srv = _server;

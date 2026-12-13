@@ -143,7 +143,8 @@ void main() {
         expect(whepResp.body, contains('RTCPeerConnection'));
 
         final signedUrl = await srv.resolveSignedProxyUrl('/api/v1/device/html5/m-1/index.html');
-        expect(signedUrl, endsWith('/api/v1/device/html5/m-1/index.html'));
+        expect(Uri.parse(signedUrl).path, '/api/v1/device/html5/m-1/index.html');
+        expect(Uri.parse(signedUrl).origin, isNot(Uri.parse(whepUrl).origin));
         final proxyResp = await http.get(Uri.parse(signedUrl));
         expect(proxyResp.statusCode, 200);
         expect(proxyResp.body, equals('signed-proxy:GET:/api/v1/device/html5/m-1/index.html'));

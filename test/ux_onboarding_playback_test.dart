@@ -1,3 +1,4 @@
+import 'memory_identity_vault.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -187,8 +188,8 @@ void main() {
 
   test('PairingService isolates storageKey and Ed25519 identity per profileName', () async {
     SharedPreferences.setMockInitialValues({});
-    final defaultSvc = PairingService();
-    final secondSvc = PairingService(profileName: 'display-2');
+    final defaultSvc = PairingService(vault: MemoryIdentityVault());
+    final secondSvc = PairingService(profileName: 'display-2', vault: MemoryIdentityVault());
     expect(defaultSvc.storageKey, isNot(equals(secondSvc.storageKey)));
     expect(secondSvc.storageKey, endsWith('_display-2'));
 
@@ -1539,7 +1540,7 @@ void main() {
       expect(found!.serverUrl, equals('http://127.0.0.1:${httpServer.port}'));
 
       // PairingService with empty serverUrl & empty relayUrl auto-discovers and pairs
-      final pairingSvc = PairingService(lanDiscovery: discovery);
+      final pairingSvc = PairingService(lanDiscovery: discovery, vault: MemoryIdentityVault());
       final res = await pairingSvc.requestPairing(
         identity: baseIdentity,
         serverId: targetServerId,

@@ -170,6 +170,7 @@ class SignageCrypto {
     );
 
     if (envelope.keyRotationCert != null &&
+        envelope.envelopeV2?['key_id'] != pinnedServerKeyId &&
         pinnedServerPubMldsa65B64u != null &&
         pinnedServerPubMldsa65B64u.isNotEmpty) {
       try {
@@ -237,6 +238,60 @@ class SignageCrypto {
 
     final decoded = jsonDecode(utf8.decode(rawManifestBytes)) as Map<String, dynamic>;
     return Manifest.fromJson(decoded);
+  }
+
+  /// An authenticated signature binds a workspace key, not the receiver.
+  /// This gate verifies the receiver before committing any sequence state.
+  static Future<Manifest> verifyBoundDeviceManifest(
+    SignedManifestEnvelope envelope,
+    DeviceIdentity identity, {
+    required PqcSequenceStore sequenceStore,
+    required bool fromCache,
+    DateTime? nowUtc,
+  }) async {
+    final pinned = identity.pinnedServerPubEd25519B64;
+    final receiver = identity.deviceId;
+    if (identity.pairingState != PairingState.approved ||
+        receiver == null || receiver.isEmpty || pinned == null) {
+      throw const ManifestVerificationException('Approved device identity required');
+    }
+    final now = (nowUtc ?? DateTime.now()).toUtc();
+    final manifest = await verifySignedManifest(
+      envelope,
+      base64Decode(pinned),
+      pinnedServerPubMldsa65B64u: identity.pinnedServerPubMldsa65B64u,
+      pinnedServerKeyId: identity.pinnedServerKeyId,
+      minCryptoProfile: identity.minCryptoProfile,
+      skipReplayCheck: true,
+      nowUtc: now,
+    );
+    if (manifest.deviceId != receiver || manifest.workspaceId.trim().isEmpty) {
+      throw const ManifestVerificationException('Manifest is addressed to another device');
+    }
+    final hybrid = envelope.envelopeV2;
+    final envelopeV2 = hybrid == null ? null : SignedEnvelopeV2.fromJson(hybrid);
+    final issued = DateTime.tryParse(envelopeV2?.issuedAtUtc ?? manifest.issuedAtUtc)?.toUtc();
+    if (issued == null || issued.isAfter(now.add(const Duration(minutes: 5))) ||
+        (envelopeV2 == null && now.difference(issued) > const Duration(hours: 24))) {
+      throw const ManifestVerificationException('Manifest issue time outside validity window');
+    }
+    final scope = '${identity.serverId ?? identity.serverUrl ?? ""}:$receiver';
+    final lastIssue = sequenceStore.lastAcceptedFor(scope, 'manifest-accepted-time');
+    final issueEpoch = issued.microsecondsSinceEpoch;
+    final keyScope = '$scope:${envelopeV2?.keyId ?? "legacy-ed25519"}';
+    final sequence = envelopeV2?.sequenceNumber ?? issueEpoch;
+    final lastSequence = sequenceStore.lastAcceptedFor(keyScope, pqcDomainManifestV2);
+    final wrongSequence = fromCache ? sequence != lastSequence : sequence < lastSequence ||
+        (envelopeV2 != null && sequence == lastSequence);
+    if (sequence <= 0 || wrongSequence || issueEpoch < lastIssue ||
+        (fromCache && issueEpoch != lastIssue)) {
+      throw const ManifestVerificationException('Manifest is not the latest valid sequence');
+    }
+    if (!fromCache) {
+      sequenceStore.commit(keyScope, pqcDomainManifestV2, sequence);
+      sequenceStore.commit(scope, 'manifest-accepted-time', issueEpoch);
+    }
+    return manifest;
   }
 
   /// Signs a manifest for testing or local simulation.

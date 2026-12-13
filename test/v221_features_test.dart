@@ -1,3 +1,4 @@
+import 'memory_identity_vault.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -69,7 +70,7 @@ void main() {
         await req.response.close();
       });
 
-      final svc = PairingService();
+      final svc = PairingService(vault: MemoryIdentityVault());
       final baseUrl = 'http://127.0.0.1:${srv.port}';
       final updated = await svc.pollPairingStatus(
         pendingIdentity.copyWith(serverUrl: baseUrl),

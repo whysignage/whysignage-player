@@ -1,3 +1,4 @@
+import 'memory_identity_vault.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -156,8 +157,8 @@ void main() {
     });
 
     await tester.pumpWidget(
-      const WhySignageApp(
-        enableMediaKit: false,
+      WhySignageApp(
+        identityVault: MemoryIdentityVault(),        enableMediaKit: false,
       ),
     );
 

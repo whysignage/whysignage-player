@@ -4,7 +4,7 @@
 /// Release builds inject `--dart-define=WHYSIGNAGE_PLAYER_VERSION=<semver>` from the git tag.
 const String kPlayerAppVersion = String.fromEnvironment(
   'WHYSIGNAGE_PLAYER_VERSION',
-  defaultValue: '2.32.0',
+  defaultValue: '2.32.2',
 );
 
 /// Minimum WhySignage Core portal semantic version required to safely communicate with this Player release.

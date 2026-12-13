@@ -372,43 +372,12 @@ void main() {
     expect(deniedCount, 2);
   });
 
-  test('SignageWebView.resolveEffectiveAllowedActions grants AI plugin defaults without overriding explicit zone restrictions', () {
-    // 1. Default zone (empty allowedActions) running official ai-voice-kiosk (remote or local offline bundle)
-    final voiceRemote = SignageWebView.resolveEffectiveAllowedActions(
+  test('SignageWebView only derives AI grants from registered isolated content', () {
+    final inactive = SignageWebView.resolveEffectiveAllowedActions(
       zoneAllowedActions: const [],
       itemRawUrl: '/api/v1/device/plugins/com.whysignage.ai-voice-kiosk/assets/widget/index.html',
     );
-    expect(
-      SignageWebView.isWebViewPermissionAllowed({WebViewPermissionResourceType.microphone}, voiceRemote),
-      isTrue,
-    );
-    expect(
-      SignageWebView.isWebViewPermissionAllowed({WebViewPermissionResourceType.camera}, voiceRemote),
-      isFalse,
-    );
-
-    final voiceLocalBundle = SignageWebView.resolveEffectiveAllowedActions(
-      zoneAllowedActions: const [],
-      activeUrl: 'http://127.0.0.1:41234/bundle/plugin:com.whysignage.ai-voice-kiosk/widget/index.html',
-    );
-    expect(
-      SignageWebView.isWebViewPermissionAllowed({WebViewPermissionResourceType.microphone}, voiceLocalBundle),
-      isTrue,
-    );
-
-    // 2. Default zone running official ai-audience-counter -> camera allowed, mic denied
-    final audience = SignageWebView.resolveEffectiveAllowedActions(
-      zoneAllowedActions: const [],
-      itemRawUrl: '/api/v1/device/plugins/com.whysignage.ai-audience-counter/assets/widget/index.html',
-    );
-    expect(
-      SignageWebView.isWebViewPermissionAllowed({WebViewPermissionResourceType.camera}, audience),
-      isTrue,
-    );
-    expect(
-      SignageWebView.isWebViewPermissionAllowed({WebViewPermissionResourceType.microphone}, audience),
-      isFalse,
-    );
+    expect(inactive, isEmpty);
 
     // 3. Explicit zone restriction overrides AI plugin default
     final locked = SignageWebView.resolveEffectiveAllowedActions(

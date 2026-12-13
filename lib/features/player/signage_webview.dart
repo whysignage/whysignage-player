@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -111,13 +112,16 @@ class SignageWebView extends StatefulWidget {
     if (zoneAllowedActions.isNotEmpty) {
       return zoneAllowedActions;
     }
-    final combined = '${itemRawUrl ?? ''} ${activeUrl ?? ''}'.toLowerCase();
-    if (combined.contains('/api/v1/device/plugins/com.whysignage.ai-voice-kiosk/') ||
-        combined.contains('plugin:com.whysignage.ai-voice-kiosk')) {
+    final target = Uri.tryParse(activeUrl ?? '');
+    if (target == null || !LocalHtml5BundleServer.instance.isIsolatedContent(target)) {
+      return const [];
+    }
+    final parts = target.pathSegments;
+    final id = parts.length >= 3 && parts.first == 'plugins' ? parts[1] : '';
+    if (id == 'com.whysignage.ai-voice-kiosk') {
       return const ['ai.voice.local', 'wayfinder.open', 'events.emit', 'locale.set'];
     }
-    if (combined.contains('/api/v1/device/plugins/com.whysignage.ai-audience-counter/') ||
-        combined.contains('plugin:com.whysignage.ai-audience-counter')) {
+    if (id == 'com.whysignage.ai-audience-counter') {
       return const ['ai.vision.anonymous', 'events.emit', 'storage.kv', 'locale.set'];
     }
     return const [];
@@ -352,30 +356,57 @@ class SignageWebView extends StatefulWidget {
         if (!isSafeBridgeHttpUri(uri)) {
           throw StateError('Blocked unsafe HTTP bridge target: $rawUrl');
         }
-        final cleanHost = uri!.host.replaceAll('[', '').replaceAll(']', '');
-        if (InternetAddress.tryParse(cleanHost) == null) {
-          final resolved = await InternetAddress.lookup(cleanHost);
-          if (resolved.isEmpty || resolved.any(isPrivateOrReservedIp)) {
-            throw StateError('Blocked private/reserved DNS target: $cleanHost');
-          }
+        if (uri!.userInfo.isNotEmpty) throw StateError('Credentials in bridge URLs are not permitted');
+        final cleanHost = uri.host.replaceAll('[', '').replaceAll(']', '');
+        final numeric = InternetAddress.tryParse(cleanHost);
+        final resolved = numeric != null ? [numeric] :
+            await InternetAddress.lookup(cleanHost).timeout(const Duration(seconds: 5));
+        if (resolved.isEmpty || resolved.any(isPrivateOrReservedIp)) {
+          throw StateError('Blocked private/reserved bridge target');
         }
-        final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 8)
+          ..findProxy = ((_) => 'DIRECT')
+          ..connectionFactory = (target, proxyHost, proxyPort) {
+            if (proxyHost != null || proxyPort != null ||
+                target.host != uri.host || target.port != uri.port) {
+              throw StateError('Bridge destination changed');
+            }
+            // Connect only to an address from the validated lookup. HttpClient
+            // still uses the original URL host for SNI/certificate verification.
+            return Socket.startConnect(resolved.first, target.port);
+          };
         try {
           final method = (params['method'] ?? 'GET').toString().toUpperCase();
-          final req = await client.openUrl(method, uri);
+          if (!const {'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'}.contains(method)) {
+            throw StateError('HTTP bridge method denied');
+          }
+          final req = await client.openUrl(method, uri).timeout(const Duration(seconds: 8));
           req.followRedirects = false;
           final hdrs = params['headers'];
           if (hdrs is Map) {
             hdrs.forEach((k, v) {
-              if (v != null) req.headers.set(k.toString(), v.toString());
+              final name = k.toString().toLowerCase();
+              if (v != null && const {'accept', 'authorization', 'content-type'}.contains(name)) {
+                req.headers.set(name, v.toString());
+              }
             });
           }
           final body = params['body'];
           if (body != null) {
-            req.write(body is String ? body : jsonEncode(body));
+            final bytes = utf8.encode(body is String ? body : jsonEncode(body));
+            if (bytes.length > 1024 * 1024) throw StateError('HTTP bridge request too large');
+            req.add(bytes);
           }
-          final resp = await req.close();
-          final bytes = await resp.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+          final resp = await req.close().timeout(const Duration(seconds: 8));
+          final response = BytesBuilder(copy: false);
+          await resp.forEach((chunk) {
+            if (response.length + chunk.length > 4 * 1024 * 1024) {
+              throw StateError('HTTP bridge response too large');
+            }
+            response.add(chunk);
+          }).timeout(const Duration(seconds: 8));
+          final bytes = response.takeBytes();
           return <String, dynamic>{
             'status': resp.statusCode,
             'ok': resp.statusCode >= 200 && resp.statusCode < 300,
@@ -480,33 +511,38 @@ class SignageWebView extends StatefulWidget {
 class _SignageWebViewState extends State<SignageWebView> {
   WebViewController? _controller;
   StreamSubscription<Map<String, dynamic>>? _globalEventSub;
+  Uri? _trustedDocument;
+  String? _bridgeCapability;
+
+  bool _isTrustedDocument(Uri? uri) =>
+      uri != null && _trustedDocument != null && uri.hasAuthority &&
+      uri.origin == _trustedDocument!.origin &&
+      LocalHtml5BundleServer.instance.isIsolatedContent(uri);
+
 
   bool get _supportsInlineWebView =>
       WebViewPlatform.instance != null &&
       (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows);
 
   void _handleBridgeRawMessage(String raw) {
+    final capability = _bridgeCapability;
+    if (capability == null || raw.length > 64 * 1024) return;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        final reqId = decoded['requestId'] as String?;
-        final action = (decoded['action'] as String? ?? '').trim();
-        if (reqId != null && reqId.isNotEmpty && action.isNotEmpty) {
-          final rawParams = decoded['params'];
-          final params = rawParams is Map
-              ? Map<String, dynamic>.from(rawParams)
-              : <String, dynamic>{};
-          unawaited(_dispatchBridgeRequest(reqId, action, params));
-          return;
-        }
+      if (decoded is! Map<String, dynamic> || decoded['capability'] != capability) return;
+      final reqId = decoded['requestId'] as String?;
+      final action = (decoded['action'] as String? ?? '').trim();
+      if (reqId != null && reqId.isNotEmpty && action.isNotEmpty) {
+        final rawParams = decoded['params'];
+        final params = rawParams is Map ? Map<String, dynamic>.from(rawParams) : <String, dynamic>{};
+        unawaited(_dispatchBridgeRequest(reqId, action, params));
+        return;
+      }
+      final uri = SignageWebView.parseBridgeMessage(raw);
+      if (uri != null && SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
+        widget.onDeeplink?.call(uri);
       }
     } catch (_) {}
-
-    final uri = SignageWebView.parseBridgeMessage(raw);
-    if (uri != null &&
-        SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
-      widget.onDeeplink?.call(uri);
-    }
   }
 
   Future<void> _dispatchBridgeRequest(
@@ -514,6 +550,7 @@ class _SignageWebViewState extends State<SignageWebView> {
     String action,
     Map<String, dynamic> params,
   ) async {
+    final capability = _bridgeCapability;
     final syntheticUri = Uri(
       scheme: 'whysignage',
       host: action.split('.').first.toLowerCase(),
@@ -534,9 +571,9 @@ class _SignageWebViewState extends State<SignageWebView> {
           zoneId: widget.zoneId,
         );
       }
-      _resolveJsBridge(requestId, null, result);
+      if (capability == _bridgeCapability) _resolveJsBridge(requestId, null, result);
     } catch (err) {
-      _resolveJsBridge(requestId, err.toString(), null);
+      if (capability == _bridgeCapability) _resolveJsBridge(requestId, err.toString(), null);
     }
   }
 
@@ -554,7 +591,10 @@ class _SignageWebViewState extends State<SignageWebView> {
       effectiveUrl = await LocalHtml5BundleServer.instance.resolveSignedProxyUrl(effectiveUrl);
     }
     final parsed = SignageWebView.resolveTargetUri(effectiveUrl, baseUrl: widget.baseUrl);
-    if (parsed != null && mounted) {
+    if (parsed != null && mounted &&
+        (const {'https', 'http'}.contains(parsed.scheme) || parsed.toString() == 'about:blank')) {
+      _bridgeCapability = null;
+      _trustedDocument = LocalHtml5BundleServer.instance.isIsolatedContent(parsed) ? parsed : null;
       await ctrl.loadRequest(parsed);
     }
   }
@@ -566,14 +606,10 @@ class _SignageWebViewState extends State<SignageWebView> {
       try {
         final ctrl = WebViewController(
           onPermissionRequest: (WebViewPermissionRequest request) {
-            unawaited(
-              SignageWebView.handleWebViewPermissionRequest(
-                types: request.types,
-                allowedActions: widget.allowedActions,
-                grant: request.grant,
-                deny: request.deny,
-              ),
-            );
+            // The portable WebView API omits request origin/frame. Native
+            // plugin bridge actions are gated separately; anonymous requests
+            // must not inherit camera/mic permissions.
+            unawaited(request.deny());
           },
         );
         ctrl
@@ -582,19 +618,25 @@ class _SignageWebViewState extends State<SignageWebView> {
             NavigationDelegate(
               onNavigationRequest: (req) {
                 final uri = Uri.tryParse(req.url);
-                if (uri != null && uri.scheme == 'whysignage') {
-                  if (SignageWebView.isBridgeActionAllowed(uri, widget.allowedActions)) {
-                    widget.onDeeplink?.call(uri);
-                  }
+                if (uri == null) return NavigationDecision.prevent;
+                if (_trustedDocument != null && !_isTrustedDocument(uri)) {
                   return NavigationDecision.prevent;
                 }
-                return NavigationDecision.navigate;
+                return const {'http', 'https'}.contains(uri.scheme) || uri.toString() == 'about:blank'
+                    ? NavigationDecision.navigate : NavigationDecision.prevent;
               },
+              onPageStarted: (_) { _bridgeCapability = null; },
               onWebResourceError: (err) {
                 widget.onWebError?.call('WebView error (${err.errorCode}): ${err.description}');
               },
-              onPageFinished: (_) {
-                ctrl.runJavaScript(kWhySignageSdkJs);
+              onPageFinished: (url) {
+                if (!_isTrustedDocument(Uri.tryParse(url))) return;
+                final rng = Random.secure();
+                final capability = base64UrlEncode(List<int>.generate(32, (_) => rng.nextInt(256)));
+                _bridgeCapability = capability;
+                final guard = 'if (window.top !== window || window.location.href !== ${jsonEncode(url)}) return;';
+                final script = '(function(__WHYSIGNAGE_BRIDGE_CAPABILITY__){$guard$kWhySignageSdkJs})(${jsonEncode(capability)});';
+                unawaited(ctrl.runJavaScript(script));
               },
             ),
           )
@@ -615,7 +657,7 @@ class _SignageWebViewState extends State<SignageWebView> {
     }
     _globalEventSub = SignageWebView._globalEventController.stream.listen((ev) {
       final ctrl = _controller;
-      if (ctrl == null || !mounted) return;
+      if (ctrl == null || !mounted || _bridgeCapability == null) return;
       final name = ev['event'] as String? ?? '';
       if (name.isEmpty) return;
       final js =

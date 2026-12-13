@@ -62,7 +62,7 @@ void main() {
           expect(jsResp.headers.contentType?.mimeType, 'application/javascript');
           expect(jsBody, contains('__tickerReady'));
 
-          final traversalUri = Uri.parse('${srv.baseUri}/plugins/com.acme.ticker/../secret');
+          final traversalUri = Uri.parse(entryUrl).resolve('/plugins/com.acme.ticker/../secret');
           final travReq = await client.getUrl(traversalUri);
           final travResp = await travReq.close();
           await travResp.drain<void>();
