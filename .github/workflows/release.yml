@@ -84,9 +84,10 @@ jobs:
           flutter pub get
           flutter build appbundle --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
           flutter build apk --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/arm64-v8a/libwhysignage_pqc_ffi.so"
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/armeabi-v7a/libwhysignage_pqc_ffi.so"
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "lib/x86_64/libwhysignage_pqc_ffi.so"
+          unzip -Z1 build/app/outputs/flutter-apk/app-release.apk > "$RUNNER_TEMP/whysignage-apk-files.txt"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fxq "lib/$abi/libwhysignage_pqc_ffi.so" "$RUNNER_TEMP/whysignage-apk-files.txt"
+          done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [[ -x "$APKSIGNER" ]]
           CERT=$("$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ { print $2 }')
@@ -209,5 +210,6 @@ jobs:
           generate_release_notes: true
           body: |
             Desktop archives update the application while preserving the operating-system user profile and the existing paired identity. Reconnect once to Core to establish the new signed offline cache.
+            On macOS, if the system requests authorization, unlock the login Keychain for the application after replacing the binary.
             Android files are included only when signed with the configured, verified upgrade certificate. Use the same distribution channel as your existing installation. This release does not install or update the iOS app.
           files: all-artifacts/*

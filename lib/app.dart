@@ -386,7 +386,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           model: (params['ollama_model'] ?? 'llama3.2:1b').toString(),
           locale: (params['locale'] ?? _interactiveCtrl?.activeLocale ?? 'it').toString(),
           router: _interactiveCtrl != null ? LocalVoiceIntentRouter(_interactiveCtrl!) : null,
-          allowedActions: _collectAllowedZoneActions(),
+          allowedActions: (params['_trusted_zone_actions'] as List?)?.whereType<String>().toList() ?? const [],
         );
         return res.toJson();
       case 'ai.voice.ask':
@@ -403,7 +403,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           model: (params['ollama_model'] ?? 'llama3.2:1b').toString(),
           locale: (params['locale'] ?? _interactiveCtrl?.activeLocale ?? 'it').toString(),
           router: _interactiveCtrl != null ? LocalVoiceIntentRouter(_interactiveCtrl!) : null,
-          allowedActions: _collectAllowedZoneActions(),
+          allowedActions: (params['_trusted_zone_actions'] as List?)?.whereType<String>().toList() ?? const [],
         );
         return res.toJson();
       case 'sensors.getState':

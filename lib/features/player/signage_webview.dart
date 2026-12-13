@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/cache/html5_bundle_server.dart';
@@ -67,8 +69,9 @@ class SignageWebView extends StatefulWidget {
     return clean.isEmpty ? 'main' : clean;
   }
 
-  static File _kvFileForZone(String zoneId) {
-    final dir = kvStorageDirOverride ?? Directory('${Directory.systemTemp.path}/whysignage_webview_kv');
+  static Future<File> _kvFileForZone(String zoneId) async {
+    final dir = kvStorageDirOverride ??
+        Directory('${(await getApplicationSupportDirectory()).path}/isolated-widget-storage');
     return File('${dir.path}/zone_${_sanitizeZoneKey(zoneId)}.json');
   }
 
@@ -76,10 +79,10 @@ class SignageWebView extends StatefulWidget {
     final key = _sanitizeZoneKey(zoneId);
     final existing = _kvStoreByZone[key];
     if (existing != null) return existing;
-    final file = _kvFileForZone(key);
     final loaded = <String, dynamic>{};
     try {
-      if (await file.exists()) {
+      final file = await _kvFileForZone(key);
+      if (await file.exists() && await file.length() <= 512 * 1024) {
         final raw = await file.readAsString();
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
@@ -93,12 +96,16 @@ class SignageWebView extends StatefulWidget {
 
   static Future<void> _persistZoneKv(String zoneId, Map<String, dynamic> map) async {
     final key = _sanitizeZoneKey(zoneId);
-    _kvStoreByZone[key] = map;
+    final encoded = jsonEncode(map);
+    if (utf8.encode(encoded).length > 512 * 1024) throw StateError('Widget storage quota exceeded');
     try {
-      final file = _kvFileForZone(key);
+      final file = await _kvFileForZone(key);
       await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode(map), flush: true);
-    } catch (_) {}
+      await file.writeAsString(encoded, flush: true);
+    } catch (_) {
+      // Preserve volatile storage when platform storage is unavailable.
+    }
+    _kvStoreByZone[key] = map;
   }
 
   /// Resolves effective allowedActions for a web/plugin zone item.
@@ -310,12 +317,12 @@ class SignageWebView extends StatefulWidget {
     switch (action) {
       case 'kv.get':
       case 'storage.get':
-        final store = await _loadZoneKv(zoneId);
+        final store = Map<String, dynamic>.of(await _loadZoneKv(zoneId));
         final key = (params['key'] ?? '').toString();
         return store[key];
       case 'kv.set':
       case 'storage.set':
-        final store = await _loadZoneKv(zoneId);
+        final store = Map<String, dynamic>.of(await _loadZoneKv(zoneId));
         final key = (params['key'] ?? '').toString();
         store[key] = params['value'];
         await _persistZoneKv(zoneId, store);
@@ -324,20 +331,20 @@ class SignageWebView extends StatefulWidget {
       case 'kv.delete':
       case 'storage.remove':
       case 'storage.delete':
-        final store = await _loadZoneKv(zoneId);
+        final store = Map<String, dynamic>.of(await _loadZoneKv(zoneId));
         final key = (params['key'] ?? '').toString();
         store.remove(key);
         await _persistZoneKv(zoneId, store);
         return true;
       case 'kv.clear':
       case 'storage.clear':
-        final store = await _loadZoneKv(zoneId);
+        final store = Map<String, dynamic>.of(await _loadZoneKv(zoneId));
         store.clear();
         await _persistZoneKv(zoneId, store);
         return true;
       case 'kv.list':
       case 'storage.list':
-        final store = await _loadZoneKv(zoneId);
+        final store = Map<String, dynamic>.of(await _loadZoneKv(zoneId));
         return store.keys.toList()..sort();
       case 'ai.getTelemetry':
         return <String, dynamic>{'active': false, 'occupancy_count': 0};
@@ -562,14 +569,18 @@ class _SignageWebViewState extends State<SignageWebView> {
     }
     try {
       dynamic result;
-      if (widget.onBridgeRequest != null) {
-        result = await widget.onBridgeRequest!(action, params);
+      final trusted = _trustedDocument;
+      final scope = trusted == null ? null : LocalHtml5BundleServer.instance.contentIsolationScope(trusted);
+      if (scope == null) return;
+      final isolatedZone = sha256.convert(utf8.encode(jsonEncode([scope, widget.zoneId]))).toString();
+      if (action.startsWith('kv.') || action.startsWith('storage.') ||
+          action == 'http.fetch' || action == 'network.http' || widget.onBridgeRequest == null) {
+        result = await SignageWebView.handleDefaultBridgeRequest(action, params, zoneId: isolatedZone);
       } else {
-        result = await SignageWebView.handleDefaultBridgeRequest(
-          action,
-          params,
-          zoneId: widget.zoneId,
-        );
+        result = await widget.onBridgeRequest!(action, {
+          ...params,
+          '_trusted_zone_actions': widget.allowedActions,
+        });
       }
       if (capability == _bridgeCapability) _resolveJsBridge(requestId, null, result);
     } catch (err) {

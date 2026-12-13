@@ -431,10 +431,15 @@ class LocalHtml5BundleServer {
   HttpServer? _proxyServer;
   final Map<String, HttpServer> _contentOrigins = {};
 
-  bool isIsolatedContent(Uri uri) {
-    if (uri.scheme != 'http' || uri.host != '127.0.0.1' || uri.userInfo.isNotEmpty) return false;
-    return _contentOrigins.entries.any((e) => e.value.port == uri.port && uri.path.startsWith(e.key));
+  String? contentIsolationScope(Uri uri) {
+    if (uri.scheme != 'http' || uri.host != '127.0.0.1' || uri.userInfo.isNotEmpty) return null;
+    for (final entry in _contentOrigins.entries) {
+      if (entry.value.port == uri.port && uri.path.startsWith(entry.key)) return entry.key;
+    }
+    return null;
   }
+
+  bool isIsolatedContent(Uri uri) => contentIsolationScope(uri) != null;
 
   Future<Uri> _contentOrigin(String prefix) async {
     final current = _contentOrigins[prefix];

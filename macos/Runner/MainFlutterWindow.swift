@@ -794,11 +794,10 @@ private func registerWhySignageIdentityVault(_ messenger: FlutterBinaryMessenger
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "com.whysignage.player.device-identity",
       kSecAttrAccount as String: key,
-      kSecAttrSynchronizable as String: false,
     ]
-    #if os(macOS)
-    query[kSecUseDataProtectionKeychain as String] = true
-    #endif
+    // The GitHub archive uses the login Keychain, not entitlements for
+    // the provisioned, data-protection Keychain. An OS authorization
+    // request when replacing the binary is intentional.
     switch call.method {
     case "read":
       query[kSecReturnData as String] = true
@@ -822,7 +821,6 @@ private func registerWhySignageIdentityVault(_ messenger: FlutterBinaryMessenger
       var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
       if status == errSecItemNotFound {
         query[kSecValueData as String] = Data(value.utf8)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         status = SecItemAdd(query as CFDictionary, nil)
       }
       if status == errSecSuccess {
