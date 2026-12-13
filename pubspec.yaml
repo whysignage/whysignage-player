@@ -51,6 +51,11 @@ dependencies:
   flutter_svg: ^2.5.1
   qr: ^4.0.1
 
+dependency_overrides:
+  # The packaged 1.2.6 native callback crashes on Android ARMv7.
+  media_kit:
+    path: third_party/media_kit
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
