@@ -43,7 +43,11 @@ android {
     buildTypes {
         release {
             val relCfg = signingConfigs.findByName("release")
-            signingConfig = relCfg ?: signingConfigs.getByName("debug")
+            signingConfig = if (System.getenv("WHYSIGNAGE_BUILD_UNSIGNED_APK") == "1") {
+                null
+            } else {
+                relCfg ?: signingConfigs.getByName("debug")
+            }
         }
     }
 }

@@ -41,14 +41,18 @@ different signature on an already-installed sideloaded APK.
    committing or transmitting private material. Prefer a dedicated managed
    signing service or protected release environment; approve production signing
    separately from ordinary CI.
-3. For the existing direct-release workflow configure, securely and only when
-   authorized, `ANDROID_RELEASE_KEYSTORE_B64`,
-   `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`,
-   `ANDROID_RELEASE_KEY_PASSWORD`, and the repository variable
-   `ANDROID_RELEASE_CERT_SHA256` for the expected distribution signer. The
-   fingerprint gate proves the output matches configured custody; it does not
-   prove compatibility with already-installed APKs. Do not change the pinned
-   certificate for the update channel merely to make CI pass.
+3. Direct downloads use the owner-side `scripts/release_android_locally.sh`.
+   Never upload the Android private key to GitHub. Set `ANDROID_HOME` and
+   `WHYSIGNAGE_ANDROID_KEY_ALIAS`; obtain `WHYSIGNAGE_ANDROID_STORE_PASSWORD`
+   and `WHYSIGNAGE_ANDROID_KEY_PASSWORD` through the local password manager or a
+   silent terminal prompt (no shell history or shared logs). Run the script
+   in a clean, trusted checkout at the reviewed version tag, with a keystore
+   readable only by the owner (mode 0400 or 0600) and a new output directory
+   outside the checkout. It sends passwords only to local signing-tool
+   subprocesses, not to the app build. Pin the approved public certificate in
+   `packaging/stores/google-play/direct-release-cert.sha256`. Only the verified
+   APK and its checksum are candidates for distribution. The script does not
+   upload either artifact and does not change the v2.32.2 desktop release gate.
 4. Gate each release on an increasing version code, exact app ID, expected
    certificate, and an in-place install over a retained previous **production**
    APK on device(s), preserving the paired identity and playback. Compare
