@@ -12,6 +12,8 @@ import 'package:whysignage_player/features/demo/offline_demo_catalog.dart';
 import 'package:whysignage_player/features/demo/offline_demo_screen.dart';
 import 'package:whysignage_player/features/onboarding/onboarding_screen.dart';
 
+import 'support/temporary_files.dart';
+
 Future<void> _pumpUntilFound(
   WidgetTester tester,
   Finder finder, {
@@ -132,9 +134,7 @@ void main() {
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
-        if (tmpDir.existsSync()) {
-          tmpDir.deleteSync(recursive: true);
-        }
+        await removeDemoDirectory(tester, tmpDir);
       }
     }
 
@@ -151,7 +151,7 @@ void main() {
     tester,
   ) async {
     final directory = Directory.systemTemp.createTempSync('ws_demo_dpad_test_');
-    addTearDown(() => directory.deleteSync(recursive: true));
+    addTearDown(() { if (directory.existsSync()) directory.deleteSync(recursive: true); });
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.resetPhysicalSize);
@@ -210,6 +210,7 @@ void main() {
     await tester.pump();
     expect(exits, 1);
     await tester.pumpWidget(const SizedBox.shrink());
+    await removeDemoDirectory(tester, directory);
   });
 
   testWidgets('WhySignageApp transitions between OnboardingScreen and OfflineDemoScreen cleanly',

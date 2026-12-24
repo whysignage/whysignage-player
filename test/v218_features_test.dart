@@ -13,6 +13,8 @@ import 'package:whysignage_player/core/sync/ntp_clock.dart';
 import 'package:whysignage_player/features/player/interactive_controller.dart';
 import 'package:whysignage_player/features/player/zone_player.dart';
 
+import 'support/temporary_files.dart';
+
 void main() {
   test('ZonePlayer.isSvgMedia identifies CAS extensionless blobs via mimeType or filename', () {
     expect(
@@ -181,6 +183,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
       ctrl.dispose();
+      await drainWidgetFileWrites(tester);
       await tester.runAsync(() async {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         if (await p.tmp.exists()) {
