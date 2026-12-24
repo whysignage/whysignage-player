@@ -1,7 +1,12 @@
+import 'windows_webview_host.dart';
+
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart'
+    as inapp;
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -12,7 +17,8 @@ const String kMatchdayStateMessageType = 'matchday:state';
 const String kMatchdayClearMessageType = 'matchday:clear';
 
 const String kMatchdayConnectingStatus = 'Matchday · connessione…';
-const String kMatchdayUnavailableStatus = 'Matchday · tabellone non disponibile';
+const String kMatchdayUnavailableStatus =
+    'Matchday · tabellone non disponibile';
 
 const Duration kMatchdayRequestBudget = Duration(milliseconds: 3200);
 const Duration kMatchdayPollInterval = Duration(milliseconds: 750);
@@ -38,7 +44,8 @@ const String kMatchdayIframeCspGuard =
 /// Mounts the fetched widget inside `<iframe sandbox="allow-scripts">` (opaque
 /// origin without `allow-same-origin`) and communicates strictly over a private
 /// one-way `MessageChannel` transferred via `whysignage:matchday:connect`.
-final String kMatchdayHostShellHtml = '''<!doctype html>
+final String kMatchdayHostShellHtml =
+    '''<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
@@ -196,13 +203,20 @@ String _encodeJsJsonLiteral(Object? value) {
       .replaceAll('\u2029', r'\u2029');
 }
 
+final RegExp _webView2HostDataUriPattern = RegExp(
+  r'^data:text/html(?:;[a-zA-Z0-9._=-]+)*,',
+  caseSensitive: false,
+);
+
 /// Evaluates whether a WebView navigation request is permitted inside Matchday's
-/// isolated host shell (`about:srcdoc`, `about:blank`, or [kMatchdayHostBaseUrl]).
+/// isolated host shell (`about:srcdoc`, `about:blank`, [kMatchdayHostBaseUrl], or
+/// WebView2's `NavigateToString` synthetic `data:text/html` host document).
 bool isAllowedMatchdayNavigationUrl(String rawUrl) {
   final trimmed = rawUrl.trim();
   return trimmed == 'about:srcdoc' ||
       trimmed == 'about:blank' ||
-      trimmed == kMatchdayHostBaseUrl;
+      trimmed == kMatchdayHostBaseUrl ||
+      _webView2HostDataUriPattern.hasMatch(trimmed);
 }
 
 typedef MatchdayLogoPayload = ({String id, Uint8List pngBytes});
@@ -345,13 +359,15 @@ class MatchdaySessionController {
       final theme = Map<String, dynamic>.from(rawTheme);
       final active = <String>[
         for (final key in const ['homeLogo', 'awayLogo', 'sponsorLogo'])
-          if (theme[key] is String && isValidMatchdayLogoId(theme[key] as String))
+          if (theme[key] is String &&
+              isValidMatchdayLogoId(theme[key] as String))
             theme[key] as String,
       ];
       _deliveredLogos.removeWhere((old) => !active.contains(old));
 
-      final missingUnique =
-          <String>{...active}.where((k) => !_deliveredLogos.contains(k)).toList();
+      final missingUnique = <String>{...active}
+          .where((k) => !_deliveredLogos.contains(k))
+          .toList();
       final images = <MatchdayLogoPayload>[];
       await Future.wait(
         missingUnique.map((logoKey) async {
@@ -384,7 +400,8 @@ class MatchdaySessionController {
     } catch (e) {
       if (!_disposed) {
         final denied = e is MatchdayHttpException && e.isAccessRevoked;
-        final stale = _lastFrameAt != null &&
+        final stale =
+            _lastFrameAt != null &&
             _now().difference(_lastFrameAt!) >= staleClearThreshold;
         if (denied || stale) {
           await _clear();
@@ -421,10 +438,10 @@ class MatchdaySessionController {
 abstract class MatchdayWebViewDriver {
   Future<void> initialize({
     required NavigationDecision Function(NavigationRequest request)
-        onNavigationRequest,
+    onNavigationRequest,
     required void Function(String url) onPageFinished,
     required Future<void> Function(WebViewPermissionRequest request)
-        onPermissionRequest,
+    onPermissionRequest,
     void Function(String message)? onWebError,
   });
 
@@ -441,10 +458,10 @@ class _FlutterMatchdayWebViewDriver implements MatchdayWebViewDriver {
   @override
   Future<void> initialize({
     required NavigationDecision Function(NavigationRequest request)
-        onNavigationRequest,
+    onNavigationRequest,
     required void Function(String url) onPageFinished,
     required Future<void> Function(WebViewPermissionRequest request)
-        onPermissionRequest,
+    onPermissionRequest,
     void Function(String message)? onWebError,
   }) async {
     final ctrl = WebViewController(
@@ -499,12 +516,164 @@ class _FlutterMatchdayWebViewDriver implements MatchdayWebViewDriver {
   }
 }
 
+class _WindowsInAppMatchdayWebViewDriver implements MatchdayWebViewDriver {
+  inapp.PlatformInAppWebViewController? _controller;
+  String? _pendingHtml;
+  String? _pendingBaseUrl;
+  NavigationDecision Function(NavigationRequest request)? _onNavigationRequest;
+  void Function(String url)? _onPageFinished;
+  void Function(String message)? _onWebError;
+
+  @override
+  Future<void> initialize({
+    required NavigationDecision Function(NavigationRequest request)
+    onNavigationRequest,
+    required void Function(String url) onPageFinished,
+    required Future<void> Function(WebViewPermissionRequest request)
+    onPermissionRequest,
+    void Function(String message)? onWebError,
+  }) async {
+    _onNavigationRequest = onNavigationRequest;
+    _onPageFinished = onPageFinished;
+    _onWebError = onWebError;
+  }
+
+  @override
+  Future<void> loadHtmlString(String html, {String? baseUrl}) async {
+    final ctrl = _controller;
+    if (ctrl == null) {
+      _pendingHtml = html;
+      _pendingBaseUrl = baseUrl;
+      return;
+    }
+    _pendingHtml = null;
+    _pendingBaseUrl = null;
+    await ctrl.loadData(
+      data: html,
+      baseUrl: baseUrl != null ? inapp.WebUri(baseUrl) : null,
+    );
+  }
+
+  @override
+  Future<void> runJavaScript(String javaScript) async {
+    final ctrl = _controller;
+    if (ctrl != null) {
+      await ctrl.evaluateJavascript(source: javaScript);
+    }
+  }
+
+  @override
+  Widget buildView(BuildContext context) {
+    return WindowsWebViewHost(
+      inapp.PlatformInAppWebViewWidgetCreationParams(
+        initialSettings: inapp.InAppWebViewSettings(
+          javaScriptEnabled: true,
+          javaScriptCanOpenWindowsAutomatically: false,
+          supportMultipleWindows: false,
+          useShouldOverrideUrlLoading: true,
+          useOnDownloadStart: true,
+          isInspectable: false,
+          disableContextMenu: true,
+          supportZoom: false,
+          allowFileAccessFromFileURLs: false,
+          allowUniversalAccessFromFileURLs: false,
+        ),
+        onWebViewCreated: (ctrl) {
+          _controller = ctrl;
+          final queuedHtml = _pendingHtml;
+          final queuedBase = _pendingBaseUrl;
+          _pendingHtml = null;
+          _pendingBaseUrl = null;
+          if (queuedHtml != null) {
+            unawaited(
+              ctrl
+                  .loadData(
+                    data: queuedHtml,
+                    baseUrl: queuedBase != null
+                        ? inapp.WebUri(queuedBase)
+                        : null,
+                  )
+                  .catchError((Object _) {}),
+            );
+          }
+        },
+        shouldOverrideUrlLoading: (ctrl, action) async {
+          final rawUrl = action.request.url?.toString() ?? '';
+          final decision =
+              _onNavigationRequest?.call(
+                NavigationRequest(
+                  url: rawUrl,
+                  isMainFrame: action.isForMainFrame,
+                ),
+              ) ??
+              NavigationDecision.prevent;
+          return decision == NavigationDecision.navigate
+              ? inapp.NavigationActionPolicy.ALLOW
+              : inapp.NavigationActionPolicy.CANCEL;
+        },
+        onCreateWindow: (ctrl, createWindowAction) async => true,
+        onPermissionRequest: (ctrl, request) async => inapp.PermissionResponse(
+          resources: request.resources,
+          action: inapp.PermissionResponseAction.DENY,
+        ),
+        onGeolocationPermissionsShowPrompt: (ctrl, origin) async =>
+            inapp.GeolocationPermissionShowPromptResponse(
+              origin: origin,
+              allow: false,
+              retain: false,
+            ),
+        onJsAlert: (ctrl, request) async => inapp.JsAlertResponse(
+          handledByClient: true,
+          action: inapp.JsAlertResponseAction.CONFIRM,
+        ),
+        onJsConfirm: (ctrl, request) async => inapp.JsConfirmResponse(
+          handledByClient: true,
+          action: inapp.JsConfirmResponseAction.CANCEL,
+        ),
+        onJsPrompt: (ctrl, request) async => inapp.JsPromptResponse(
+          handledByClient: true,
+          action: inapp.JsPromptResponseAction.CANCEL,
+        ),
+        onPrintRequest: (ctrl, url, printJobController) async => true,
+        onReceivedHttpAuthRequest: (ctrl, challenge) async =>
+            inapp.HttpAuthResponse(action: inapp.HttpAuthResponseAction.CANCEL),
+        onReceivedServerTrustAuthRequest: (ctrl, challenge) async =>
+            inapp.ServerTrustAuthResponse(
+              action: inapp.ServerTrustAuthResponseAction.CANCEL,
+            ),
+        onReceivedClientCertRequest: (ctrl, challenge) async =>
+            inapp.ClientCertResponse(
+              certificatePath: '',
+              action: inapp.ClientCertResponseAction.CANCEL,
+            ),
+        onLoadResourceWithCustomScheme: (ctrl, request) async => null,
+        onDownloadStartRequest: (ctrl, request) {},
+        onLoadStop: (ctrl, url) {
+          final rawUrl = url?.toString() ?? kMatchdayHostBaseUrl;
+          _onPageFinished?.call(rawUrl);
+        },
+        onReceivedError: (ctrl, request, error) {
+          if (request.isForMainFrame == false) return;
+          final code = error.type.toNativeValue() ?? -1;
+          _onWebError?.call(
+            'Matchday WebView error ($code): ${error.description}',
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Native Flutter Matchday scoreboard display backed by an isolated WebView
 /// sandbox (`<iframe sandbox="allow-scripts">`) and private `MessageChannel`.
 /// Never exposes device credentials, headers, URLs, or JS bridges to the widget.
 class MatchdayDisplay extends StatefulWidget {
   /// Optional test seam for headless widget tests without a platform WebView plugin.
   static MatchdayWebViewDriver Function()? webViewDriverFactoryOverride;
+
+  /// Optional test seam for exercising the Windows WebView2 Matchday driver.
+  @visibleForTesting
+  static bool? debugIsWindowsOverride;
 
   final String gameId;
   final MatchdayReadClient? client;
@@ -545,7 +714,12 @@ class _MatchdayDisplayState extends State<MatchdayDisplay>
     if (overrideFactory != null) {
       return overrideFactory();
     }
-    if (WebViewPlatform.instance != null) {
+    final isWindows =
+        MatchdayDisplay.debugIsWindowsOverride ?? Platform.isWindows;
+    if (isWindows && inapp.InAppWebViewPlatform.instance != null) {
+      return _WindowsInAppMatchdayWebViewDriver();
+    }
+    if (!isWindows && WebViewPlatform.instance != null) {
       return _FlutterMatchdayWebViewDriver();
     }
     return null;
@@ -570,7 +744,8 @@ class _MatchdayDisplayState extends State<MatchdayDisplay>
       unawaited(() async {
         try {
           await driver.initialize(
-            onNavigationRequest: (req) => isAllowedMatchdayNavigationUrl(req.url)
+            onNavigationRequest: (req) =>
+                isAllowedMatchdayNavigationUrl(req.url)
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent,
             onPageFinished: (url) {
@@ -706,7 +881,8 @@ class _MatchdayDisplayState extends State<MatchdayDisplay>
     final payload = <String, dynamic>{
       'state': state,
       'images': <List<String>>[
-        for (final item in images) <String>[item.id, base64Encode(item.pngBytes)],
+        for (final item in images)
+          <String>[item.id, base64Encode(item.pngBytes)],
       ],
     };
     final jsArg = _encodeJsJsonLiteral(payload);
@@ -741,7 +917,8 @@ class _MatchdayDisplayState extends State<MatchdayDisplay>
   @override
   void didUpdateWidget(covariant MatchdayDisplay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.gameId != widget.gameId || oldWidget.client != widget.client) {
+    if (oldWidget.gameId != widget.gameId ||
+        oldWidget.client != widget.client) {
       _startSession();
     }
   }
@@ -780,10 +957,7 @@ class _MatchdayDisplayState extends State<MatchdayDisplay>
             child: Text(
               _statusText,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Color(0xFFA9B5CA),
-                fontSize: 16,
-              ),
+              style: const TextStyle(color: Color(0xFFA9B5CA), fontSize: 16),
             ),
           ),
         ),
