@@ -371,6 +371,18 @@ void main() {
       // Request/response bridge calls enforce zone-isolated storage and reject ungranted capabilities.
       rec.evaluatedScripts.clear();
       await tester.runAsync(() async {
+        Future<void> waitForReply(String requestId) async {
+          final elapsed = Stopwatch()..start();
+          while (!rec.evaluatedScripts.any(
+            (script) => script.contains('"$requestId"'),
+          )) {
+            if (elapsed.elapsed > const Duration(seconds: 5)) {
+              fail('Timed out waiting for bridge reply $requestId');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        }
+
         await backend.emitToDart('onBridgeMessage', <String, dynamic>{
           'viewId': rec.viewId,
           'message': jsonEncode(<String, dynamic>{
@@ -380,7 +392,7 @@ void main() {
             'params': <String, dynamic>{'key': 'hits', 'value': 42},
           }),
         });
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitForReply('req-kv-set');
         await backend.emitToDart('onBridgeMessage', <String, dynamic>{
           'viewId': rec.viewId,
           'message': jsonEncode(<String, dynamic>{
@@ -390,7 +402,7 @@ void main() {
             'params': <String, dynamic>{'key': 'hits'},
           }),
         });
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitForReply('req-kv-get');
         await backend.emitToDart('onBridgeMessage', <String, dynamic>{
           'viewId': rec.viewId,
           'message': jsonEncode(<String, dynamic>{
@@ -400,7 +412,7 @@ void main() {
             'params': <String, dynamic>{'url': 'https://api.example.com/v1'},
           }),
         });
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitForReply('req-http-denied');
       });
 
       expect(
