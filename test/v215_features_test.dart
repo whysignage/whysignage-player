@@ -159,6 +159,12 @@ void main() {
 
         final count = await cache.countVerifiedBlobs([h1, h1.toUpperCase(), h2, hMissing, '']);
         expect(count, 2);
+        final shared = OfflineCache.telemetryHashes([h1, h1, ' ${h1.toUpperCase()} ', h2]);
+        expect(shared.length, 2);
+        expect(await cache.countVerifiedBlobs(shared), shared.length);
+        final missing = OfflineCache.telemetryHashes([...shared, hMissing]);
+        expect(await cache.countVerifiedBlobs(missing), lessThan(missing.length));
+        expect(OfflineCache.telemetryHashes([]), isEmpty);
       } finally {
         if (await tmpDir.exists()) {
           await tmpDir.delete(recursive: true);
