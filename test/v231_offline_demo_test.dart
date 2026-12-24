@@ -251,6 +251,10 @@ void main() {
 
     expect(find.byType(OfflineDemoScreen), findsNothing);
     expect(find.byKey(const Key('try-offline-demo-button')), findsOneWidget);
+
+    // Unmount app and advance fake clock past pending 3s NtpClock.sync timeout
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
   });
 
   test('OfflineDemoCatalog caches all 4 JPG blobs with verified SHA-256 and SHA-384', () async {

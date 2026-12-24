@@ -1366,6 +1366,7 @@ class AssetSpec {
   final String? expiresAt;
   final List<String> impressionUrls;
   final String? nurl;
+  final Map<String, dynamic>? pluginWidgetContext;
 
   const AssetSpec({
     required this.id,
@@ -1384,6 +1385,7 @@ class AssetSpec {
     this.expiresAt,
     this.impressionUrls = const [],
     this.nurl,
+    this.pluginWidgetContext,
   });
 
   factory AssetSpec.fromJson(Map<String, dynamic> json) {
@@ -1416,6 +1418,9 @@ class AssetSpec {
       impressionUrls: ((json['impression_urls'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+      pluginWidgetContext: json['plugin_widget_context'] is Map
+          ? Map<String, dynamic>.from(json['plugin_widget_context'] as Map)
+          : null,
       nurl: (json['nurl'] as String?)?.trim().isNotEmpty == true
           ? (json['nurl'] as String).trim()
           : null,
@@ -1438,6 +1443,8 @@ class AssetSpec {
         if (validFrom != null && validFrom!.isNotEmpty) 'valid_from': validFrom,
         if (expiresAt != null && expiresAt!.isNotEmpty) 'expires_at': expiresAt,
         if (impressionUrls.isNotEmpty) 'impression_urls': impressionUrls,
+        if (pluginWidgetContext != null)
+          'plugin_widget_context': pluginWidgetContext,
         if (nurl != null && nurl!.isNotEmpty) 'nurl': nurl,
       };
 }

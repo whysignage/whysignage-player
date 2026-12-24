@@ -680,6 +680,11 @@ class _SignageWebViewState extends State<SignageWebView> {
   @override
   void dispose() {
     unawaited(_globalEventSub?.cancel());
+    unawaited(
+      _controller
+          ?.loadHtmlString('<!DOCTYPE html><html><body></body></html>')
+          .catchError((Object _) {}),
+    );
     super.dispose();
   }
 

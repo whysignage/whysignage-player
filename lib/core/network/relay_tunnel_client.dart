@@ -76,9 +76,9 @@ class RelayTunnelClient {
       queryParameters: {'server_id': serverId.trim().toLowerCase()},
     );
 
-    _channel = WebSocketChannel.connect(wsUri);
-    final readyCompleter = Completer<Map<String, dynamic>>();
-    final ackCompleter = Completer<Map<String, dynamic>>();
+    _channel = WebSocketChannel.connect(wsUri)..ready.ignore();
+    final readyCompleter = Completer<Map<String, dynamic>>()..future.ignore();
+    final ackCompleter = Completer<Map<String, dynamic>>()..future.ignore();
 
     _sub = _channel!.stream.listen(
       (raw) async {

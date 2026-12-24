@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/analytics/pop_recorder.dart';
 import '../../core/cache/offline_cache.dart';
+import '../../core/crypto/pqc_envelope.dart';
 import '../../core/i18n/app_localizations.dart';
+import '../../core/matchday/matchday_client.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/ntp_clock.dart';
 import '../../core/sync/playback_priority.dart';
@@ -134,7 +136,11 @@ class MultizoneStage extends StatelessWidget {
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
   final PlaybackManifestTrust? manifestTrust;
+  final String? pinnedServerPubMldsa65B64u;
+  final String? pinnedServerKeyId;
+  final String minCryptoProfile;
   final PrePlaybackGate? gate;
+  final MatchdayReadClient? matchdayClient;
   final NtpClock clock;
   final bool enableMediaKit;
   final InteractiveController? interactiveController;
@@ -157,7 +163,11 @@ class MultizoneStage extends StatelessWidget {
     this.signedEnvelope,
     this.pinnedServerPubKey,
     this.manifestTrust,
+    this.pinnedServerPubMldsa65B64u,
+    this.pinnedServerKeyId,
+    this.minCryptoProfile = pqcProfileEd25519V1,
     this.gate,
+    this.matchdayClient,
     required this.clock,
     this.enableMediaKit = true,
     this.interactiveController,
@@ -439,7 +449,11 @@ class MultizoneStage extends StatelessWidget {
                           signedEnvelope: signedEnvelope,
                           pinnedServerPubKey: pinnedServerPubKey,
                           manifestTrust: manifestTrust,
+                          pinnedServerPubMldsa65B64u: pinnedServerPubMldsa65B64u,
+                          pinnedServerKeyId: pinnedServerKeyId,
+                          minCryptoProfile: minCryptoProfile,
                           gate: gate,
+                          matchdayClient: matchdayClient,
                           clock: clock,
                           enableMediaKit: enableMediaKit,
                           interactiveController: interactiveController,

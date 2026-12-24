@@ -26,6 +26,7 @@ import 'core/edge_ai/edge_plugin_sdk.dart';
 import 'core/i18n/app_localizations.dart';
 import 'core/kiosk/kiosk_window_controller.dart';
 import 'core/location/device_geolocation.dart';
+import 'core/matchday/matchday_client.dart';
 import 'core/models/device_identity.dart';
 import 'core/models/manifest.dart';
 import 'core/network/device_ws_client.dart';
@@ -256,6 +257,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   final Map<String, Process> _activeShellProcesses = {};
   final Map<String, Timer> _activePtyTimers = {};
   ServerConnector? _relayProxyConn;
+  DeviceMatchdayClient? _matchdayClient;
   static const MethodChannel _platformChannel = MethodChannel('whysignage/window_control');
 
   void _recordPlayerLog(String level, String source, String message) {
@@ -469,6 +471,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_relayProxyConn!.close());
       _relayProxyConn = null;
     }
+    if (_matchdayClient != null) {
+      unawaited(_matchdayClient!.close());
+      _matchdayClient = null;
+    }
     for (final p in _activeShellProcesses.values) {
       p.kill();
     }
@@ -607,6 +613,11 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
   void _configureProxyFor(DeviceIdentity devId) {
     if (devId.pairingState != PairingState.approved || devId.deviceId == null) {
+      final prevMatchday = _matchdayClient;
+      _matchdayClient = null;
+      if (prevMatchday != null) {
+        unawaited(prevMatchday.close());
+      }
       return;
     }
     final parsedUri = (devId.serverUrl != null && devId.serverUrl!.trim().isNotEmpty)
@@ -614,6 +625,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
         : null;
     final hasRelay = devId.relayUrl != null && devId.relayUrl!.trim().isNotEmpty;
     if (parsedUri == null && !hasRelay) return;
+
+    final prevMatchday = _matchdayClient;
+    _matchdayClient = DeviceMatchdayClient(identity: devId);
+    if (prevMatchday != null) {
+      unawaited(prevMatchday.close());
+    }
 
     if (hasRelay) {
       final oldConn = _relayProxyConn;
@@ -954,6 +971,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     }
 
     if (!mounted) return;
+    _configureProxyFor(id);
     setState(() {
       _identity = id;
       _cache = cache;
@@ -1217,10 +1235,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
     try {
       final updated = await _pairingService.pollPairingStatus(_identity!);
       if (!mounted) return;
-      setState(() => _identity = updated);
       if (updated.pairingState == PairingState.approved) {
         _interactiveCtrl?.deviceId = updated.deviceId ?? '';
         _configureProxyFor(updated);
+      }
+      setState(() => _identity = updated);
+      if (updated.pairingState == PairingState.approved) {
         _pollTimer?.cancel();
         _startDeviceWs(updated);
         _startApprovedTimers();
@@ -1857,6 +1877,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         if (current != null && mounted) {
           final revoked = current.copyWith(pairingState: PairingState.revoked);
           unawaited(_pairingService.saveIdentity(revoked));
+          _configureProxyFor(revoked);
           setState(() {
             _identity = revoked;
             _manifest = null;
@@ -1994,6 +2015,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
             pinnedServerPubMldsa65B64u: newBundle.mldsa65PubB64u,
           );
           _identity = rotatedId;
+          _configureProxyFor(rotatedId);
           await _pairingService.saveIdentity(rotatedId);
         } catch (_) {}
       }
@@ -2297,6 +2319,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     if (current != null) {
       final reset = current.copyWith(pairingState: PairingState.unpaired);
       unawaited(_pairingService.saveIdentity(reset));
+      _configureProxyFor(reset);
       setState(() {
         _identity = reset;
         _confirmationCode = null;
@@ -2640,7 +2663,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
               signedEnvelope: _envelope,
               pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
               manifestTrust: _manifestTrust,
+              pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
+              pinnedServerKeyId: id.pinnedServerKeyId,
+              minCryptoProfile: id.minCryptoProfile,
               gate: _gate,
+              matchdayClient:
+                  (_envelope != null && _manifest != null) ? _matchdayClient : null,
               clock: _clock,
               enableMediaKit: widget.enableMediaKit,
               displayStandby: _displayStandby,
@@ -2691,7 +2719,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
                 signedEnvelope: _envelope,
                 pinnedServerPubKey: base64Decode(id.pinnedServerPubEd25519B64!),
                 manifestTrust: _manifestTrust,
+                pinnedServerPubMldsa65B64u: id.pinnedServerPubMldsa65B64u,
+                pinnedServerKeyId: id.pinnedServerKeyId,
+                minCryptoProfile: id.minCryptoProfile,
                 gate: _gate,
+                matchdayClient:
+                    (_envelope != null && _manifest != null) ? _matchdayClient : null,
                 clock: _clock,
                 enableMediaKit: widget.enableMediaKit,
                 interactiveController: ctrl,

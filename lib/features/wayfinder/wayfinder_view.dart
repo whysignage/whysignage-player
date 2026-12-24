@@ -254,6 +254,178 @@ class _WayfinderViewState extends State<WayfinderView> {
     }
   }
 
+  static const double _wideLayoutMinWidth = 800;
+
+  Widget _buildAccessibleChip(Map<String, String> ui) {
+    return FilterChip(
+      selected: _accessibleOnly,
+      label: Text(
+        ui['accessible']!,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onSelected: (v) {
+        setState(() {
+          _accessibleOnly = v;
+          _recompute();
+        });
+        widget.onInteraction?.call();
+      },
+    );
+  }
+
+  Widget _buildLocaleChips() {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final code in AppLocalizations.supportedLocales)
+          ChoiceChip(
+            label: Text(code.toUpperCase()),
+            selected: _activeLocale == code,
+            onSelected: (_) {
+              setState(() {
+                _activeLocale = code;
+                _recompute();
+              });
+              widget.onLocaleChanged?.call(code);
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSearchField(Map<String, String> ui) {
+    return TextField(
+      controller: _searchCtrl,
+      style: const TextStyle(color: Colors.white),
+      decoration: InputDecoration(
+        hintText: ui['search'],
+        hintStyle: const TextStyle(color: Colors.white54),
+        prefixIcon: const Icon(Icons.search, color: Colors.white54),
+      ),
+      onChanged: (q) {
+        setState(() => _searchQuery = q);
+        widget.onInteraction?.call();
+      },
+    );
+  }
+
+  Widget _buildPoiTile(WayfinderPoi p) {
+    final selected = p.id == _selectedPoiId;
+    return ListTile(
+      selected: selected,
+      tileColor: selected ? const Color(0xFF1E3A8A) : const Color(0xFF1E293B),
+      title: Text(
+        p.localizedName(_activeLocale),
+        style: const TextStyle(color: Colors.white),
+      ),
+      subtitle: Text(
+        p.category,
+        style: const TextStyle(color: Colors.white60),
+      ),
+      onTap: () => _selectPoi(p),
+    );
+  }
+
+  Widget _buildFloorChips(
+    List<WayfinderFloor> floors,
+    WayfinderFloor? activeFloor,
+  ) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: floors
+          .map(
+            (f) => ChoiceChip(
+              label: Text(f.label),
+              selected: activeFloor != null && f.id == activeFloor.id,
+              onSelected: (_) {
+                setState(() => _activeFloorId = f.id);
+                widget.onInteraction?.call();
+              },
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _buildFloorMapContainer(WayfinderFloor? activeFloor) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF020617),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF334155)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Builder(
+        builder: (_) {
+          if (activeFloor == null) {
+            return const Center(
+              child: Text(
+                'Nessun piano configurato',
+                style: TextStyle(color: Colors.white60),
+              ),
+            );
+          }
+          _ensureFloorSvgLoaded(activeFloor);
+          final sha = (activeFloor.svgAssetSha256 ?? '').trim().toLowerCase();
+          final svgSource =
+              (activeFloor.svgData != null && activeFloor.svgData!.trim().isNotEmpty)
+                  ? activeFloor.svgData
+                  : _cachedFloorSvg[sha];
+          final svgXml = decodeFloorSvgXml(svgSource);
+          return InteractiveViewer(
+            minScale: 0.8,
+            maxScale: 4.0,
+            boundaryMargin: const EdgeInsets.all(24),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (svgXml != null)
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: 0.72,
+                      child: SvgPicture.string(
+                        svgXml,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                CustomPaint(
+                  painter: _FloorGraphPainter(
+                    building: widget.building,
+                    floor: activeFloor,
+                    routeNodeIds: _route?.nodeIds ?? const [],
+                    locale: _activeLocale,
+                    selectedPoiId: _selectedPoiId,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  List<Widget> _buildQrHandoffWidgets(
+    Map<String, String> ui,
+    String handoffUri, {
+    double qrSize = 124,
+  }) {
+    return [
+      const Divider(color: Colors.white24),
+      Text(
+        ui['handoff']!,
+        style: const TextStyle(color: Colors.white70, fontSize: 12),
+      ),
+      const SizedBox(height: 8),
+      Center(child: QrMatrixWidget(data: handoffUri, size: qrSize)),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final floors = widget.building.floors;
@@ -284,199 +456,74 @@ class _WayfinderViewState extends State<WayfinderView> {
               : TextDirection.ltr,
       child: Material(
         color: const Color(0xFF0F172A),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.explore, color: Color(0xFF38BDF8)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.building.name,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  FilterChip(
-                    selected: _accessibleOnly,
-                    label: Text(ui['accessible']!),
-                    onSelected: (v) {
-                      setState(() {
-                        _accessibleOnly = v;
-                        _recompute();
-                      });
-                      widget.onInteraction?.call();
-                    },
-                  ),
-                  if (widget.onClose != null) ...[
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: widget.onClose,
-                      icon: const Icon(Icons.close, color: Colors.white),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [
-                  for (final code in AppLocalizations.supportedLocales)
-                    ChoiceChip(
-                      label: Text(code.toUpperCase()),
-                      selected: _activeLocale == code,
-                      onSelected: (_) {
-                        setState(() {
-                          _activeLocale = code;
-                          _recompute();
-                        });
-                        widget.onLocaleChanged?.call(code);
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= _wideLayoutMinWidth;
+            if (!isWide) {
+              final mapHeight = constraints.maxHeight.isFinite
+                  ? (constraints.maxHeight * 0.30).clamp(180.0, 260.0)
+                  : 220.0;
+              final qrSize = constraints.maxWidth.isFinite
+                  ? (constraints.maxWidth - 48).clamp(72.0, 124.0)
+                  : 124.0;
+              final narrowContent = Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
-                      width: 260,
-                      child: Column(
-                        children: [
-                          TextField(
-                            controller: _searchCtrl,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              hintText: ui['search'],
-                              hintStyle: const TextStyle(color: Colors.white54),
-                              prefixIcon: const Icon(Icons.search, color: Colors.white54),
+                    Row(
+                      children: [
+                        const Icon(Icons.explore, color: Color(0xFF38BDF8)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            widget.building.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
                             ),
-                            onChanged: (q) {
-                              setState(() => _searchQuery = q);
-                              widget.onInteraction?.call();
-                            },
                           ),
-                          const SizedBox(height: 8),
-                          Expanded(
-                            child: ListView.builder(
-                              itemCount: filteredPois.length,
-                              itemBuilder: (_, idx) {
-                                final p = filteredPois[idx];
-                                final selected = p.id == _selectedPoiId;
-                                return ListTile(
-                                  selected: selected,
-                                  tileColor: selected
-                                      ? const Color(0xFF1E3A8A)
-                                      : const Color(0xFF1E293B),
-                                  title: Text(
-                                    p.localizedName(_activeLocale),
-                                    style: const TextStyle(color: Colors.white),
-                                  ),
-                                  subtitle: Text(
-                                    p.category,
-                                    style: const TextStyle(color: Colors.white60),
-                                  ),
-                                  onTap: () => _selectPoi(p),
-                                );
-                              },
-                            ),
+                        ),
+                        if (widget.onClose != null) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            onPressed: widget.onClose,
+                            icon: const Icon(Icons.close, color: Colors.white),
                           ),
                         ],
-                      ),
-                    ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          children: floors
-                              .map(
-                                (f) => ChoiceChip(
-                                  label: Text(f.label),
-                                  selected: activeFloor != null && f.id == activeFloor.id,
-                                  onSelected: (_) {
-                                    setState(() => _activeFloorId = f.id);
-                                    widget.onInteraction?.call();
-                                  },
-                                ),
-                              )
-                              .toList(),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF020617),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFF334155)),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: Builder(
-                              builder: (_) {
-                                if (activeFloor == null) {
-                                  return const Center(
-                                    child: Text(
-                                      'Nessun piano configurato',
-                                      style: TextStyle(color: Colors.white60),
-                                    ),
-                                  );
-                                }
-                                _ensureFloorSvgLoaded(activeFloor);
-                                final sha = (activeFloor.svgAssetSha256 ?? '').trim().toLowerCase();
-                                final svgSource = (activeFloor.svgData != null && activeFloor.svgData!.trim().isNotEmpty)
-                                    ? activeFloor.svgData
-                                    : _cachedFloorSvg[sha];
-                                final svgXml = decodeFloorSvgXml(svgSource);
-                                return InteractiveViewer(
-                                  minScale: 0.8,
-                                  maxScale: 4.0,
-                                  boundaryMargin: const EdgeInsets.all(24),
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      if (svgXml != null)
-                                        Positioned.fill(
-                                          child: Opacity(
-                                            opacity: 0.72,
-                                            child: SvgPicture.string(
-                                              svgXml,
-                                              fit: BoxFit.contain,
-                                            ),
-                                          ),
-                                        ),
-                                      CustomPaint(
-                                        painter: _FloorGraphPainter(
-                                          building: widget.building,
-                                          floor: activeFloor,
-                                          routeNodeIds: _route?.nodeIds ?? const [],
-                                          locale: _activeLocale,
-                                          selectedPoiId: _selectedPoiId,
-                                        ),
-                                        child: const SizedBox.expand(),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 16),
-                  SizedBox(
-                    width: 260,
-                    child: Column(
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _buildAccessibleChip(ui),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildLocaleChips(),
+                    const SizedBox(height: 12),
+                    _buildSearchField(ui),
+                    if (filteredPois.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      for (final p in filteredPois) _buildPoiTile(p),
+                    ],
+                    if (floors.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _buildFloorChips(floors, activeFloor),
+                      const SizedBox(height: 8),
+                    ] else
+                      const SizedBox(height: 12),
+                    SizedBox(
+                      height: mapHeight,
+                      child: _buildFloorMapContainer(activeFloor),
+                    ),
+                    const SizedBox(height: 12),
+                    Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         if (_routeError != null)
                           Text(
@@ -492,44 +539,166 @@ class _WayfinderViewState extends State<WayfinderView> {
                               fontSize: 16,
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Expanded(
-                            child: ListView(
-                              children: _route!.steps
-                                  .map(
-                                    (s) => Padding(
-                                      padding: const EdgeInsets.only(bottom: 6),
-                                      child: Text(
-                                        '• ${s.instruction}',
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
+                          if (_route!.steps.isNotEmpty) const SizedBox(height: 8),
+                          for (final s in _route!.steps)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Text(
+                                '• ${s.instruction}',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 13,
+                                ),
+                              ),
                             ),
-                          ),
-                        ] else
-                          const Spacer(),
-                        const Divider(color: Colors.white24),
-                        Text(
-                          ui['handoff']!,
-                          style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        ],
+                        ..._buildQrHandoffWidgets(
+                          ui,
+                          handoffUri,
+                          qrSize: qrSize,
                         ),
-                        const SizedBox(height: 8),
-                        Center(child: QrMatrixWidget(data: handoffUri, size: 124)),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+              if (!constraints.maxHeight.isFinite) {
+                return Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: narrowContent,
+                );
+              }
+              return SingleChildScrollView(
+                key: const ValueKey<String>('wayfinder_narrow_scroll'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: narrowContent,
+              );
+            }
+
+            return Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.explore, color: Color(0xFF38BDF8)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.building.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _buildAccessibleChip(ui),
+                      if (widget.onClose != null) ...[
+                        const SizedBox(width: 8),
+                        IconButton(
+                          onPressed: widget.onClose,
+                          icon: const Icon(Icons.close, color: Colors.white),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  _buildLocaleChips(),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 260,
+                          child: Column(
+                            children: [
+                              _buildSearchField(ui),
+                              const SizedBox(height: 8),
+                              Expanded(
+                                child: ListView.builder(
+                                  itemCount: filteredPois.length,
+                                  itemBuilder: (_, idx) =>
+                                      _buildPoiTile(filteredPois[idx]),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              _buildFloorChips(floors, activeFloor),
+                              const SizedBox(height: 8),
+                              Expanded(
+                                child: _buildFloorMapContainer(activeFloor),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        SizedBox(
+                          width: 260,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (_routeError != null)
+                                Text(
+                                  _routeError!,
+                                  style:
+                                      const TextStyle(color: Colors.redAccent),
+                                ),
+                              if (_route != null) ...[
+                                Text(
+                                  '${_route!.totalDistanceM}m (~${_route!.estimatedWalkSec}s)',
+                                  style: const TextStyle(
+                                    color: Color(0xFF38BDF8),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Expanded(
+                                  child: ListView(
+                                    children: _route!.steps
+                                        .map(
+                                          (s) => Padding(
+                                            padding: const EdgeInsets.only(
+                                                bottom: 6),
+                                            child: Text(
+                                              '• ${s.instruction}',
+                                              style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                  ),
+                                ),
+                              ] else
+                                const Spacer(),
+                              ..._buildQrHandoffWidgets(ui, handoffUri),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
+            );
+          },
         ),
       ),
-    ),
     );
   }
 }

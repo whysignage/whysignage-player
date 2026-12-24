@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import 'plugin_widget_context.dart';
+
 /// Canonical JS Bridge SDK automatically injected into SignageWebView pages
 /// and locally served HTML5 .ZIP bundles.
 const String kWhySignageSdkJs = r'''
@@ -81,6 +83,8 @@ const String kWhySignageSdkJs = r'''
   var fallback = {
     __initialized: true,
     version: '2.28.0',
+    getContext: function () { return Object.assign({ zoneId: 'main', locale: navigator.language || 'en', config: {} }, window.__WHYSIGNAGE_CONTEXT__ || {}); },
+    getConfig: function () { return fallback.getContext().config || {}; },
     init: function (opts) { return Promise.resolve({ initialized: true, version: '2.28.0', opts: opts || {} }); },
     post: postBridge,
     request: requestBridge,
@@ -141,6 +145,7 @@ const String kWhySignageSdkJs = r'''
       open: function (buildingId, dest) { return fallback.openWayfinder(buildingId, dest); }
     },
     events: {
+      on: onEvent,
       emit: function (name, data) { return fallback.emitEvent(name, data); }
     },
     storage: {
@@ -452,6 +457,85 @@ class LocalHtml5BundleServer {
     _contentOrigins[prefix] = server;
     server.listen((req) async {
       final path = req.uri.path;
+      final rawReqUri = req.requestedUri.toString();
+      final rawPathPart = req.uri.toString().split('?').first;
+      if (prefix.startsWith('/plugins/') &&
+          req.headers.value('host') == '127.0.0.1:${server.port}' &&
+          const {'GET', 'HEAD'}.contains(req.method) &&
+          path.startsWith('/api/v1/public/') &&
+          rawPathPart.startsWith('/api/v1/public/') &&
+          !rawPathPart.contains('%') &&
+          !rawReqUri.split('?').first.contains('%') &&
+          !path.contains('\\') &&
+          !path.contains('//') &&
+          !req.uri.pathSegments.any((s) => s == '.' || s == '..')) {
+        req.response.headers.set('Content-Security-Policy', "default-src 'none'; sandbox; frame-src 'none'; child-src 'none'; frame-ancestors 'none'; object-src 'none'");
+        req.response.headers.set('X-Content-Type-Options', 'nosniff');
+        final base = _proxyUpstreamBase;
+        if (base == null || (base.scheme != 'http' && base.scheme != 'https')) {
+          req.response.statusCode = HttpStatus.serviceUnavailable;
+          await req.response.close();
+          return;
+        }
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 5)
+          ..idleTimeout = const Duration(seconds: 5);
+        try {
+          final basePath = base.path.endsWith('/')
+              ? base.path.substring(0, base.path.length - 1)
+              : base.path;
+          final targetUri = base.replace(
+            path: '$basePath$path',
+            query: req.uri.hasQuery ? req.uri.query : null,
+          );
+          final upstreamReq = await client
+              .openUrl(req.method, targetUri)
+              .timeout(const Duration(seconds: 10));
+          upstreamReq.followRedirects = false;
+          upstreamReq.persistentConnection = false;
+          upstreamReq.cookies.clear();
+          upstreamReq.headers.removeAll(HttpHeaders.cookieHeader);
+          upstreamReq.headers.removeAll(HttpHeaders.authorizationHeader);
+          final accept = req.headers.value(HttpHeaders.acceptHeader);
+          if (accept != null) {
+            upstreamReq.headers.set(HttpHeaders.acceptHeader, accept);
+          }
+          final upstreamRes = await upstreamReq
+              .close()
+              .timeout(const Duration(seconds: 10));
+          if (upstreamRes.isRedirect ||
+              (upstreamRes.statusCode >= 300 && upstreamRes.statusCode < 400)) {
+            await upstreamRes.drain<void>().timeout(const Duration(seconds: 5));
+            req.response.statusCode = HttpStatus.serviceUnavailable;
+            await req.response.close();
+            return;
+          }
+          final bodyBytes = req.method == 'HEAD'
+              ? const <int>[]
+              : await upstreamRes
+                  .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk))
+                  .timeout(const Duration(seconds: 15));
+          req.response.statusCode = upstreamRes.statusCode;
+          final contentType = upstreamRes.headers.contentType;
+          if (contentType != null) {
+            req.response.headers.contentType = contentType;
+          }
+          if (req.method != 'HEAD' && bodyBytes.isNotEmpty) {
+            req.response.add(bodyBytes);
+          }
+          await req.response.close();
+        } catch (_) {
+          try {
+            req.response.statusCode = HttpStatus.serviceUnavailable;
+          } catch (_) {}
+          try {
+            await req.response.close();
+          } catch (_) {}
+        } finally {
+          client.close(force: true);
+        }
+        return;
+      }
       if (req.headers.value('host') != '127.0.0.1:${server.port}' ||
           !const {'GET', 'HEAD'}.contains(req.method) ||
           !(path.startsWith(prefix) || path == '/__whysignage_sdk.js')) {
@@ -549,6 +633,7 @@ class LocalHtml5BundleServer {
   Future<Uri>? _starting;
   final Map<String, Directory> _bundleDirs = {};
   final Map<String, Map<String, File>> _pluginFiles = {};
+  final Map<String, Map<String, dynamic>> _pluginContexts = {};
   Uri? _proxyUpstreamBase;
   Future<Map<String, String>> Function(String method, String path, List<int> body)? _proxySigner;
   ProxyFallbackHandler? _proxyFallback;
@@ -690,8 +775,11 @@ class LocalHtml5BundleServer {
   Future<String> preparePluginWidgetUrl(
     String pluginId,
     String entrypointPath,
-    Map<String, File> verifiedFilesByRelPath,
-  ) async {
+    Map<String, File> verifiedFilesByRelPath, {
+    Map<String, dynamic>? verifiedContext,
+    Uri? originalUri,
+    String? revision,
+  }) async {
     final cleanPluginId = pluginId.trim();
     if (cleanPluginId.isEmpty ||
         cleanPluginId.contains('/') ||
@@ -721,14 +809,26 @@ class LocalHtml5BundleServer {
     }
 
     _pluginFiles[cleanPluginId] = normalizedMap;
+    if (verifiedContext != null && verifiedContext['pluginId'] == cleanPluginId) {
+      _pluginContexts[cleanPluginId] = verifiedContext;
+    } else {
+      _pluginContexts.remove(cleanPluginId);
+    }
     final uri = await _contentOrigin('/plugins/${Uri.encodeComponent(cleanPluginId)}/');
-    return '${uri.toString()}/plugins/${Uri.encodeComponent(cleanPluginId)}/$cleanEntrypoint';
+    final local = Uri.parse('${uri.toString()}/plugins/${Uri.encodeComponent(cleanPluginId)}/$cleanEntrypoint');
+    return localPluginWidgetUri(local, originalUri, revision).toString();
+  }
+
+  void forgetPluginWidget(String pluginId) {
+    _pluginFiles.remove(pluginId);
+    _pluginContexts.remove(pluginId);
   }
 
   void _handleRequest(HttpRequest req) async {
     try {
       final pathStr = req.uri.path;
-      if (pathStr == '/__whysignage_sdk.js') {
+      if (pathStr == '/__whysignage_sdk.js' ||
+          pathStr == '/api/v1/device/sdk/whysignage-sdk.js') {
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.set('Content-Type', 'application/javascript; charset=utf-8');
         req.response.write(kWhySignageSdkJs);
@@ -802,6 +902,11 @@ class LocalHtml5BundleServer {
               html = '$tag\n$html';
             }
           }
+          final context = _pluginContexts[pluginId];
+          if (context != null) {
+            html = injectVerifiedPluginWidgetContext(html, context);
+          }
+          req.response.headers.set('Cache-Control', 'no-store');
           req.response.write(html);
         } else {
           await req.response.addStream(f.openRead());
@@ -1055,6 +1160,7 @@ class LocalHtml5BundleServer {
     _proxyServer = null;
     _bundleDirs.clear();
     _pluginFiles.clear();
+    _pluginContexts.clear();
     final srv = _server;
     _server = null;
     if (srv != null) {

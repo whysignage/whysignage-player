@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +14,11 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../core/analytics/pop_recorder.dart';
 import '../../core/cache/html5_bundle_server.dart';
 import '../../core/cache/offline_cache.dart';
+import '../../core/cache/plugin_widget_context.dart';
+import '../../core/crypto/pqc_envelope.dart';
+import '../../core/crypto/signage_crypto.dart';
 import '../../core/i18n/app_localizations.dart';
+import '../../core/matchday/matchday_client.dart';
 import '../../core/models/manifest.dart';
 import '../../core/sync/deterministic_sync.dart';
 import '../../core/sync/ntp_clock.dart';
@@ -24,6 +30,7 @@ import 'clock_widget.dart';
 import 'data_bound_widget.dart';
 import 'emergency_alert_banner.dart';
 import 'interactive_controller.dart';
+import 'matchday_display.dart';
 import 'signage_webview.dart';
 import 'zone_transitions.dart';
 
@@ -199,7 +206,11 @@ class ZonePlayer extends StatefulWidget {
   final SignedManifestEnvelope? signedEnvelope;
   final List<int>? pinnedServerPubKey;
   final PlaybackManifestTrust? manifestTrust;
+  final String? pinnedServerPubMldsa65B64u;
+  final String? pinnedServerKeyId;
+  final String minCryptoProfile;
   final PrePlaybackGate? gate;
+  final MatchdayReadClient? matchdayClient;
   final NtpClock clock;
   final bool enableMediaKit;
   final InteractiveController? interactiveController;
@@ -232,7 +243,11 @@ class ZonePlayer extends StatefulWidget {
     required this.signedEnvelope,
     required this.pinnedServerPubKey,
     this.manifestTrust,
+    this.pinnedServerPubMldsa65B64u,
+    this.pinnedServerKeyId,
+    this.minCryptoProfile = pqcProfileEd25519V1,
     required this.gate,
+    this.matchdayClient,
     required this.clock,
     this.enableMediaKit = true,
     this.interactiveController,
@@ -298,6 +313,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
   ZoneTransitionType _activeTransitionType = ZoneTransitionType.none;
   TransitionDirection _activeTransitionDirection = TransitionDirection.left;
   String? _activeUrl;
+  String? _activeMatchdayId;
   String? _activeDataSourceId;
   String _activeWidgetLayout = 'table';
   String _activeWidgetTitle = '';
@@ -441,18 +457,53 @@ class _ZonePlayerState extends State<ZonePlayer> {
       unawaited(_syncSchedule());
     }
 
-    if (_playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
-        oldWidget.zoneOverrides.length != widget.zoneOverrides.length ||
+    final scheduleChanged =
+        _playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
+        !listEquals(oldWidget.zoneOverrides, widget.zoneOverrides) ||
         oldWidget.dataSourcesById.length != widget.dataSourcesById.length ||
         (_activeDataSourceId != null &&
             oldWidget.dataSourcesById[_activeDataSourceId]?.syncedAt !=
-                widget.dataSourcesById[_activeDataSourceId]?.syncedAt)) {
-      _boundaryTimer?.cancel();
-      _boundaryTimer = null;
-      _loadingKey = null;
-      _localLoopIndex = 0;
-      _localItemStartedAt = null;
-      unawaited(_syncSchedule(fromPlaylistUpdate: true));
+                widget.dataSourcesById[_activeDataSourceId]?.syncedAt);
+    final envelopeChanged = !identical(oldWidget.signedEnvelope, widget.signedEnvelope) &&
+        ((oldWidget.signedEnvelope == null) != (widget.signedEnvelope == null) ||
+            (oldWidget.signedEnvelope != null &&
+                widget.signedEnvelope != null &&
+                jsonEncode(oldWidget.signedEnvelope!.toJson()) !=
+                    jsonEncode(widget.signedEnvelope!.toJson())));
+    final authChanged = envelopeChanged ||
+        !listEquals(oldWidget.pinnedServerPubKey, widget.pinnedServerPubKey) ||
+        oldWidget.pinnedServerKeyId != widget.pinnedServerKeyId ||
+        oldWidget.pinnedServerPubMldsa65B64u != widget.pinnedServerPubMldsa65B64u ||
+        oldWidget.minCryptoProfile != widget.minCryptoProfile ||
+        oldWidget.matchdayClient != widget.matchdayClient;
+    if (scheduleChanged || authChanged) {
+      if (authChanged) {
+        _syncGeneration++;
+      }
+      if (scheduleChanged) {
+        _boundaryTimer?.cancel();
+        _boundaryTimer = null;
+        _loadingKey = null;
+        _localLoopIndex = 0;
+        _localItemStartedAt = null;
+      }
+      final matchdayAffected = _activeType == 'matchday' ||
+          _activeType == 'matchday_blocked' ||
+          _activeMatchdayId != null ||
+          _loadingKey != null;
+      if (scheduleChanged || (authChanged && matchdayAffected)) {
+        if (authChanged && !scheduleChanged) {
+          _loadingKey = null;
+        }
+        if (_activeType == 'matchday' || _activeType == 'matchday_blocked') {
+          _syncGeneration++;
+          _displayedKey = null;
+          _activeMatchdayId = null;
+          _activeType = 'matchday_blocked';
+          _activeTransitionType = ZoneTransitionType.none;
+        }
+        unawaited(_syncSchedule(fromPlaylistUpdate: scheduleChanged));
+      }
     }
   }
 
@@ -719,6 +770,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
             _activeOverride = null;
             _activeMediaId = null;
             _activeUrl = null;
+            _activeMatchdayId = null;
             _activeDataSourceId = null;
             _activeWayfinderBuildingId = null;
             _activeClockConfig = null;
@@ -740,6 +792,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
             _activeOverride = null;
             _activeMediaId = null;
             _activeUrl = null;
+            _activeMatchdayId = null;
             _activeDataSourceId = null;
             _activeWayfinderBuildingId = null;
             _activeClockConfig = null;
@@ -754,6 +807,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     String? mediaId;
     String type;
     String? url;
+    String? matchdayId;
     String? dataSourceId;
     String widgetLayout = 'table';
     String widgetTitle = '';
@@ -772,6 +826,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
       mediaId = ov.mediaId;
       type = ov.type;
       url = ov.url;
+      if (isMatchdayEndpointReference(url)) {
+        type = 'matchday_blocked';
+        url = null;
+        interactive = false;
+      }
     } else {
       final pl = widget.playlist!;
       final activeItems = pl.items
@@ -846,8 +905,26 @@ class _ZonePlayerState extends State<ZonePlayer> {
       wayfinderBuildingId = item.wayfinderBuildingId;
       interactive = item.interactiveOverride ?? widget.zone.interactive;
 
+      final candidateMatchdayId = matchdayIdFromVerifiedPlaylistItem(
+        type: type,
+        mediaId: mediaId,
+        url: url,
+      );
+      if (candidateMatchdayId != null) {
+        type = 'matchday';
+        matchdayId = candidateMatchdayId;
+        url = null;
+        interactive = false;
+      } else if (isMatchdayEndpointReference(url)) {
+        type = 'matchday_blocked';
+        url = null;
+        interactive = false;
+      }
+
       if (pl.syncEnabled &&
-          (_displayedKey != itemKey || _boundaryTimer == null || !_boundaryTimer!.isActive)) {
+          ((_displayedKey != itemKey &&
+              !(_displayedKey?.startsWith('$itemKey:plugin:') ?? false)) ||
+              _boundaryTimer == null || !_boundaryTimer!.isActive)) {
         _scheduleExactSyncBoundary(now, pl, activeItems);
       }
     }
@@ -861,6 +938,42 @@ class _ZonePlayerState extends State<ZonePlayer> {
             !asset.downloadPath.contains('/blobs/')) {
           url = asset.downloadPath;
         }
+      }
+      if (isMatchdayEndpointReference(url)) {
+        type = 'matchday_blocked';
+        url = null;
+        interactive = false;
+      }
+    }
+
+    // A widget's URL and playlist ID can remain constant after config or package
+    // changes. Include its signed asset metadata in the playback identity.
+    String? pluginRevision;
+    final activePluginRef = type == 'web' ? parseDevicePluginAssetUrl(url) : null;
+    if (activePluginRef != null) {
+      final prefix = 'plugin-asset:${activePluginRef.pluginId}:';
+      final tag = 'plugin:${activePluginRef.pluginId}';
+      final matching = widget.assetsById.values.where(
+        (a) => a.id.startsWith(prefix) || a.tags.contains(tag),
+      );
+      if (matching.isEmpty) {
+        LocalHtml5BundleServer.instance.forgetPluginWidget(activePluginRef.pluginId);
+      }
+      pluginRevision = pluginWidgetRevision(matching.map((a) => jsonEncode([
+        a.id, a.sha256Hash, a.pluginWidgetContext,
+      ])));
+      itemKey = '$itemKey:plugin:$pluginRevision';
+    } else if (type == 'matchday') {
+      const prefix = 'plugin-asset:$kMatchdayPluginId:';
+      const tag = 'plugin:$kMatchdayPluginId';
+      final matching = widget.assetsById.values.where(
+        (a) => a.id.startsWith(prefix) || a.tags.contains(tag),
+      );
+      if (matching.isNotEmpty) {
+        pluginRevision = pluginWidgetRevision(matching.map((a) => jsonEncode([
+          a.id, a.sha256Hash, a.pluginWidgetContext,
+        ])));
+        itemKey = '$itemKey:plugin:$pluginRevision';
       }
     }
 
@@ -1051,6 +1164,35 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     if (!mounted || gen != _syncGeneration) return;
 
+    if (type == 'matchday' && matchdayId != null) {
+      var matchdayVerified = false;
+      if (widget.signedEnvelope != null &&
+          widget.pinnedServerPubKey != null &&
+          widget.pinnedServerPubKey!.length == 32) {
+        try {
+          final verifiedManifest = await SignageCrypto.verifySignedManifest(
+            widget.signedEnvelope!,
+            widget.pinnedServerPubKey!,
+            pinnedServerPubMldsa65B64u: widget.pinnedServerPubMldsa65B64u,
+            pinnedServerKeyId: widget.pinnedServerKeyId,
+            minCryptoProfile: widget.minCryptoProfile,
+            skipReplayCheck: true,
+          );
+          matchdayVerified = isMatchdayIdAuthorizedInManifest(
+            verifiedManifest,
+            matchdayId,
+          );
+        } catch (_) {
+          matchdayVerified = false;
+        }
+      }
+      if (!mounted || gen != _syncGeneration) return;
+      if (!matchdayVerified) {
+        type = 'matchday_blocked';
+        matchdayId = null;
+      }
+    }
+
     if (type == 'web' &&
         asset != null &&
         asset.mimeType == 'application/vnd.whysignage.html5+zip') {
@@ -1068,6 +1210,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
+    var preparedPluginCache = false;
     if (type == 'web' && url != null) {
       final pluginRef = parseDevicePluginAssetUrl(url);
       if (pluginRef != null &&
@@ -1080,12 +1223,16 @@ class _ZonePlayerState extends State<ZonePlayer> {
           (a) => a.id.startsWith(idPrefix) || a.tags.contains(pluginTag),
         );
         final verifiedFiles = <String, File>{};
+        Map<String, dynamic>? verifiedContext;
         for (final pAsset in matchingAssets) {
           try {
             final f = await widget.gate!.verifyAndPrepare(
               envelope: widget.signedEnvelope!,
               pinnedServerPubKey: widget.pinnedServerPubKey!,
               manifestTrust: widget.manifestTrust,
+              pinnedServerPubMldsa65B64u: widget.pinnedServerPubMldsa65B64u,
+              pinnedServerKeyId: widget.pinnedServerKeyId,
+              minCryptoProfile: widget.minCryptoProfile,
               asset: pAsset,
             );
             final rel = pAsset.filename
@@ -1093,6 +1240,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
                 .replaceFirst(RegExp(r'^/+'), '');
             if (rel.isNotEmpty) {
               verifiedFiles[rel] = f;
+              if (rel == pluginRef.entrypoint) {
+                verifiedContext = pAsset.pluginWidgetContext;
+              }
             }
           } on TamperDetectedException catch (e) {
             widget.onTamperDetected?.call(e.event, pAsset);
@@ -1108,7 +1258,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
               pluginRef.pluginId,
               pluginRef.entrypoint,
               verifiedFiles,
+              verifiedContext: verifiedContext,
+              originalUri: Uri.tryParse(url),
+              revision: pluginRevision,
             );
+            preparedPluginCache = true;
           } catch (_) {
             // Fall back to authenticated endpoint if offline preparation fails
           }
@@ -1116,6 +1270,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
 
+    if (!preparedPluginCache && pluginRevision != null && url != null) {
+      final original = Uri.tryParse(url);
+      if (original != null) {
+        url = localPluginWidgetUri(original, original, pluginRevision).toString();
+      }
+    }
     if (type == 'web' && url != null && url.startsWith('/api/v1/device/')) {
       url = await LocalHtml5BundleServer.instance.resolveSignedProxyUrl(url);
     }
@@ -1208,6 +1368,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _activeTransitionType = resolvedTransition.type;
       _activeTransitionDirection = resolvedTransition.direction;
       _activeUrl = url;
+      _activeMatchdayId = tamperErr == null ? matchdayId : null;
       _activeDataSourceId = dataSourceId;
       _activeWidgetLayout = widgetLayout;
       _activeWidgetTitle = widgetTitle;
@@ -1385,6 +1546,43 @@ class _ZonePlayerState extends State<ZonePlayer> {
           );
         }
         return viewer;
+      case 'matchday':
+        final gameId = _activeMatchdayId;
+        if (gameId == null || !isValidMatchdayId(gameId)) {
+          return const ColoredBox(
+            color: Color(0xFF0A111F),
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  kMatchdayUnavailableStatus,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFFA9B5CA), fontSize: 16),
+                ),
+              ),
+            ),
+          );
+        }
+        return MatchdayDisplay(
+          key: ValueKey('matchday-${_displayedKey ?? gameId}'),
+          gameId: gameId,
+          client: widget.matchdayClient,
+          onWebError: widget.onWebError,
+        );
+      case 'matchday_blocked':
+        return const ColoredBox(
+          color: Color(0xFF0A111F),
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                kMatchdayUnavailableStatus,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFFA9B5CA), fontSize: 16),
+              ),
+            ),
+          ),
+        );
       case 'web':
         final effectiveAllowed = SignageWebView.resolveEffectiveAllowedActions(
           zoneAllowedActions: widget.zone.allowedActions,
@@ -1515,11 +1713,15 @@ class _ZonePlayerState extends State<ZonePlayer> {
       child: _buildActiveChild(boxFit),
     );
 
-    final Widget transitioned = ZoneTransitionSwitcher(
-      transitionType: _activeTransitionType,
-      transitionDirection: _activeTransitionDirection,
-      child: activeChild,
-    );
+    final Widget transitioned = (_activeType == 'matchday' ||
+            _activeType == 'matchday_blocked' ||
+            _displayedKey == null)
+        ? activeChild
+        : ZoneTransitionSwitcher(
+            transitionType: _activeTransitionType,
+            transitionDirection: _activeTransitionDirection,
+            child: activeChild,
+          );
 
     final Widget wrapped = zoneBg == Colors.transparent
         ? transitioned
