@@ -234,6 +234,12 @@ const String kWhySignageSdkJs = r'''
   existing.__initialized = true;
   if (!existing.version) existing.version = '2.26.0';
   window.WhySignage = existing;
+  // The loopback SDK can load before the trusted native page-finished
+  // injection. Do not advertise a usable channel during that interval.
+  var hasNativeChannel = !!(window.WhySignageBridge &&
+    typeof window.WhySignageBridge.postMessage === 'function');
+  existing.nativeBridgeReady = hasNativeChannel && !!nativeCapability;
+  if (hasNativeChannel && !existing.nativeBridgeReady) return;
   try {
     window.dispatchEvent(new CustomEvent('whysignage:ready', { detail: { version: existing.version } }));
   } catch (_) {}

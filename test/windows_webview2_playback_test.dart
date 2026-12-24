@@ -635,6 +635,18 @@ void main() {
       // and rejects disallowed actions (http.fetch).
       view.fakeController.evaluatedScripts.clear();
       await tester.runAsync(() async {
+        Future<void> waitForReply(String requestId) async {
+          final elapsed = Stopwatch()..start();
+          while (!view.fakeController.evaluatedScripts.any(
+            (script) => script.contains('"$requestId"'),
+          )) {
+            if (elapsed.elapsed > const Duration(seconds: 5)) {
+              fail('Timed out waiting for bridge reply $requestId');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        }
+
         await view.invokeBridgeHandler(
           jsonEncode(<String, dynamic>{
             'capability': capability,
@@ -643,7 +655,7 @@ void main() {
             'params': <String, dynamic>{'key': 'counter', 'value': 7},
           }),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitForReply('req-set-1');
         await view.invokeBridgeHandler(
           jsonEncode(<String, dynamic>{
             'capability': capability,
@@ -652,7 +664,7 @@ void main() {
             'params': <String, dynamic>{'key': 'counter'},
           }),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitForReply('req-get-1');
         await view.invokeBridgeHandler(
           jsonEncode(<String, dynamic>{
             'capability': capability,
@@ -661,7 +673,7 @@ void main() {
             'params': <String, dynamic>{'url': 'https://api.example.com/data'},
           }),
         );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await waitForReply('req-denied-1');
       });
 
       expect(
