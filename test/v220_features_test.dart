@@ -10,6 +10,8 @@ import 'package:whysignage_player/features/player/interactive_controller.dart';
 import 'package:whysignage_player/features/player/zone_player.dart';
 import 'package:whysignage_player/features/wayfinder/wayfinder_view.dart';
 
+import 'support/temporary_files.dart';
+
 void main() {
   testWidgets(
       'ZonePlayer WayfinderView records wayfinder_route analytics on POI selection and resets locale/search/accessible filter on inactivity',
@@ -188,6 +190,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
       ctrl.dispose();
+      await drainWidgetFileWrites(tester);
       await tester.runAsync(() async {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         if (await tmp.exists()) {
