@@ -103,7 +103,7 @@ jobs:
       - run: |
           PLAYER_VER="${GITHUB_REF_NAME#v}"
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libmpv-dev mpv
           cargo build --manifest-path native/whysignage_pqc_ffi/Cargo.toml --release
           flutter pub get
           flutter build linux --release --dart-define=WHYSIGNAGE_PLAYER_VERSION="$PLAYER_VER" --dart-define=WHYSIGNAGE_MIN_CORE_VERSION=2.52.0
