@@ -134,6 +134,11 @@ class OfflineCache {
     await _ensureIndexLoaded();
   }
 
+  // Multiple manifest entries can refer to the same stored blob.
+  // Keep malformed references in the denominator so they cannot imply sync.
+  static Set<String> telemetryHashes(Iterable<String> hashes) =>
+      hashes.map((hash) => hash.trim().toLowerCase()).toSet();
+
   String _normHash(String sha256Hex) => sha256Hex.trim().toLowerCase();
 
   File blobFileFor(String sha256Hex) {

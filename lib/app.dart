@@ -1043,9 +1043,12 @@ class _WhySignageAppState extends State<WhySignageApp> {
 
       final sw = Stopwatch()..start();
       final localNow = DateTime.now();
-      final totalAssets = _manifest?.assets.length ?? 0;
+      final hashes = OfflineCache.telemetryHashes(
+        _manifest?.assets.map((a) => a.sha256Hash) ?? const <String>[],
+      );
+      final totalAssets = hashes.length;
       final cachedAssets = (_cache != null && totalAssets > 0)
-          ? await _cache!.countVerifiedBlobs(_manifest!.assets.map((a) => a.sha256Hash))
+          ? await _cache!.countVerifiedBlobs(hashes)
           : 0;
       final cacheStatus = totalAssets == 0
           ? 'empty'
