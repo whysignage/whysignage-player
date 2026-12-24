@@ -199,6 +199,14 @@ class MainFlutterWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
 
   override func awakeFromNib() {
+    #if DEBUG
+    // Native unit tests use the app as a host only. Avoid starting a player
+    // or loading a paired device identity during the test run.
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+      super.awakeFromNib()
+      return
+    }
+    #endif
     let project = FlutterDartProject()
     let cliArgs = Array(CommandLine.arguments.dropFirst())
     project.dartEntrypointArguments = cliArgs
@@ -298,6 +306,34 @@ class MainFlutterWindow: NSWindow {
             self.isCursorHidden = true
           }
           result(true)
+        }
+      } else if call.method == "compositeWebViewSnapshots" {
+        let args = call.arguments as? [String: Any] ?? [:]
+        let pngTyped = args["flutter_png"] as? FlutterStandardTypedData
+        let pngData = pngTyped?.data ?? (args["flutter_png"] as? Data)
+        let boundaryDict = args["boundary_rect"] as? [String: Any] ?? [:]
+        let pixelRatio = CGFloat((args["pixel_ratio"] as? NSNumber)?.doubleValue ?? 1.0)
+        guard let basePng = pngData, !basePng.isEmpty else {
+          result(nil)
+          return
+        }
+        guard let boundary = MacWebViewSnapshotCompositor.BoundaryRect.from(dictionary: boundaryDict) else {
+          result(FlutterStandardTypedData(bytes: basePng))
+          return
+        }
+        DispatchQueue.main.async { [weak flutterViewController] in
+          guard let rootView = flutterViewController?.view else {
+            result(FlutterStandardTypedData(bytes: basePng))
+            return
+          }
+          MacWebViewSnapshotCompositor.compositeVisibleWebViews(
+            basePngData: basePng,
+            rootView: rootView,
+            boundary: boundary,
+            pixelRatio: pixelRatio
+          ) { composited in
+            result(FlutterStandardTypedData(bytes: composited))
+          }
         }
       } else {
         result(FlutterMethodNotImplemented)
