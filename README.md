@@ -45,6 +45,9 @@
 ## Quick Start (Development & Testing)
 
 ```bash
+# Linux desktop build prerequisites (Debian / Ubuntu 24.04+):
+# sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libmpv-dev mpv
+
 # 1. Build & test the native Rust Hybrid PQC v2 FFI library (requires Rust toolchain)
 cd native/whysignage_pqc_ffi && cargo test && cargo build --release && cd ../..
 
@@ -55,7 +58,8 @@ flutter pub get
 flutter analyze
 flutter test
 
-# Launch the Linux multi-zone PoC:
+# Build or launch on Linux Desktop (WebKitGTK 4.1 offscreen texture WebView + media_kit):
+flutter build linux --release
 flutter run -d linux --dart-define=POC_LINUX=true
 ```
 

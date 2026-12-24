@@ -3,12 +3,14 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "signage_webview_plugin.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* main_window;
   FlMethodChannel* window_channel;
+  SignageWebviewManager* webview_manager;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -206,6 +208,8 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_control_method_call_cb, self, nullptr);
 
+  self->webview_manager = signage_webview_manager_new(fl_view_get_engine(view));
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -251,6 +255,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->webview_manager);
   g_clear_object(&self->window_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);

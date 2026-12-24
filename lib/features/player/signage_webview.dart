@@ -1,3 +1,4 @@
+import 'linux_webview_host.dart';
 import 'windows_webview_host.dart';
 
 import 'dart:async';
@@ -338,7 +339,7 @@ class _InAppWindowsSignageWebViewDriver implements WindowsSignageWebViewDriver {
 
 /// Store-Safe WebView adapter supporting whysignage:// allowlist interception,
 /// automatic WhySignage JS SDK injection, Windows WebView2 inline rendering,
-/// and Linux offscreen PoC fallback.
+/// and Linux WebKitGTK 4.1 isolated offscreen texture rendering.
 class SignageWebView extends StatefulWidget {
   static const String sdkScript = kWhySignageSdkJs;
 
@@ -350,6 +351,15 @@ class SignageWebView extends StatefulWidget {
   @visibleForTesting
   static WindowsSignageWebViewDriver Function()?
   windowsWebViewDriverFactoryOverride;
+
+  /// Test seam for exercising the Linux WebKitGTK 4.1 offscreen texture path on non-Linux hosts.
+  @visibleForTesting
+  static bool? debugIsLinuxOverride;
+
+  /// Test seam for overriding the Linux WebKitGTK 4.1 driver in headless widget tests.
+  @visibleForTesting
+  static LinuxSignageWebViewDriver Function()?
+  linuxWebViewDriverFactoryOverride;
 
   final String url;
   final String baseUrl;
@@ -972,6 +982,7 @@ class SignageWebView extends StatefulWidget {
 class _SignageWebViewState extends State<SignageWebView> {
   WebViewController? _controller;
   WindowsSignageWebViewDriver? _windowsDriver;
+  LinuxSignageWebViewDriver? _linuxDriver;
   StreamSubscription<Map<String, dynamic>>? _globalEventSub;
   Uri? _targetDocument;
   Uri? _trustedDocument;
@@ -981,13 +992,20 @@ class _SignageWebViewState extends State<SignageWebView> {
   bool get _isWindowsPlatform =>
       SignageWebView.debugIsWindowsOverride ?? Platform.isWindows;
 
+  bool get _isLinuxPlatform =>
+      !_isWindowsPlatform &&
+      (SignageWebView.debugIsLinuxOverride ?? Platform.isLinux);
+
   bool get _supportsWindowsWebView =>
       _isWindowsPlatform &&
       (SignageWebView.windowsWebViewDriverFactoryOverride != null ||
           inapp.InAppWebViewPlatform.instance != null);
 
+  bool get _supportsLinuxWebView => _isLinuxPlatform;
+
   bool get _supportsFlutterWebView =>
       !_isWindowsPlatform &&
+      !_isLinuxPlatform &&
       WebViewPlatform.instance != null &&
       (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
 
@@ -1046,6 +1064,13 @@ class _SignageWebViewState extends State<SignageWebView> {
     if (winDriver != null) {
       try {
         await winDriver.runJavaScript(js);
+      } catch (_) {}
+      return;
+    }
+    final linDriver = _linuxDriver;
+    if (linDriver != null) {
+      try {
+        await linDriver.runJavaScript(js);
       } catch (_) {}
     }
   }
@@ -1141,7 +1166,12 @@ class _SignageWebViewState extends State<SignageWebView> {
   }
 
   void _resolveJsBridge(String requestId, String? error, dynamic result) {
-    if ((_controller == null && _windowsDriver == null) || !mounted) return;
+    if ((_controller == null &&
+            _windowsDriver == null &&
+            _linuxDriver == null) ||
+        !mounted) {
+      return;
+    }
     final js =
         'window.__wsBridgeResolve && window.__wsBridgeResolve(${jsonEncode(requestId)}, ${jsonEncode(error)}, ${jsonEncode(result)});';
     unawaited(_runJavaScript(js));
@@ -1193,6 +1223,16 @@ class _SignageWebViewState extends State<SignageWebView> {
     final winDriver = _windowsDriver;
     if (winDriver != null) {
       await winDriver.loadUrl(target);
+      return;
+    }
+    final linDriver = _linuxDriver;
+    if (linDriver != null) {
+      final scope = _trustedDocument != null
+          ? LocalHtml5BundleServer.instance.contentIsolationScope(
+              _trustedDocument!,
+            )
+          : null;
+      await linDriver.loadUrl(target, trustedScopePrefix: scope);
     }
   }
 
@@ -1209,6 +1249,26 @@ class _SignageWebViewState extends State<SignageWebView> {
         unawaited(_loadCurrentTarget());
       } catch (_) {
         _windowsDriver = null;
+      }
+    } else if (_supportsLinuxWebView) {
+      try {
+        final factory = SignageWebView.linuxWebViewDriverFactoryOverride;
+        final driver = factory != null
+            ? factory()
+            : MethodChannelLinuxSignageWebViewDriver();
+        if (driver is MethodChannelLinuxSignageWebViewDriver) {
+          driver.attachOnUnavailable(() {
+            if (!mounted || !identical(_linuxDriver, driver)) return;
+            setState(() {
+              _linuxDriver = null;
+            });
+            driver.dispose();
+          });
+        }
+        _linuxDriver = driver;
+        unawaited(_loadCurrentTarget());
+      } catch (_) {
+        _linuxDriver = null;
       }
     } else if (_supportsFlutterWebView) {
       try {
@@ -1259,7 +1319,9 @@ class _SignageWebViewState extends State<SignageWebView> {
       }
     }
     _globalEventSub = SignageWebView._globalEventController.stream.listen((ev) {
-      if ((_controller == null && _windowsDriver == null) ||
+      if ((_controller == null &&
+              _windowsDriver == null &&
+              _linuxDriver == null) ||
           !mounted ||
           _bridgeCapability == null) {
         return;
@@ -1283,6 +1345,8 @@ class _SignageWebViewState extends State<SignageWebView> {
     );
     _windowsDriver?.dispose();
     _windowsDriver = null;
+    _linuxDriver?.dispose();
+    _linuxDriver = null;
     super.dispose();
   }
 
@@ -1291,7 +1355,8 @@ class _SignageWebViewState extends State<SignageWebView> {
     super.didUpdateWidget(oldWidget);
     final ctrl = _controller;
     final winDriver = _windowsDriver;
-    if (ctrl == null && winDriver == null) return;
+    final linDriver = _linuxDriver;
+    if (ctrl == null && winDriver == null && linDriver == null) return;
     if (oldWidget.sessionResetVersion != widget.sessionResetVersion) {
       unawaited(() async {
         if (ctrl != null) {
@@ -1309,6 +1374,14 @@ class _SignageWebViewState extends State<SignageWebView> {
             clearCookies: winDriver.clearCookies,
             scrollTo: winDriver.scrollTo,
             runJavaScript: winDriver.runJavaScript,
+          );
+        } else if (linDriver != null) {
+          await SignageWebView.performSessionCleanup(
+            clearCache: linDriver.clearCache,
+            clearLocalStorage: linDriver.clearLocalStorage,
+            clearCookies: linDriver.clearCookies,
+            scrollTo: linDriver.scrollTo,
+            runJavaScript: linDriver.runJavaScript,
           );
         }
         if (mounted) {
@@ -1350,7 +1423,26 @@ class _SignageWebViewState extends State<SignageWebView> {
       }
     }
 
-    // Linux Desktop offscreen texture / headless fallback representation (see docs/LINUX_POC.md).
+    final linDriver = _linuxDriver;
+    if (linDriver != null) {
+      try {
+        return IgnorePointer(
+          ignoring: !widget.interactive,
+          child: linDriver.buildView(
+            context: context,
+            onNavigationRequest: _isNavigationPermitted,
+            onPageStarted: _onPageStarted,
+            onPageFinished: _onPageFinished,
+            onBridgeMessage: _handleBridgeRawMessage,
+            onWebError: widget.onWebError,
+          ),
+        );
+      } catch (_) {
+        // Fall through to safe placeholder if Linux texture view construction fails.
+      }
+    }
+
+    // Headless widget test fallback representation when no native WebView backend is registered.
     return IgnorePointer(
       ignoring: !widget.interactive,
       child: Container(

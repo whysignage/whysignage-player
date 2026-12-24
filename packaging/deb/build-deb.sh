@@ -34,7 +34,7 @@ Section: video
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: WhySignage Team <maintainers@whysignage.com>
-Depends: libgtk-3-0, libmpv2 | libmpv1, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37
+Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, libwebkit2gtk-4.1-0
 Description: WhySignage Multi-Zone Open-Source Digital Signage Player
  Native Flutter & libmpv digital signage player with Zero-Trust Ed25519 pairing,
  offline CAS SHA-256 verification, and deterministic Epoch sync.
