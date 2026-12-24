@@ -50,10 +50,13 @@ double computeEffectiveZoneAudioVolume({
     return 0.0;
   }
   final baseEnabled = itemAudioOverride ?? zoneAudioEnabled;
-  final enabled =
-      interactiveMutedOverride != null ? !interactiveMutedOverride : baseEnabled;
-  final rawVol =
-      (interactiveVolumeOverride ?? zoneVolume).toDouble().clamp(0.0, 100.0);
+  final enabled = interactiveMutedOverride != null
+      ? !interactiveMutedOverride
+      : baseEnabled;
+  final rawVol = (interactiveVolumeOverride ?? zoneVolume).toDouble().clamp(
+    0.0,
+    100.0,
+  );
   final masterFactor = masterVolume.toDouble().clamp(0.0, 100.0) / 100.0;
   return enabled ? (rawVol * masterFactor) : 0.0;
 }
@@ -103,7 +106,9 @@ Future<String?> resolvePrebufferMediaTarget({
 }
 
 /// Parses a device plugin client widget URL (`/api/v1/device/plugins/{id}/assets/{entrypoint...}`).
-({String pluginId, String entrypoint})? parseDevicePluginAssetUrl(String? rawUrl) {
+({String pluginId, String entrypoint})? parseDevicePluginAssetUrl(
+  String? rawUrl,
+) {
   final trimmed = (rawUrl ?? '').trim();
   if (trimmed.isEmpty) return null;
   final parsed = Uri.tryParse(trimmed);
@@ -227,7 +232,8 @@ class ZonePlayer extends StatefulWidget {
   final void Function(String error)? onDecodeError;
   final void Function(String error)? onWebError;
   final Future<void> Function(Uri uri)? onBeaconUrl;
-  final void Function(String zoneId, bool audioActive)? onZoneAudioActiveChanged;
+  final void Function(String zoneId, bool audioActive)?
+  onZoneAudioActiveChanged;
 
   const ZonePlayer({
     super.key,
@@ -268,7 +274,11 @@ class ZonePlayer extends StatefulWidget {
   });
 
   /// Returns true when the asset is an SVG graphic based on MIME type, original filename, or file path.
-  static bool isSvgMedia({String? mimeType, String? filename, String? filePath}) {
+  static bool isSvgMedia({
+    String? mimeType,
+    String? filename,
+    String? filePath,
+  }) {
     final mime = (mimeType ?? '').trim().toLowerCase();
     if (mime.contains('svg')) return true;
     if ((filename ?? '').trim().toLowerCase().endsWith('.svg')) return true;
@@ -373,7 +383,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
               if (mounted && slotIdx == _activeVideoSlot) {
                 final badId = _activeMediaId;
                 final pl = widget.playlist;
-                if (badId != null && badId.isNotEmpty && pl != null && pl.items.length > 1) {
+                if (badId != null &&
+                    badId.isNotEmpty &&
+                    pl != null &&
+                    pl.items.length > 1) {
                   _quarantinedMediaIds.add(badId);
                   _localLoopIndex++;
                   _localItemStartedAt = null;
@@ -405,15 +418,23 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     }
     _syncSchedule();
-    _tickTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _syncSchedule());
-    _pdfPageTimer = Timer.periodic(const Duration(seconds: 5), (_) => _advancePdfIfIdle());
+    _tickTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _syncSchedule(),
+    );
+    _pdfPageTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _advancePdfIfIdle(),
+    );
   }
 
   String _playlistSignature(PlaylistSpec? pl) {
     if (pl == null) return '';
     final itemsSig = pl.items
-        .map((it) =>
-            '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.clockConfig?.toJson() ?? ''}:${it.scheduleRule?.toJson() ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}')
+        .map(
+          (it) =>
+              '${it.id}:${it.mediaId ?? ''}:${it.url ?? ''}:${it.dataSourceId ?? ''}:${it.widgetLayout}:${it.widgetTitle ?? ''}:${it.wayfinderBuildingId ?? ''}:${it.clockConfig?.toJson() ?? ''}:${it.scheduleRule?.toJson() ?? ''}:${it.durationMs}:${it.infinite}:${it.order}:${it.transition}:${it.transitionDirection}:${it.transitionOverride}:${it.audioEnabled}',
+        )
         .join(',');
     return '${pl.id}|${pl.syncEnabled}|${pl.epochAnchorMs}|${pl.defaultTransition}|${pl.defaultTransitionDirection}|$itemsSig';
   }
@@ -432,10 +453,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
       _applyAudio();
     }
     final activeId = _activeMediaId;
-    final oldAssetChroma = activeId != null ? oldWidget.assetsById[activeId]?.chromaKey : null;
+    final oldAssetChroma = activeId != null
+        ? oldWidget.assetsById[activeId]?.chromaKey
+        : null;
     final newAsset = activeId != null ? widget.assetsById[activeId] : null;
     final chromaChanged = oldAssetChroma != newAsset?.chromaKey;
-    final zoneVisualChanged = oldWidget.zone.fit != widget.zone.fit ||
+    final zoneVisualChanged =
+        oldWidget.zone.fit != widget.zone.fit ||
         oldWidget.zone.background != widget.zone.background;
 
     if (chromaChanged || zoneVisualChanged) {
@@ -458,22 +482,27 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     final scheduleChanged =
-        _playlistSignature(oldWidget.playlist) != _playlistSignature(widget.playlist) ||
+        _playlistSignature(oldWidget.playlist) !=
+            _playlistSignature(widget.playlist) ||
         !listEquals(oldWidget.zoneOverrides, widget.zoneOverrides) ||
         oldWidget.dataSourcesById.length != widget.dataSourcesById.length ||
         (_activeDataSourceId != null &&
             oldWidget.dataSourcesById[_activeDataSourceId]?.syncedAt !=
                 widget.dataSourcesById[_activeDataSourceId]?.syncedAt);
-    final envelopeChanged = !identical(oldWidget.signedEnvelope, widget.signedEnvelope) &&
-        ((oldWidget.signedEnvelope == null) != (widget.signedEnvelope == null) ||
+    final envelopeChanged =
+        !identical(oldWidget.signedEnvelope, widget.signedEnvelope) &&
+        ((oldWidget.signedEnvelope == null) !=
+                (widget.signedEnvelope == null) ||
             (oldWidget.signedEnvelope != null &&
                 widget.signedEnvelope != null &&
                 jsonEncode(oldWidget.signedEnvelope!.toJson()) !=
                     jsonEncode(widget.signedEnvelope!.toJson())));
-    final authChanged = envelopeChanged ||
+    final authChanged =
+        envelopeChanged ||
         !listEquals(oldWidget.pinnedServerPubKey, widget.pinnedServerPubKey) ||
         oldWidget.pinnedServerKeyId != widget.pinnedServerKeyId ||
-        oldWidget.pinnedServerPubMldsa65B64u != widget.pinnedServerPubMldsa65B64u ||
+        oldWidget.pinnedServerPubMldsa65B64u !=
+            widget.pinnedServerPubMldsa65B64u ||
         oldWidget.minCryptoProfile != widget.minCryptoProfile ||
         oldWidget.matchdayClient != widget.matchdayClient;
     if (scheduleChanged || authChanged) {
@@ -487,7 +516,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
         _localLoopIndex = 0;
         _localItemStartedAt = null;
       }
-      final matchdayAffected = _activeType == 'matchday' ||
+      final matchdayAffected =
+          _activeType == 'matchday' ||
           _activeType == 'matchday_blocked' ||
           _activeMatchdayId != null ||
           _loadingKey != null;
@@ -534,7 +564,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   void _reconfigurePdfTimer() {
-    final sec = computePdfAutoAdvanceSeconds(
+    final sec =
+        computePdfAutoAdvanceSeconds(
           itemDurationMs: _displayedItem?.durationMs ?? 0,
           pageCount: _pdfPageCount > 0
               ? _pdfPageCount
@@ -569,9 +600,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   void _advancePdfIfIdle() {
-    if (_activeType != 'pdf' || _activeInteractive || !_pdfController.isReady) return;
+    if (_activeType != 'pdf' || _activeInteractive || !_pdfController.isReady) {
+      return;
+    }
     if (_pdfLastManualTouchAt != null &&
-        DateTime.now().difference(_pdfLastManualTouchAt!) < const Duration(seconds: 15)) {
+        DateTime.now().difference(_pdfLastManualTouchAt!) <
+            const Duration(seconds: 15)) {
       return;
     }
     final total = _pdfController.pageCount;
@@ -594,10 +628,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
       zoneAudioEnabled: widget.zone.audioEnabled,
       zoneVolume: widget.zone.volume,
       masterVolume: widget.masterVolume,
-      interactiveMutedOverride:
-          widget.interactiveController?.muteOverrideFor(widget.zone.id),
-      interactiveVolumeOverride:
-          widget.interactiveController?.volumeOverrideFor(widget.zone.id),
+      interactiveMutedOverride: widget.interactiveController?.muteOverrideFor(
+        widget.zone.id,
+      ),
+      interactiveVolumeOverride: widget.interactiveController
+          ?.volumeOverrideFor(widget.zone.id),
     );
   }
 
@@ -629,8 +664,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
             '0x${((c.r * 255).round()).toRadixString(16).padLeft(2, '0')}${((c.g * 255).round()).toRadixString(16).padLeft(2, '0')}${((c.b * 255).round()).toRadixString(16).padLeft(2, '0')}';
         final sim = ck.tolerance.clamp(0.01, 0.99).toStringAsFixed(2);
         final blend = ck.softness.clamp(0.0, 0.5).toStringAsFixed(2);
-        unawaited((player.platform as dynamic)
-            .setProperty('vf', 'lavfi=[format=rgba,colorkey=$hex:$sim:$blend]'));
+        unawaited(
+          (player.platform as dynamic).setProperty(
+            'vf',
+            'lavfi=[format=rgba,colorkey=$hex:$sim:$blend]',
+          ),
+        );
       } else {
         unawaited((player.platform as dynamic).setProperty('vf', ''));
       }
@@ -641,12 +680,15 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final targets = <String>{
       for (final u in asset.impressionUrls)
         if (u.trim().isNotEmpty) u.trim(),
-      if (asset.nurl != null && asset.nurl!.trim().isNotEmpty) asset.nurl!.trim(),
+      if (asset.nurl != null && asset.nurl!.trim().isNotEmpty)
+        asset.nurl!.trim(),
     };
     if (targets.isEmpty) return;
     for (final raw in targets) {
       final uri = Uri.tryParse(raw);
-      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) continue;
+      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+        continue;
+      }
       if (widget.onBeaconUrl != null) {
         unawaited(widget.onBeaconUrl!(uri).catchError((_) {}));
       } else {
@@ -662,7 +704,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   void _flushActivePop() {
-    if (widget.popRecorder == null || _itemStartedAt == null || _activeMediaId == null) {
+    if (widget.popRecorder == null ||
+        _itemStartedAt == null ||
+        _activeMediaId == null) {
       return;
     }
     final ended = DateTime.now().toUtc();
@@ -694,8 +738,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (firstInfIdx >= 0) {
       var prefixMs = 0;
       for (var i = 0; i < firstInfIdx; i++) {
-        prefixMs +=
-            activeItems[i].durationMs > 0 ? activeItems[i].durationMs : 10000;
+        prefixMs += activeItems[i].durationMs > 0
+            ? activeItems[i].durationMs
+            : 10000;
       }
       final elapsed = now.millisecondsSinceEpoch - pl.epochAnchorMs;
       if (firstInfIdx == 0 || elapsed < 0 || elapsed >= prefixMs) {
@@ -703,8 +748,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
       var cursor = 0;
       for (var i = 0; i < firstInfIdx; i++) {
-        final dur =
-            activeItems[i].durationMs > 0 ? activeItems[i].durationMs : 10000;
+        final dur = activeItems[i].durationMs > 0
+            ? activeItems[i].durationMs
+            : 10000;
         if (elapsed < cursor + dur) {
           final delayMs = ((cursor + dur) - elapsed).clamp(16, 60000) + 5;
           _boundaryTimer = Timer(Duration(milliseconds: delayMs), () {
@@ -719,7 +765,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     final syncItems = activeItems
-        .map((it) => SyncItem(id: it.id, durationMs: it.durationMs > 0 ? it.durationMs : 10000))
+        .map(
+          (it) => SyncItem(
+            id: it.id,
+            durationMs: it.durationMs > 0 ? it.durationMs : 10000,
+          ),
+        )
         .toList();
     final syncState = DeterministicSyncEngine.computePlaybackState(
       nowUtcMs: now.millisecondsSinceEpoch,
@@ -734,7 +785,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   Future<void> _syncSchedule({bool fromPlaylistUpdate = false}) async {
-    final now = DateTime.fromMillisecondsSinceEpoch(widget.clock.nowUtcMs(), isUtc: true);
+    final now = DateTime.fromMillisecondsSinceEpoch(
+      widget.clock.nowUtcMs(),
+      isUtc: true,
+    );
     final decision = PlaybackPriorityEngine.resolveZonePlayback(
       nowUtc: now,
       zoneId: widget.zone.id,
@@ -833,20 +887,22 @@ class _ZonePlayerState extends State<ZonePlayer> {
       }
     } else {
       final pl = widget.playlist!;
-      final activeItems = pl.items
-          .where(
-            (it) => PlaybackPriorityEngine.isPlaylistItemActive(
-              now,
-              it,
-              assetsById: widget.assetsById,
-            ),
-          )
-          .toList()
-        ..sort((a, b) => a.order.compareTo(b.order));
+      final activeItems =
+          pl.items
+              .where(
+                (it) => PlaybackPriorityEngine.isPlaylistItemActive(
+                  now,
+                  it,
+                  assetsById: widget.assetsById,
+                ),
+              )
+              .toList()
+            ..sort((a, b) => a.order.compareTo(b.order));
       if (activeItems.isEmpty) {
         _boundaryTimer?.cancel();
         _boundaryTimer = null;
-        if (mounted && (_activeType != 'fallback' || _displayedKey != 'fallback:empty')) {
+        if (mounted &&
+            (_activeType != 'fallback' || _displayedKey != 'fallback:empty')) {
           setState(() {
             _activeType = 'fallback';
             _displayedKey = 'fallback:empty';
@@ -878,11 +934,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
       if (item.mediaId != null && _quarantinedMediaIds.contains(item.mediaId)) {
         final replacement = activeItems.cast<PlaylistItemSpec?>().firstWhere(
-              (cand) =>
-                  cand != null &&
-                  (cand.mediaId == null || !_quarantinedMediaIds.contains(cand.mediaId)),
-              orElse: () => null,
-            );
+          (cand) =>
+              cand != null &&
+              (cand.mediaId == null ||
+                  !_quarantinedMediaIds.contains(cand.mediaId)),
+          orElse: () => null,
+        );
         if (replacement != null) {
           item = replacement;
         }
@@ -892,10 +949,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
       itemKey = item.type == 'databound'
           ? 'pl:${pl.id}:${item.id}:${item.dataSourceId ?? ''}:${item.widgetLayout}:${item.durationMs}$infSuffix'
           : item.type == 'wayfinder'
-              ? 'pl:${pl.id}:${item.id}:${item.wayfinderBuildingId ?? ''}:${item.durationMs}$infSuffix'
-              : item.type == 'clock'
-                  ? 'pl:${pl.id}:${item.id}:${item.clockConfig?.mode ?? 'analog'}:${item.clockConfig?.style ?? 'classic'}:${item.clockConfig?.timezone ?? 'local'}:${item.durationMs}$infSuffix'
-                  : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}$infSuffix';
+          ? 'pl:${pl.id}:${item.id}:${item.wayfinderBuildingId ?? ''}:${item.durationMs}$infSuffix'
+          : item.type == 'clock'
+          ? 'pl:${pl.id}:${item.id}:${item.clockConfig?.mode ?? 'analog'}:${item.clockConfig?.style ?? 'classic'}:${item.clockConfig?.timezone ?? 'local'}:${item.durationMs}$infSuffix'
+          : 'pl:${pl.id}:${item.id}:${item.mediaId ?? item.url ?? ''}:${item.durationMs}$infSuffix';
       mediaId = item.mediaId;
       type = item.type;
       url = item.url;
@@ -923,8 +980,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
       if (pl.syncEnabled &&
           ((_displayedKey != itemKey &&
-              !(_displayedKey?.startsWith('$itemKey:plugin:') ?? false)) ||
-              _boundaryTimer == null || !_boundaryTimer!.isActive)) {
+                  !(_displayedKey?.startsWith('$itemKey:plugin:') ?? false)) ||
+              _boundaryTimer == null ||
+              !_boundaryTimer!.isActive)) {
         _scheduleExactSyncBoundary(now, pl, activeItems);
       }
     }
@@ -949,7 +1007,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
     // A widget's URL and playlist ID can remain constant after config or package
     // changes. Include its signed asset metadata in the playback identity.
     String? pluginRevision;
-    final activePluginRef = type == 'web' ? parseDevicePluginAssetUrl(url) : null;
+    final activePluginRef = type == 'web'
+        ? parseDevicePluginAssetUrl(url)
+        : null;
     if (activePluginRef != null) {
       final prefix = 'plugin-asset:${activePluginRef.pluginId}:';
       final tag = 'plugin:${activePluginRef.pluginId}';
@@ -957,11 +1017,15 @@ class _ZonePlayerState extends State<ZonePlayer> {
         (a) => a.id.startsWith(prefix) || a.tags.contains(tag),
       );
       if (matching.isEmpty) {
-        LocalHtml5BundleServer.instance.forgetPluginWidget(activePluginRef.pluginId);
+        LocalHtml5BundleServer.instance.forgetPluginWidget(
+          activePluginRef.pluginId,
+        );
       }
-      pluginRevision = pluginWidgetRevision(matching.map((a) => jsonEncode([
-        a.id, a.sha256Hash, a.pluginWidgetContext,
-      ])));
+      pluginRevision = pluginWidgetRevision(
+        matching.map(
+          (a) => jsonEncode([a.id, a.sha256Hash, a.pluginWidgetContext]),
+        ),
+      );
       itemKey = '$itemKey:plugin:$pluginRevision';
     } else if (type == 'matchday') {
       const prefix = 'plugin-asset:$kMatchdayPluginId:';
@@ -970,9 +1034,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
         (a) => a.id.startsWith(prefix) || a.tags.contains(tag),
       );
       if (matching.isNotEmpty) {
-        pluginRevision = pluginWidgetRevision(matching.map((a) => jsonEncode([
-          a.id, a.sha256Hash, a.pluginWidgetContext,
-        ])));
+        pluginRevision = pluginWidgetRevision(
+          matching.map(
+            (a) => jsonEncode([a.id, a.sha256Hash, a.pluginWidgetContext]),
+          ),
+        );
         itemKey = '$itemKey:plugin:$pluginRevision';
       }
     }
@@ -997,8 +1063,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
         }
       } else if (resolvedItem != null &&
           (_displayedItem?.transition != resolvedItem.transition ||
-              _displayedItem?.transitionDirection != resolvedItem.transitionDirection ||
-              _displayedItem?.transitionOverride != resolvedItem.transitionOverride ||
+              _displayedItem?.transitionDirection !=
+                  resolvedItem.transitionDirection ||
+              _displayedItem?.transitionOverride !=
+                  resolvedItem.transitionOverride ||
               _activeItemAudioOverride != resolvedItem.audioEnabled)) {
         _displayedItem = resolvedItem;
         _activeItemAudioOverride = resolvedItem.audioEnabled;
@@ -1027,26 +1095,33 @@ class _ZonePlayerState extends State<ZonePlayer> {
         }
       }
       // K+1 pre-buffering even when the active zone is currently showing image/web/pdf
-      final standbyPlayer = _players.length > 1 ? _players[1 - _activeVideoSlot] : null;
+      final standbyPlayer = _players.length > 1
+          ? _players[1 - _activeVideoSlot]
+          : null;
       if (pl != null &&
           pl.syncEnabled &&
           _displayedItem?.infinite != true &&
           standbyPlayer != null &&
           pl.items.length > 1) {
-        final orderedItems = [...pl.items]
-            .where((it) => PlaybackPriorityEngine.isPlaylistItemActive(
-                  now,
-                  it,
-                  assetsById: widget.assetsById,
-                ))
-            .toList()
-          ..sort((a, b) => a.order.compareTo(b.order));
+        final orderedItems =
+            [...pl.items]
+                .where(
+                  (it) => PlaybackPriorityEngine.isPlaylistItemActive(
+                    now,
+                    it,
+                    assetsById: widget.assetsById,
+                  ),
+                )
+                .toList()
+              ..sort((a, b) => a.order.compareTo(b.order));
         if (orderedItems.length > 1) {
           final syncItems = orderedItems
-              .map((e) => SyncItem(
-                    id: e.id,
-                    durationMs: e.durationMs > 0 ? e.durationMs : 10000,
-                  ))
+              .map(
+                (e) => SyncItem(
+                  id: e.id,
+                  durationMs: e.durationMs > 0 ? e.durationMs : 10000,
+                ),
+              )
               .toList();
           final syncState = DeterministicSyncEngine.computePlaybackState(
             nowUtcMs: now.millisecondsSinceEpoch,
@@ -1128,7 +1203,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     File? resolvedFile;
     String? tamperErr;
-    final asset = (mediaId != null && mediaId.isNotEmpty) ? widget.assetsById[mediaId] : null;
+    final asset = (mediaId != null && mediaId.isNotEmpty)
+        ? widget.assetsById[mediaId]
+        : null;
 
     if (asset != null) {
       if (widget.gate != null &&
@@ -1144,9 +1221,13 @@ class _ZonePlayerState extends State<ZonePlayer> {
         } on TamperDetectedException catch (e) {
           _quarantinedMediaIds.add(asset.id);
           widget.onTamperDetected?.call(e.event, asset);
-          final hasAlternative = widget.playlist != null &&
-              widget.playlist!.items.any((it) =>
-                  it.mediaId == null || !_quarantinedMediaIds.contains(it.mediaId));
+          final hasAlternative =
+              widget.playlist != null &&
+              widget.playlist!.items.any(
+                (it) =>
+                    it.mediaId == null ||
+                    !_quarantinedMediaIds.contains(it.mediaId),
+              );
           if (hasAlternative) {
             _loadingKey = null;
             if (mounted && gen == _syncGeneration) {
@@ -1154,7 +1235,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
             }
             return;
           }
-          tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
+          tamperErr =
+              'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
           resolvedFile = null;
         } catch (_) {
           resolvedFile = null;
@@ -1246,13 +1328,15 @@ class _ZonePlayerState extends State<ZonePlayer> {
             }
           } on TamperDetectedException catch (e) {
             widget.onTamperDetected?.call(e.event, pAsset);
-            tamperErr = 'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
+            tamperErr =
+                'Integrità bloccata (TAMPER_DETECTED): ${e.event.assetId}';
             break;
           } catch (_) {
             // Skip missing offline cache file; fallback to direct/authenticated endpoint if online
           }
         }
-        if (tamperErr == null && verifiedFiles.containsKey(pluginRef.entrypoint)) {
+        if (tamperErr == null &&
+            verifiedFiles.containsKey(pluginRef.entrypoint)) {
           try {
             url = await LocalHtml5BundleServer.instance.preparePluginWidgetUrl(
               pluginRef.pluginId,
@@ -1273,7 +1357,11 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (!preparedPluginCache && pluginRevision != null && url != null) {
       final original = Uri.tryParse(url);
       if (original != null) {
-        url = localPluginWidgetUri(original, original, pluginRevision).toString();
+        url = localPluginWidgetUri(
+          original,
+          original,
+          pluginRevision,
+        ).toString();
       }
     }
     if (type == 'web' && url != null && url.startsWith('/api/v1/device/')) {
@@ -1281,7 +1369,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     final isWhepStream =
-        type == 'stream' && url != null && LocalHtml5BundleServer.isWhepStreamUrl(url);
+        type == 'stream' &&
+        url != null &&
+        LocalHtml5BundleServer.isWhepStreamUrl(url);
     if (isWhepStream) {
       url = await LocalHtml5BundleServer.instance.buildWhepPlayerUrl(url);
     }
@@ -1289,15 +1379,21 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (!mounted || gen != _syncGeneration) return;
 
     final isNextVideoLike =
-        type == 'video' || (type == 'stream' && !isWhepStream) || type == 'audio';
-    final wasVideoLike = previousType == 'video' || previousType == 'stream' || previousType == 'audio';
+        type == 'video' ||
+        (type == 'stream' && !isWhepStream) ||
+        type == 'audio';
+    final wasVideoLike =
+        previousType == 'video' ||
+        previousType == 'stream' ||
+        previousType == 'audio';
     final nextSlot = (_players.length > 1 && isNextVideoLike)
         ? (_prebufferedKey == itemKey && _prebufferedSlot >= 0
-            ? _prebufferedSlot
-            : (wasVideoLike ? (1 - previousSlot) : previousSlot))
+              ? _prebufferedSlot
+              : (wasVideoLike ? (1 - previousSlot) : previousSlot))
         : previousSlot;
 
-    final animMs = zoneTransitionDuration(resolvedTransition.type).inMilliseconds;
+    final animMs = zoneTransitionDuration(resolvedTransition.type)
+        .inMilliseconds;
     _outgoingPauseTimer?.cancel();
     if (_players.isNotEmpty && wasVideoLike) {
       // Mute outgoing video slot immediately while keeping its frame visible for the cross-transition
@@ -1314,7 +1410,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
     if (isNextVideoLike && _players.isNotEmpty) {
       final targetPlayer = _players[nextSlot];
       final mediaTarget = resolvedFile?.path ?? url;
-      final alreadyPrebuffered = _prebufferedKey == itemKey &&
+      final alreadyPrebuffered =
+          _prebufferedKey == itemKey &&
           _prebufferedSlot == nextSlot &&
           _prebufferedTarget == mediaTarget;
       _prebufferedKey = null;
@@ -1336,7 +1433,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
           await targetPlayer.open(Media(mediaTarget), play: true);
           if (!mounted || gen != _syncGeneration) return;
           if (type == 'video') {
-            await targetPlayer.seek(Duration(milliseconds: seekMs > 250 ? seekMs : 0));
+            await targetPlayer.seek(
+              Duration(milliseconds: seekMs > 250 ? seekMs : 0),
+            );
           }
         }
         if (type != 'audio' && (targetPlayer.state.width ?? 0) <= 0) {
@@ -1382,11 +1481,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
   }
 
   BoxFit _resolveBoxFit() {
-    final fitMode = (widget.zone.hasExplicitFit
-            ? widget.zone.fit
-            : (widget.inheritedFit ?? widget.zone.fit))
-        .trim()
-        .toLowerCase();
+    final fitMode =
+        (widget.zone.hasExplicitFit
+                ? widget.zone.fit
+                : (widget.inheritedFit ?? widget.zone.fit))
+            .trim()
+            .toLowerCase();
     switch (fitMode) {
       case 'contain':
         return BoxFit.contain;
@@ -1418,7 +1518,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
   Widget _buildActiveChild(BoxFit boxFit) {
     final pl = widget.playlist;
     final hasOverrides = widget.zoneOverrides.isNotEmpty;
-    if ((pl == null || pl.items.isEmpty) && !hasOverrides && _displayedKey == null) {
+    if ((pl == null || pl.items.isEmpty) &&
+        !hasOverrides &&
+        _displayedKey == null) {
       return const SizedBox.shrink();
     }
 
@@ -1436,7 +1538,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     switch (_activeType) {
       case 'stream':
-        if (_activeUrl != null && _activeUrl!.contains('/__whysignage_whep.html')) {
+        if (_activeUrl != null &&
+            _activeUrl!.contains('/__whysignage_whep.html')) {
           return SignageWebView(
             url: _activeUrl!,
             baseUrl: widget.pwaBaseUrl,
@@ -1449,17 +1552,23 @@ class _ZonePlayerState extends State<ZonePlayer> {
         continue videoCase;
       videoCase:
       case 'video':
-        final controller =
-            _videoControllers.length > _activeVideoSlot ? _videoControllers[_activeVideoSlot] : null;
+        final controller = _videoControllers.length > _activeVideoSlot
+            ? _videoControllers[_activeVideoSlot]
+            : null;
         final videoWidget = controller != null
             ? Video(
-                key: ValueKey('video-slot-$_activeVideoSlot-${_displayedKey ?? ''}'),
+                key: ValueKey(
+                  'video-slot-$_activeVideoSlot-${_displayedKey ?? ''}',
+                ),
                 controller: controller,
                 fit: boxFit,
                 fill: Colors.transparent,
                 controls: NoVideoControls,
               )
-            : _ZonePlaceholder(title: widget.zone.name, subtitle: 'Video: ${_displayedKey ?? ''}');
+            : _ZonePlaceholder(
+                title: widget.zone.name,
+                subtitle: 'Video: ${_displayedKey ?? ''}',
+              );
         return ChromaKeyFilter(
           chromaKey: _activeAsset?.chromaKey,
           fit: boxFit,
@@ -1470,7 +1579,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
         if (_verifiedFile != null) {
           final isSvg = ZonePlayer.isSvgMedia(
             mimeType: _activeAsset?.mimeType,
-            filename: _activeFilename.isNotEmpty ? _activeFilename : _activeAsset?.filename,
+            filename: _activeFilename.isNotEmpty
+                ? _activeFilename
+                : _activeAsset?.filename,
             filePath: _verifiedFile!.path,
           );
           if (isSvg) {
@@ -1502,7 +1613,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
         if (_verifiedFile == null) {
           return _ZonePlaceholder(
             title: widget.zone.name,
-            subtitle: AppLocalizations(widget.locale).tr('pdf_waiting_download'),
+            subtitle: AppLocalizations(widget.locale)
+                .tr('pdf_waiting_download'),
           );
         }
         final viewer = PdfViewer.file(
@@ -1595,7 +1707,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
           zoneId: widget.zone.id,
           interactive: _activeInteractive,
           allowedActions: effectiveAllowed,
-          sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
+          sessionResetVersion:
+              widget.interactiveController?.sessionResetVersion ?? 0,
           onBridgeRequest: widget.onBridgeRequest != null
               ? (action, params) {
                   if (action == 'ai.getTelemetry' ||
@@ -1603,7 +1716,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
                       action == 'ai.voice.recordStop' ||
                       action == 'ai.voice.ask' ||
                       action == 'sensors.getState' ||
-                      action == 'videowall.syncStatus') {
+                      action == 'videowall.syncStatus' ||
+                      action == 'audio.getNowPlaying') {
                     return widget.onBridgeRequest!(action, params);
                   }
                   return SignageWebView.handleDefaultBridgeRequest(
@@ -1640,12 +1754,15 @@ class _ZonePlayerState extends State<ZonePlayer> {
           locale: widget.locale,
         );
       case 'wayfinder':
-        final targetBldg = (_activeWayfinderBuildingId != null &&
-                widget.wayfinderBuildingsById.containsKey(_activeWayfinderBuildingId!))
+        final targetBldg =
+            (_activeWayfinderBuildingId != null &&
+                widget.wayfinderBuildingsById.containsKey(
+                  _activeWayfinderBuildingId!,
+                ))
             ? widget.wayfinderBuildingsById[_activeWayfinderBuildingId!]
             : (widget.wayfinderBuildingsById.isNotEmpty
-                ? widget.wayfinderBuildingsById.values.first
-                : null);
+                  ? widget.wayfinderBuildingsById.values.first
+                  : null);
         if (targetBldg == null) {
           final l10n = AppLocalizations(widget.locale);
           return _ZonePlaceholder(
@@ -1653,7 +1770,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
             subtitle: l10n.tr('wayfinder_waiting_sync'),
           );
         }
-        final kioskNodeId = targetBldg.nodes
+        final kioskNodeId =
+            targetBldg.nodes
                 .where((n) => n.kind == 'kiosk')
                 .map((n) => n.id)
                 .firstOrNull ??
@@ -1665,7 +1783,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
           locale: widget.locale,
           cache: widget.gate?.cache,
           onLocaleChanged: widget.interactiveController?.setLocale,
-          sessionResetVersion: widget.interactiveController?.sessionResetVersion ?? 0,
+          sessionResetVersion:
+              widget.interactiveController?.sessionResetVersion ?? 0,
           onInteraction: () => widget.interactiveController?.touchActivity(
             zoneId: widget.zone.id,
             eventType: 'wayfinder_interact',
@@ -1713,7 +1832,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
       child: _buildActiveChild(boxFit),
     );
 
-    final Widget transitioned = (_activeType == 'matchday' ||
+    final Widget transitioned =
+        (_activeType == 'matchday' ||
             _activeType == 'matchday_blocked' ||
             _displayedKey == null)
         ? activeChild
@@ -1736,21 +1856,27 @@ class _ZonePlayerState extends State<ZonePlayer> {
                   final sz = (box != null && box.hasSize) ? box.size : null;
                   final w = (sz != null && sz.width > 0)
                       ? sz.width
-                      : (constraints.maxWidth.isFinite && constraints.maxWidth > 0
-                          ? constraints.maxWidth
-                          : (context.size?.width ?? 0));
+                      : (constraints.maxWidth.isFinite &&
+                                constraints.maxWidth > 0
+                            ? constraints.maxWidth
+                            : (context.size?.width ?? 0));
                   final h = (sz != null && sz.height > 0)
                       ? sz.height
-                      : (constraints.maxHeight.isFinite && constraints.maxHeight > 0
-                          ? constraints.maxHeight
-                          : (context.size?.height ?? 0));
+                      : (constraints.maxHeight.isFinite &&
+                                constraints.maxHeight > 0
+                            ? constraints.maxHeight
+                            : (context.size?.height ?? 0));
                   double? xNorm;
                   double? yNorm;
                   if (w > 0 && h > 0) {
-                    xNorm = (widget.zone.x + (event.localPosition.dx / w) * widget.zone.w)
-                        .clamp(0.0, 1.0);
-                    yNorm = (widget.zone.y + (event.localPosition.dy / h) * widget.zone.h)
-                        .clamp(0.0, 1.0);
+                    xNorm =
+                        (widget.zone.x +
+                                (event.localPosition.dx / w) * widget.zone.w)
+                            .clamp(0.0, 1.0);
+                    yNorm =
+                        (widget.zone.y +
+                                (event.localPosition.dy / h) * widget.zone.h)
+                            .clamp(0.0, 1.0);
                   }
                   widget.interactiveController?.touchActivity(
                     zoneId: widget.zone.id,
@@ -1794,13 +1920,19 @@ class _ZonePlaceholder extends StatelessWidget {
           children: [
             Icon(
               isWarning ? Icons.gpp_bad : Icons.play_circle_outline,
-              color: isWarning ? const Color(0xFFFCA5A5) : const Color(0xFF818CF8),
+              color: isWarning
+                  ? const Color(0xFFFCA5A5)
+                  : const Color(0xFF818CF8),
               size: 28,
             ),
             const SizedBox(height: 6),
             Text(
               title,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 4),

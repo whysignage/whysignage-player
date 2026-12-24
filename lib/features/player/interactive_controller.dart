@@ -5,7 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/analytics/pop_recorder.dart';
 
 typedef SessionResetCallback = Future<void> Function();
-typedef CustomEventCallback = void Function(String zoneId, String name, String meta);
+typedef CustomEventCallback = void Function(
+  String zoneId,
+  String name,
+  String meta,
+);
 
 /// Manages interactive whysignage:// deeplink actions, locale switching, and inactivity auto-reset.
 class InteractiveController extends ChangeNotifier {
@@ -70,8 +74,8 @@ class InteractiveController extends ChangeNotifier {
     }
     final normalizedRet =
         (returnTemplateId != null && returnTemplateId.trim().isNotEmpty)
-            ? returnTemplateId.trim()
-            : null;
+        ? returnTemplateId.trim()
+        : null;
     if (normalizedRet != this.returnTemplateId) {
       this.returnTemplateId = normalizedRet;
       changed = true;
@@ -124,7 +128,9 @@ class InteractiveController extends ChangeNotifier {
         (allowedActions.contains('kv') ||
             allowedActions.contains('kv.*') ||
             allowedActions.contains('storage') ||
-            allowedActions.contains('storage.*'))) {
+            allowedActions.contains('storage.*') ||
+            allowedActions.contains('storage.kv') ||
+            allowedActions.contains('kv.storage'))) {
       return true;
     }
     if ((actionKey == 'http' ||
@@ -206,7 +212,9 @@ class InteractiveController extends ChangeNotifier {
         if (id.isNotEmpty) {
           _activeTemplateOverrideId = id;
         }
-        final customTimeout = int.tryParse(uri.queryParameters['timeout'] ?? '');
+        final customTimeout = int.tryParse(
+          uri.queryParameters['timeout'] ?? '',
+        );
         if (customTimeout != null && customTimeout > 0) {
           _sessionTimeoutOverrideSec = customTimeout;
         }
@@ -224,20 +232,21 @@ class InteractiveController extends ChangeNotifier {
         }
         break;
       case 'locale.set':
-        final lang = uri.queryParameters['lang'] ??
+        final lang =
+            uri.queryParameters['lang'] ??
             uri.queryParameters['loc'] ??
             defaultLocale;
         _activeLocale = lang;
         break;
       case 'wayfinder.open':
-        final bldgId = uri.queryParameters['building'] ??
+        final bldgId =
+            uri.queryParameters['building'] ??
             uri.queryParameters['id'] ??
             'default';
         _activeWayfinderBuildingId = bldgId;
-        final dest = (uri.queryParameters['dest'] ??
-                uri.queryParameters['to'] ??
-                '')
-            .trim();
+        final dest =
+            (uri.queryParameters['dest'] ?? uri.queryParameters['to'] ?? '')
+                .trim();
         _activeWayfinderDestId = dest.isEmpty ? null : dest;
         break;
       case 'event.emit':
@@ -260,8 +269,8 @@ class InteractiveController extends ChangeNotifier {
           final meta = uri.queryParameters.isEmpty
               ? ''
               : uri.queryParameters.entries
-                  .map((e) => '${e.key}=${e.value}')
-                  .join('&');
+                    .map((e) => '${e.key}=${e.value}')
+                    .join('&');
           onCustomEvent?.call(sourceZoneId, actionKey, meta);
         }
         break;
@@ -299,8 +308,8 @@ class InteractiveController extends ChangeNotifier {
     _zoneVolumeOverrides.clear();
     _activeTemplateOverrideId =
         (returnTemplateId != null && returnTemplateId!.isNotEmpty)
-            ? returnTemplateId
-            : null;
+        ? returnTemplateId
+        : null;
     _activeWayfinderBuildingId = null;
     _activeWayfinderDestId = null;
     _sessionTimeoutOverrideSec = null;
