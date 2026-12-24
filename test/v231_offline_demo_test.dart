@@ -1,6 +1,7 @@
 import 'memory_identity_vault.dart';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -144,6 +145,71 @@ void main() {
 
     await verifyViewport(const Size(1280, 720));
     await verifyViewport(const Size(390, 844));
+  });
+
+  testWidgets('Offline demo supports TV arrows and OK from entry to exit', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('ws_demo_dpad_test_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var exits = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OfflineDemoScreen(
+          localeCode: 'it',
+          enableMediaKit: false,
+          cacheDirectory: directory,
+          onExit: () => exits++,
+        ),
+      ),
+    );
+    await _pumpUntilFound(tester, find.text('Selezione del Giorno'));
+    expect(
+      Focus.of(tester.element(find.text('Caffetteria & Retail'))).hasFocus,
+      isTrue,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      Focus.of(tester.element(find.text('Lobby Aziendale'))).hasFocus,
+      isTrue,
+    );
+    final lobbyButton = tester.widget<TextButton>(find.widgetWithText(
+      TextButton,
+      'Lobby Aziendale',
+    ));
+    expect(
+      lobbyButton.style!.side!.resolve({WidgetState.focused}),
+      const BorderSide(color: Colors.white, width: 2),
+    );
+    expect(lobbyButton.style!.side!.resolve({})!.color, isNot(Colors.white));
+    expect(find.text('Selezione del Giorno'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await _pumpUntilFound(tester, find.text('Sale Riunioni Oggi'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await _pumpUntilFound(tester, find.text('Selezione del Giorno'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      Focus.of(tester.element(find.text('Esci dalla Demo'))).hasFocus,
+      isTrue,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(exits, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('WhySignageApp transitions between OnboardingScreen and OfflineDemoScreen cleanly',
