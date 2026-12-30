@@ -220,9 +220,10 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-                "getCodecCapabilities" -> {
+                "getCodecCapabilities", "supportsHevc" -> {
                     val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
                     var hevcHw = false
+                    var hevcUhd = false
                     var av1Hw = false
                     for (info in list.codecInfos) {
                         if (info.isEncoder) continue
@@ -233,11 +234,25 @@ class MainActivity : FlutterActivity() {
                         }
                         if (!isHw) continue
                         for (t in info.supportedTypes) {
-                            if (t.equals("video/hevc", ignoreCase = true)) hevcHw = true
+                            if (t.equals("video/hevc", ignoreCase = true)) {
+                                hevcHw = true
+                                // The server uses supports_hevc for the UHD variant.
+                                // A decoder limited to Full HD must not opt in.
+                                if (call.method == "supportsHevc" && !hevcUhd) {
+                                    hevcUhd = runCatching {
+                                        val video = info.getCapabilitiesForType(t).videoCapabilities
+                                        video?.areSizeAndRateSupported(3840, 2160, 30.0) == true
+                                    }.getOrDefault(false)
+                                }
+                            }
                             if (t.equals("video/av01", ignoreCase = true)) av1Hw = true
                         }
                     }
-                    result.success(mapOf("hevc_hw" to hevcHw, "av1_hw" to av1Hw))
+                    if (call.method == "supportsHevc") {
+                        result.success(hevcUhd)
+                    } else {
+                        result.success(mapOf("hevc_hw" to hevcHw, "av1_hw" to av1Hw))
+                    }
                 }
                 "getPlatformDetails" -> {
                     val pm = packageManager
