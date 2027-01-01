@@ -202,6 +202,11 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
+    if (Platform.isAndroid || Platform.isMacOS || Platform.isWindows) {
+      expect(Focus.of(tester.element(find.text('This easy · EN'))).hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+    }
     expect(
       Focus.of(tester.element(find.text('Esci dalla Demo'))).hasFocus,
       isTrue,

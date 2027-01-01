@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_localizations.dart';
@@ -8,9 +9,9 @@ import '../../core/sync/ntp_clock.dart';
 import '../../core/ui/tv_focus_wrapper.dart';
 import '../player/multizone_stage.dart';
 import 'offline_demo_catalog.dart';
+import 'spot_screen.dart';
 
-/// Full-screen, zero-network multizone showcase designed for App Review and instant
-/// first-launch evaluation on iOS, iPadOS, macOS, Android, Android TV, and Desktop.
+/// Local scenes work offline. The English spot downloads only on request.
 class OfflineDemoScreen extends StatefulWidget {
   final String localeCode;
   final bool enableMediaKit;
@@ -247,56 +248,86 @@ class _DemoFloatingToolbar extends StatelessWidget {
           ),
         ],
       ),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.end,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF10B981),
-                  shape: BoxShape.circle,
+      // Keep remote traversal deterministic when the toolbar wraps.
+      child: CallbackShortcuts(
+        bindings: {
+          SingleActivator(
+            l10n.isRtl
+                ? LogicalKeyboardKey.arrowLeft
+                : LogicalKeyboardKey.arrowRight,
+          ): () {
+            FocusManager.instance.primaryFocus?.nextFocus();
+          },
+          SingleActivator(
+            l10n.isRtl
+                ? LogicalKeyboardKey.arrowRight
+                : LogicalKeyboardKey.arrowLeft,
+          ): () {
+            FocusManager.instance.primaryFocus?.previousFocus();
+          },
+        },
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.end,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF10B981),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  l10n.tr('offline_demo_badge'),
+                  style: const TextStyle(
+                    color: Color(0xFFE2E8F0),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            _DemoToolbarButton(
+              key: const Key('demo-scene-cafe'),
+              label: l10n.tr('demo_scene_cafe'),
+              selected: scenario == OfflineDemoScenario.cafeRetail,
+              autofocus: initialScenario == OfflineDemoScenario.cafeRetail,
+              onPressed: () => onSelectScenario(OfflineDemoScenario.cafeRetail),
+            ),
+            _DemoToolbarButton(
+              key: const Key('demo-scene-corporate'),
+              label: l10n.tr('demo_scene_corporate'),
+              selected: scenario == OfflineDemoScenario.corporateLobby,
+              autofocus: initialScenario == OfflineDemoScenario.corporateLobby,
+              onPressed: () =>
+                  onSelectScenario(OfflineDemoScenario.corporateLobby),
+            ),
+            if (Platform.isAndroid || Platform.isMacOS || Platform.isWindows)
+              _DemoToolbarButton(
+                key: const Key('demo-this-easy'),
+                label: 'This easy · EN',
+                icon: Icons.download_rounded,
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SpotScreen(l10n: l10n),
+                  ),
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(
-                l10n.tr('offline_demo_badge'),
-                style: const TextStyle(
-                  color: Color(0xFFE2E8F0),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          _DemoToolbarButton(
-            key: const Key('demo-scene-cafe'),
-            label: l10n.tr('demo_scene_cafe'),
-            selected: scenario == OfflineDemoScenario.cafeRetail,
-            autofocus: initialScenario == OfflineDemoScenario.cafeRetail,
-            onPressed: () => onSelectScenario(OfflineDemoScenario.cafeRetail),
-          ),
-          _DemoToolbarButton(
-            key: const Key('demo-scene-corporate'),
-            label: l10n.tr('demo_scene_corporate'),
-            selected: scenario == OfflineDemoScenario.corporateLobby,
-            autofocus: initialScenario == OfflineDemoScenario.corporateLobby,
-            onPressed: () =>
-                onSelectScenario(OfflineDemoScenario.corporateLobby),
-          ),
-          _DemoToolbarButton(
-            key: const Key('exit-offline-demo-button'),
-            label: l10n.tr('offline_demo_exit'),
-            icon: Icons.close_rounded,
-            onPressed: onExit,
-          ),
-        ],
+            _DemoToolbarButton(
+              key: const Key('exit-offline-demo-button'),
+              label: l10n.tr('offline_demo_exit'),
+              icon: Icons.close_rounded,
+              onPressed: onExit,
+            ),
+          ],
+        ),
       ),
     );
   }
