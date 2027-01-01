@@ -345,6 +345,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
           .timeout(const Duration(milliseconds: 900));
       if (!mounted || gen != _syncGeneration) return;
       await WidgetsBinding.instance.endOfFrame;
+      await Future<void>.delayed(const Duration(milliseconds: 450));
     } catch (_) {
       // Fall through to the normal player error and retry UI.
     }
