@@ -13,6 +13,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodecList
 import android.media.MediaRecorder
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
@@ -147,6 +149,21 @@ class MainActivity : FlutterActivity() {
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "whysignage/window_control")
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
+                "canStartOverHome" -> result.success(
+                    Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(this)
+                )
+                "openBootPermission" -> {
+                    val settings = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                    if (Build.VERSION.SDK_INT < 30) settings.data = Uri.parse("package:$packageName")
+                    try {
+                        startActivity(settings)
+                        result.success(true)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        result.success(false)
+                    } catch (_: SecurityException) {
+                        result.success(false)
+                    }
+                }
                 "getDisplayInfo" -> {
                     val metrics = DisplayMetrics()
                     @Suppress("DEPRECATION")

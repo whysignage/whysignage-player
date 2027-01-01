@@ -49,6 +49,9 @@ class AppLocalizations {
 
   static const Map<String, Map<String, String>> _strings = {
     'it': {
+      'boot_settings': 'Avvio automatico · Consenti a WhySignage di mostrarsi sopra altre app',
+      'boot_granted': 'Avvio automatico · Permesso concesso',
+      'boot_unavailable': 'Permesso di avvio non disponibile',
       'app_title': 'WhySignage Player',
       'subtitle': 'Zero-Config Store-First Digital Signage',
       'server_id': 'Server ID (es. srv-k7x9-m2p4-9a8b)',
@@ -107,6 +110,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Lobby Aziendale',
     },
     'en': {
+      'boot_settings': 'Auto-start · Allow WhySignage to display over other apps',
+      'boot_granted': 'Auto-start · Permission granted',
+      'boot_unavailable': 'Startup permission unavailable',
       'app_title': 'WhySignage Player',
       'subtitle': 'Zero-Config Store-First Digital Signage',
       'server_id': 'Server ID (e.g. srv-k7x9-m2p4-9a8b)',
@@ -164,6 +170,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Corporate Lobby',
     },
     'es': {
+      'boot_settings': 'Inicio automático · Permite que WhySignage se muestre sobre otras aplicaciones',
+      'boot_granted': 'Inicio automático · Permiso concedido',
+      'boot_unavailable': 'Permiso de inicio no disponible',
       'app_title': 'WhySignage Player',
       'subtitle': 'Señalización Digital Multizona Zero-Config',
       'server_id': 'Server ID (ej. srv-k7x9-m2p4-9a8b)',
@@ -222,6 +231,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Lobby Corporativo',
     },
     'fr': {
+      'boot_settings': 'Démarrage automatique · Autoriser WhySignage à se superposer aux autres applications',
+      'boot_granted': 'Démarrage automatique · Autorisation accordée',
+      'boot_unavailable': 'Autorisation de démarrage indisponible',
       'app_title': 'WhySignage Player',
       'subtitle': 'Affichage Dynamique Multizone Zero-Config',
       'server_id': 'Server ID (ex. srv-k7x9-m2p4-9a8b)',
@@ -280,6 +292,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Accueil Entreprise',
     },
     'de': {
+      'boot_settings': 'Autostart · WhySignage über anderen Apps einblenden lassen',
+      'boot_granted': 'Autostart · Berechtigung erteilt',
+      'boot_unavailable': 'Autostart-Berechtigung nicht verfügbar',
       'app_title': 'WhySignage Player',
       'subtitle': 'Zero-Config Store-First Digital Signage',
       'server_id': 'Server ID (z. B. srv-k7x9-m2p4-9a8b)',
@@ -338,6 +353,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Firmenlobby',
     },
     'pt-PT': {
+      'boot_settings': 'Arranque automático · Permitir que o WhySignage apareça sobre outras aplicações',
+      'boot_granted': 'Arranque automático · Permissão concedida',
+      'boot_unavailable': 'Permissão de arranque indisponível',
       'app_title': 'WhySignage Player',
       'subtitle': 'Sinalética Digital Multizona Zero-Config',
       'server_id': 'Server ID (ex. srv-k7x9-m2p4-9a8b)',
@@ -396,6 +414,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Receção Corporativa',
     },
     'pt-BR': {
+      'boot_settings': 'Início automático · Permitir que o WhySignage apareça sobre outros apps',
+      'boot_granted': 'Início automático · Permissão concedida',
+      'boot_unavailable': 'Permissão de início indisponível',
       'app_title': 'WhySignage Player',
       'subtitle': 'Sinalização Digital Multizona Zero-Config',
       'server_id': 'Server ID (ex. srv-k7x9-m2p4-9a8b)',
@@ -454,6 +475,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Lobby Corporativo',
     },
     'pl': {
+      'boot_settings': 'Autostart · Zezwól WhySignage na wyświetlanie nad innymi aplikacjami',
+      'boot_granted': 'Autostart · Przyznano uprawnienie',
+      'boot_unavailable': 'Uprawnienie autostartu niedostępne',
       'app_title': 'WhySignage Player',
       'subtitle': 'Cyfrowe Oznakowanie Wielostrefowe Zero-Config',
       'server_id': 'Server ID (np. srv-k7x9-m2p4-9a8b)',
@@ -511,6 +535,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Lobby Firmowe',
     },
     'ru': {
+      'boot_settings': 'Автозапуск · Разрешите WhySignage отображаться поверх других приложений',
+      'boot_granted': 'Автозапуск · Разрешение получено',
+      'boot_unavailable': 'Разрешение автозапуска недоступно',
       'app_title': 'WhySignage Player',
       'subtitle': 'Мультизонный Digital Signage Zero-Config',
       'server_id': 'Server ID (напр. srv-k7x9-m2p4-9a8b)',
@@ -568,6 +595,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'Корп. лобби',
     },
     'zh': {
+      'boot_settings': '自动启动 · 允许 WhySignage 显示在其他应用上层',
+      'boot_granted': '自动启动 · 已授权',
+      'boot_unavailable': '无法设置启动权限',
       'app_title': 'WhySignage 播放器',
       'subtitle': '零配置多区域数字标牌系统',
       'server_id': '服务器 ID（如 srv-k7x9-m2p4-9a8b）',
@@ -613,6 +643,9 @@ class AppLocalizations {
       'demo_scene_corporate': '企业大堂',
     },
     'hi': {
+      'boot_settings': 'स्वचालित शुरुआत · WhySignage को अन्य ऐप्स के ऊपर दिखने दें',
+      'boot_granted': 'स्वचालित शुरुआत · अनुमति मिली',
+      'boot_unavailable': 'स्टार्टअप की अनुमति उपलब्ध नहीं है',
       'app_title': 'WhySignage प्लेयर',
       'subtitle': 'ज़ीरो-कॉन्फ़िग मल्टी-ज़ोन डिजिटल साइनेज',
       'server_id': 'सर्वर ID (जैसे srv-k7x9-m2p4-9a8b)',
@@ -658,6 +691,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'कॉर्पोरेट लॉबी',
     },
     'ja': {
+      'boot_settings': '自動起動 · WhySignage の他のアプリの上への表示を許可',
+      'boot_granted': '自動起動 · 許可済み',
+      'boot_unavailable': '起動権限を設定できません',
       'app_title': 'WhySignage プレーヤー',
       'subtitle': 'ゼロ設定・マルチゾーン対応デジタルサイネージ',
       'server_id': 'サーバー ID（例: srv-k7x9-m2p4-9a8b）',
@@ -703,6 +739,9 @@ class AppLocalizations {
       'demo_scene_corporate': '企業ロビー',
     },
     'ar': {
+      'boot_settings': 'بدء تلقائي · اسمح بعرض WhySignage فوق التطبيقات الأخرى',
+      'boot_granted': 'بدء تلقائي · تم منح الإذن',
+      'boot_unavailable': 'إذن التشغيل غير متاح',
       'app_title': 'مشغل WhySignage',
       'subtitle': 'لافتات رقمية متعددة المناطق بدون إعدادات معقدة',
       'server_id': 'معرف الخادم (srv-xxxx-xxxx-xxxx)',
@@ -758,6 +797,9 @@ class AppLocalizations {
       'demo_scene_corporate': 'بهو الشركات',
     },
     'he': {
+      'boot_settings': 'הפעלה אוטומטית · אפשרו ל־WhySignage להופיע מעל אפליקציות אחרות',
+      'boot_granted': 'הפעלה אוטומטית · ההרשאה ניתנה',
+      'boot_unavailable': 'הרשאת הפעלה לא זמינה',
       'app_title': 'נגן WhySignage',
       'subtitle': 'שילוט דיגיטלי מרובה אזורים ללא תצורה מורכבת',
       'server_id': 'מזהה שרת (לדוגמה srv-k7x9-m2p4-9a8b)',

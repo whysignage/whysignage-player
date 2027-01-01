@@ -16,6 +16,7 @@ import 'core/audio/audio_deck.dart';
 import 'core/audio/audio_engine.dart';
 import 'core/cache/html5_bundle_server.dart';
 import 'core/cache/offline_cache.dart';
+import 'core/cache/boot_clock_watch.dart';
 import 'core/config/appliance_init.dart';
 import 'core/config/player_version.dart';
 import 'core/crypto/pqc_envelope.dart';
@@ -216,6 +217,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
   Timer? _pollTimer;
   Timer? _manifestSyncTimer;
   Timer? _manifestExpiryTimer;
+  BootClockWatch? _bootClockWatch;
   Timer? _analyticsTimer;
   Timer? _telemetryTimer;
   Timer? _watchdogTimer;
@@ -454,6 +456,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
       unawaited(_windowControl.exitKioskMode());
     }
     _pollTimer?.cancel();
+    _bootClockWatch?.cancel();
     _manifestExpiryTimer?.cancel();
     _manifestSyncTimer?.cancel();
     _analyticsTimer?.cancel();
@@ -776,6 +779,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
       setState(() => _cachedBranding = savedBranding);
     }
 
+    final bootClock = BootClockWatch();
+    SignedManifestEnvelope? rejectedCache;
     PlaybackManifestTrust? initialManifestTrust;
     SignedManifestEnvelope? initialEnvelope;
     Manifest? initialManifest;
@@ -786,6 +791,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
           final parsedEnv = SignedManifestEnvelope.fromJson(
             jsonDecode(rawCached) as Map<String, dynamic>,
           );
+          rejectedCache = parsedEnv;
           initialManifest = (await SignageCrypto.verifyBoundDeviceManifest(
             parsedEnv, id, sequenceStore: _pqcSeqStore!, fromCache: true,
           )).forDisplayOutput(widget.displayOutput);
@@ -989,6 +995,10 @@ class _WhySignageAppState extends State<WhySignageApp> {
     });
     if (initialEnvelope != null && initialManifest != null) {
       _scheduleManifestExpiry(initialEnvelope, initialManifest);
+    } else if (rejectedCache != null) {
+      final candidate = rejectedCache;
+      _bootClockWatch = bootClock;
+      bootClock.start(() => unawaited(_retryBootCache(id, candidate, bootClock)));
     }
     _configureProxyFor(id);
     final pendingDeeplink = _pendingDeeplink ?? widget.initialDeeplink;
@@ -1848,6 +1858,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
         unawaited(_syncManifestAndAssets());
         break;
       case 'device_revoked':
+        _bootClockWatch?.cancel();
         _manifestExpiryTimer?.cancel();
         LocalHtml5BundleServer.instance.clearDeviceProxy();
         if (_wsClient != null) {
@@ -1963,7 +1974,37 @@ class _WhySignageAppState extends State<WhySignageApp> {
         minCryptoProfile: id.minCryptoProfile,
       );
 
+  Future<void> _retryBootCache(DeviceIdentity id, SignedManifestEnvelope env,
+      BootClockWatch watch) async {
+    bool waiting() => mounted && identical(_identity, id) &&
+        identical(_bootClockWatch, watch) && _manifest == null &&
+        id.pairingState == PairingState.approved;
+    if (!waiting()) return;
+    final Manifest verified;
+    try {
+      verified = (await SignageCrypto.verifyBoundDeviceManifest(
+        env, id, sequenceStore: _pqcSeqStore!, fromCache: true,
+      )).forDisplayOutput(widget.displayOutput);
+    } catch (_) {
+      // A time correction cannot make an invalid signature or stale sequence valid.
+      return;
+    }
+    if (!waiting()) return;
+    final pinned = base64Decode(id.pinnedServerPubEd25519B64!);
+    final trust = _playbackTrustFor(id, pinned);
+    setState(() {
+      _envelope = env;
+      _manifestTrust = trust;
+      _manifest = verified;
+    });
+    _scheduleManifestExpiry(env, verified);
+    unawaited(_audioEngine?.applyManifest(verified, envelope: env,
+        manifestTrust: trust, pinnedServerPubKey: pinned));
+  }
+
   void _scheduleManifestExpiry(SignedManifestEnvelope envelope, Manifest manifest) {
+    _bootClockWatch?.cancel();
+    _bootClockWatch = null;
     _manifestExpiryTimer?.cancel();
     final hybrid = envelope.envelopeV2;
     final limit = hybrid == null

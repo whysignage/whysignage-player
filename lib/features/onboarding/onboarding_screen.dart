@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'tv_boot_permission.dart';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -631,6 +632,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
                       ),
                     ],
+                    if (widget.isTvMode && defaultTargetPlatform == TargetPlatform.android)
+                      TvBootPermission(l10n),
                     if (widget.onStartOfflineDemo != null) ...[
                       const Padding(
                         padding: EdgeInsets.only(top: 12, bottom: 4),
