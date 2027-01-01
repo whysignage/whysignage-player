@@ -339,17 +339,10 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
   Future<void> _revealFirstVideo(VideoController controller, int gen) async {
     try {
-      // Android can report a texture resize before pixels are presented.
-      // Keep it mounted underneath the cover until playback actually moves.
-      final player = controller.player;
-      final initial = player.state.position;
-      await Future.wait<void>([
-        controller.waitUntilFirstFrameRendered,
-        player.stream.position
-            .firstWhere((position) => position != initial)
-            .timeout(const Duration(milliseconds: 850))
-            .then<void>((_) {}),
-      ]).timeout(const Duration(milliseconds: 900));
+      // Android can report a texture resize before pixels are composited.
+      // Let the view attach, then fade the cover over the first frames.
+      await controller.waitUntilFirstFrameRendered
+          .timeout(const Duration(milliseconds: 900));
       if (!mounted || gen != _syncGeneration) return;
       await WidgetsBinding.instance.endOfFrame;
     } catch (_) {
@@ -1618,7 +1611,20 @@ class _ZonePlayerState extends State<ZonePlayer> {
           child: Platform.isAndroid
               ? Stack(
                   fit: StackFit.expand,
-                  children: [videoWidget, if (_openingFirstVideo) _openingSurface()],
+                  children: [
+                    videoWidget,
+                    IgnorePointer(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 280),
+                        switchOutCurve: Curves.easeInCubic,
+                        layoutBuilder: (current, previous) => Stack(
+                          fit: StackFit.expand,
+                          children: [...previous, ?current],
+                        ),
+                        child: _openingFirstVideo ? _openingSurface() : null,
+                      ),
+                    ),
+                  ],
                 )
               : videoWidget,
         );
