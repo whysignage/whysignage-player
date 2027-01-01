@@ -1400,7 +1400,9 @@ class _SignageWebViewState extends State<SignageWebView> {
     if (ctrl != null) {
       return IgnorePointer(
         ignoring: !widget.interactive,
-        child: WebViewWidget(controller: ctrl),
+        child: Platform.isMacOS
+            ? MacWebViewBounds(child: WebViewWidget(controller: ctrl))
+            : WebViewWidget(controller: ctrl),
       );
     }
 
@@ -1472,6 +1474,31 @@ class _SignageWebViewState extends State<SignageWebView> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// WKWebView truncates fractional CSS viewport dimensions. At 2x a
+/// 337.5-point zone otherwise exposes one white backing pixel on the right.
+class MacWebViewBounds extends StatelessWidget {
+  const MacWebViewBounds({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        if (!bounds.hasBoundedWidth || !bounds.hasBoundedHeight) return child;
+        return Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: bounds.maxWidth.floorToDouble(),
+            height: bounds.maxHeight.floorToDouble(),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }
