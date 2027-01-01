@@ -1598,6 +1598,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
                   'video-slot-$_activeVideoSlot-${_displayedKey ?? ''}',
                 ),
                 controller: controller,
+                resumeUponEnteringForegroundMode: Platform.isAndroid,
                 fit: boxFit,
                 fill: Colors.transparent,
                 controls: NoVideoControls,
