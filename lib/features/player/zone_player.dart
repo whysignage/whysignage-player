@@ -339,8 +339,19 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
   Future<void> _revealFirstVideo(VideoController controller, int gen) async {
     try {
-      await controller.waitUntilFirstFrameRendered
-          .timeout(const Duration(milliseconds: 900));
+      // Android can report a texture resize before pixels are presented.
+      // Keep it mounted underneath the cover until playback actually moves.
+      final player = controller.player;
+      final initial = player.state.position;
+      await Future.wait<void>([
+        controller.waitUntilFirstFrameRendered,
+        player.stream.position
+            .firstWhere((position) => position != initial)
+            .timeout(const Duration(milliseconds: 850))
+            .then<void>((_) {}),
+      ]).timeout(const Duration(milliseconds: 900));
+      if (!mounted || gen != _syncGeneration) return;
+      await WidgetsBinding.instance.endOfFrame;
     } catch (_) {
       // Fall through to the normal player error and retry UI.
     }
@@ -1203,7 +1214,8 @@ class _ZonePlayerState extends State<ZonePlayer> {
     final gen = ++_syncGeneration;
     _loadingKey = itemKey;
     if (Platform.isAndroid && type == 'video' && _displayedKey == null) {
-      _openingFirstVideo = true;
+      // The first schedule may resolve after the first widget build.
+      if (!_openingFirstVideo) setState(() => _openingFirstVideo = true);
     }
     final previousDisplayedItem = _displayedItem;
     final resolvedTransition = previousDisplayedItem == null
