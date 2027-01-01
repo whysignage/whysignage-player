@@ -764,6 +764,8 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final storageDir = trimmedProfile.isEmpty
         ? appSupport
         : (Directory('${appSupport.path}/profiles/$trimmedProfile')..createSync(recursive: true));
+    // Overlap the local supervisor probe with verified cache loading.
+    final pendingSync = _supervisor.fetchSyncStatus();
     final cache = OfflineCache(storageDir);
     await cache.init();
     _pqcSeqStore = PqcSequenceStore(
@@ -829,7 +831,7 @@ class _WhySignageAppState extends State<WhySignageApp> {
     final recorder = PopRecorder(storageDir);
     await recorder.load();
 
-    final supSync = await _supervisor.fetchSyncStatus();
+    final supSync = await pendingSync;
     if (supSync != null) {
       _clock.applyExternalOffset(supSync.ntpOffsetMs);
     } else {
@@ -964,8 +966,9 @@ class _WhySignageAppState extends State<WhySignageApp> {
       );
     }
 
+    final resolution = _windowControl.detectScreenResolution();
     await _edgeRegistry.startAll();
-    final detectedRes = await _windowControl.detectScreenResolution();
+    final detectedRes = await resolution;
     if (detectedRes != null && detectedRes.isNotEmpty) {
       _detectedResolution = detectedRes;
     }

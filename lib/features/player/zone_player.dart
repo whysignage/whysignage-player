@@ -335,6 +335,24 @@ class _ZonePlayerState extends State<ZonePlayer> {
   String? _activeMediaId;
   String _activeFilename = '';
   int _syncGeneration = 0;
+  bool _openingFirstVideo = false;
+
+  Future<void> _revealFirstVideo(VideoController controller, int gen) async {
+    try {
+      await controller.waitUntilFirstFrameRendered
+          .timeout(const Duration(milliseconds: 900));
+    } catch (_) {
+      // Fall through to the normal player error and retry UI.
+    }
+    if (mounted && gen == _syncGeneration && _openingFirstVideo) {
+      setState(() => _openingFirstVideo = false);
+    }
+  }
+
+  Widget _openingSurface() => const ColoredBox(
+    color: Color(0xFF0B101B),
+    child: Center(child: CircularProgressIndicator()),
+  );
   final Set<String> _quarantinedMediaIds = {};
 
   @override
@@ -1184,6 +1202,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
 
     final gen = ++_syncGeneration;
     _loadingKey = itemKey;
+    if (Platform.isAndroid && type == 'video' && _displayedKey == null) {
+      _openingFirstVideo = true;
+    }
     final previousDisplayedItem = _displayedItem;
     final resolvedTransition = previousDisplayedItem == null
         ? (type: ZoneTransitionType.none, direction: TransitionDirection.left)
@@ -1432,7 +1453,9 @@ class _ZonePlayerState extends State<ZonePlayer> {
         } else {
           await targetPlayer.open(Media(mediaTarget), play: true);
           if (!mounted || gen != _syncGeneration) return;
-          if (type == 'video') {
+          // A fresh local open starts at zero. Avoid flushing its decoder.
+          if (type == 'video' && (seekMs > 250 || !Platform.isAndroid ||
+              previousDisplayedItem != null || resolvedFile == null)) {
             await targetPlayer.seek(
               Duration(milliseconds: seekMs > 250 ? seekMs : 0),
             );
@@ -1449,6 +1472,14 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     if (!mounted || gen != _syncGeneration) return;
+    if (_openingFirstVideo && type == 'video' && tamperErr == null &&
+        _videoControllers.length > nextSlot && resolvedFile != null) {
+      // Attach the texture immediately. Remove the cover on first frame,
+      // with a bounded fallback for Android decoders without a callback.
+      unawaited(_revealFirstVideo(_videoControllers[nextSlot], gen));
+    } else {
+      _openingFirstVideo = false;
+    }
     _itemStartedAt = tamperErr == null ? DateTime.now().toUtc() : null;
     _activeMediaId = tamperErr == null ? mediaId : null;
     _activeFilename = tamperErr == null ? (asset?.filename ?? '') : '';
@@ -1533,7 +1564,7 @@ class _ZonePlayerState extends State<ZonePlayer> {
     }
 
     if (_displayedKey == null) {
-      return const SizedBox.shrink();
+      return _openingFirstVideo ? _openingSurface() : const SizedBox.shrink();
     }
 
     switch (_activeType) {
@@ -1572,7 +1603,12 @@ class _ZonePlayerState extends State<ZonePlayer> {
         return ChromaKeyFilter(
           chromaKey: _activeAsset?.chromaKey,
           fit: boxFit,
-          child: videoWidget,
+          child: Platform.isAndroid
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [videoWidget, if (_openingFirstVideo) _openingSurface()],
+                )
+              : videoWidget,
         );
       case 'image':
         Widget imgContent;
