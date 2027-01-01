@@ -54,7 +54,7 @@ class _SpotScreenState extends State<SpotScreen> {
         file = await cache.download();
       }
       if (!mounted) return;
-      final p = Player();
+      final p = Player(configuration: const PlayerConfiguration(muted: true));
       player = p;
       controller = VideoController(p);
       errors = p.stream.error.listen((message) {
